@@ -79,6 +79,9 @@ Android/TalkBack and release evidence remain separate; acceptance paths are unch
 
 ## Reproduce
 
+The [local synthetic demo checklist](LOCAL_DEMO_CHECKLIST.md) orders these
+steps with an optional manual fresh-AVD walkthrough and the gates it cannot close.
+
 First run the frozen-import checks in [CORE_FOUNDATION.md](CORE_FOUNDATION.md).
 Install JDK21 and Android SDK platform35 and build-tools35.0.0 from Google's official
 SDK tools, reviewing the SDK license. Set `JAVA_HOME` and `ANDROID_HOME` locally;
