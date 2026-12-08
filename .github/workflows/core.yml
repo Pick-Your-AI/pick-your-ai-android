@@ -642,6 +642,53 @@ jobs:
               total += len(cases)
           print(f"Verified {total} retained-snapshot and frozen evaluator cases; native execution remains separate")
           PYTEST
+      - name: Require abrupt archive process-crash regressions
+        run: |
+          python - <<'PYARCHIVECRASH'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          name = 'ai.pickyour.core.drafts.LocalSnapshotArchiveProcessCrashTest'
+          required = {
+              'bundle pointer activation crash does not publish an archive index entry()',
+              'bundle pointer staging crash leaves the previous index authoritative()',
+              'bundle publication crash reserves the exact complete orphan identity()',
+              'bundle staging crash preserves index and retry discards uncommitted staging()',
+              'index pointer activation crash reopens the exact published entry idempotently()',
+              'index pointer staging crash preserves the previous index and retry cleans staging()',
+              'index publication crash retains an inactive index without activating it()',
+              'index staging crash preserves the previous index and exact complete orphan()',
+          }
+          suite = ET.parse(Path('core/build/test-results/test') / f'TEST-{name}.xml').getroot()
+          if suite.tag != 'testsuite' or suite.get('name') != name:
+              raise SystemExit('Wrong archive process-crash suite')
+          if set(suite.attrib) - {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'} or (suite.text or '').strip():
+              raise SystemExit('Unexpected archive process-crash suite attributes or content')
+          if any(suite.get(key) != value for key, value in {
+              'tests': str(len(required)), 'failures': '0', 'errors': '0', 'skipped': '0',
+          }.items()):
+              raise SystemExit('Archive process-crash counts do not match passing execution')
+          for child in suite:
+              if (child.tail or '').strip():
+                  raise SystemExit('Unexpected archive process-crash result content')
+              if child.tag not in {'properties', 'testcase', 'system-out', 'system-err'}:
+                  raise SystemExit('Unknown archive process-crash report structure')
+              if child.tag == 'properties':
+                  if child.attrib or (child.text or '').strip() or any(item.tag != 'property' or set(item.attrib) - {'name', 'value'} or len(item) or (item.tail or '').strip() for item in child):
+                      raise SystemExit('Invalid archive process-crash properties')
+              elif child.tag == 'testcase':
+                  if set(child.attrib) - {'name', 'classname', 'time'} or (child.text or '').strip():
+                      raise SystemExit('Unexpected archive process-crash case attributes or content')
+                  if any(item.tag not in {'system-out', 'system-err'} or item.attrib or len(item) or (item.tail or '').strip() for item in child):
+                      raise SystemExit('Archive process-crash case did not pass')
+              elif child.attrib or len(child):
+                  raise SystemExit('Nested archive process-crash output structure')
+          cases = suite.findall('testcase')
+          if (len(cases) != len(required) or {case.get('name') for case in cases} != required or
+                  any(case.get('classname') != name for case in cases)):
+              raise SystemExit('Missing, repeated or misattributed archive process-crash regression')
+          print('Verified eight abrupt child-JVM archive crash/reopen cases; no Android or power-loss claim')
+          PYARCHIVECRASH
       - name: Require parser-derived workload field feedback regressions
         run: |
           python - <<'PYTEST'
