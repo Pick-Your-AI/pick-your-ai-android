@@ -46,7 +46,9 @@ jobs:
           python scripts/check_delivery_ledger.py
           python -m unittest discover -s scripts/tests -p 'test_delivery_ledger.py'
       - name: Verify emulator harness target and evidence guards
-        run: python -m unittest discover -s scripts/tests -p 'test_android*.py' -v
+        run: |
+          python -m unittest discover -s scripts/tests -p 'test_android*.py' -v
+          python -O -m unittest discover -s scripts/tests -p 'test_android_taskbar_recapture.py' -v
       - name: Verify pinned conformance inputs and adversarial receipt guards
         run: |
           python scripts/check_conformance_fixtures.py
@@ -4581,6 +4583,7 @@ jobs:
           receipt = json.loads(Path("preview/build/reports/emulator-smoke/receipt.json").read_text())
           complete_receipt(receipt, os.environ["GITHUB_SHA"], expected_mode="kvm",
                            expected_display_profile=context["environment"]["PYAI_EMULATOR_DISPLAY_PROFILE"],
+                           artifact_root=Path("preview/build/reports/emulator-smoke"),
                            expected_system_bar_evidence=True)
           require(receipt["source_tree"] == context["source_tree"] and
                   receipt["unsigned_apk_sha256"] == context["unsigned_apk_sha256"] and

@@ -2934,3 +2934,42 @@ These are parser compatibility results, not an installed rerun. The corrected
 source still requires its own ordinary configured receiving checks. Broader
 Android [#59](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/59)
 acceptance and its canonical record remain separate.
+
+### Bounded same-checkpoint Taskbar recapture (#778)
+
+A clean Taskbar command whose complete UTF-8 output fails the unchanged strict
+subsection parser may receive one additional read-only query before the checkpoint
+returns. There is no screenshot, XML, WindowManager or LightBar replacement and no
+app action between these two Taskbar reads. The first read starts the original
+five-second absolute deadline; the second receives only its positive remaining
+time. Timeout, transport/command failure, truncation and dump-failure markers do
+not trigger recapture. Late results remain retained but unselected.
+
+`taskbar_observations` keeps attempt 1 and its original command, timing, parser
+outcome and `.taskbar.txt` bytes. A separate `taskbar_recaptures` entry records the
+checkpoint, deadline, enclosing interval, exact first-observation copy, optional
+second observation and `selected_attempt`. A qualified recapture has exactly two
+attempts and explicitly selects attempt 2. Selection must follow the original
+PNG/XML, window and LightBar observations, finish within that same deadline, and
+precede the next original checkpoint capture. These later reads remain non-atomic
+observations, not evidence of state at screenshot time.
+
+The production Taskbar reader captures bytes without text-mode newline conversion.
+Each attempt retains separate stdout/stderr files, byte counts, hashes, UTF-8 and
+completeness and transport flags. Compatibility text fixtures are marked
+`provided_text` and cannot authorize recapture. Storage is capped at the existing 262144-unit diagnostic bound
+in bytes. Failed or truncated data remains explicitly unqualified. Capture-buffer
+memory behavior is unchanged. Files are created exclusively so an existing raw
+artifact is never overwritten. A recapture's receiving check requires the artifact
+root and verifies both attempts' bounded regular raw files without following a
+raw-file symlink. Missing files, mismatched bytes/selection, contradictory timing
+or checkpoint substitutions reject. Historical single-read receipt checks retain
+their previous strict admission rules.
+
+Offline synthetic tests cover selection, immutable raw bytes, remaining budget,
+late/failed reads and provenance. They run no ADB/emulator or process-control
+operation. The original failed #771 observations remain failed; this code does not
+rewrite or qualify them. Fresh independent technical/security review, normal
+signed delivery, and exact-source Installed artifact inspection remain required.
+Image thresholds, app cases, strict parser and process/ACL cleanup rules are not
+changed by this diagnostic recapture.

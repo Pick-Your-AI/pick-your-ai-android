@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -710,7 +711,7 @@ def observe_startup_display(device, avd_root: Path, receipt: dict) -> None:
 
 def complete_receipt(receipt: dict, source_sha: str, expected_mode: str | None = None,
                      expected_display_profile: str | None = None,
-                     expected_system_bar_evidence: bool = False) -> None:
+                     expected_system_bar_evidence: bool = False, artifact_root: Path | None = None) -> None:
     require(receipt.get("source_commit") == source_sha, "Receipt source commit differs")
     require(receipt.get("scope") == "owned-installed-aosp-emulator", "Wrong evidence scope")
     require(receipt.get("status") == "passed", "Installed smoke did not pass")
@@ -756,7 +757,7 @@ def complete_receipt(receipt: dict, source_sha: str, expected_mode: str | None =
     require(interactive_readiness_passes(readiness.get("interactive")),
             "Complete pre-installation framework/home readiness evidence is missing")
     if expected_system_bar_evidence or "system_bar_evidence" in receipt:
-        require(system_bar_evidence_passes(receipt.get("system_bar_evidence")),
+        require(system_bar_evidence_passes(receipt.get("system_bar_evidence"), artifact_root=artifact_root),
                 "Complete installed navigation contrast/window evidence is missing or failed")
         require(startup_display_passes(receipt.get("startup_display"),
                                        receipt["system_bar_evidence"]["profile"]),
@@ -787,6 +788,12 @@ class Device:
         require(self.process.poll() is None, "Owned emulator process exited")
         return command([str(self.adb_path), "-s", SERIAL, *args], env=self.env,
                        timeout=timeout, check=check)
+
+    def read_taskbar(self, *, timeout):
+        """Read this owned renderer without text-mode newline conversion."""
+        require(self.process.poll() is None, "Owned emulator process exited")
+        return subprocess.run([str(self.adb_path), "-s", SERIAL, *SYSTEM_BAR_TASKBAR_QUERY],
+                              env=self.env, timeout=timeout, capture_output=True, check=False)
 
     def verify_identity(self):
         validate_target(SERIAL, self.adb("shell", "getprop", "ro.kernel.qemu").stdout,
@@ -1553,6 +1560,201 @@ def measure_navigation_pair(reference_png: bytes, reference_xml: bytes, modal_pn
             else "failed_contrast"}
 
 
+def retain_taskbar_attempt(device: Device, output: Path, row: dict) -> None:
+    """Retain one fixed read, including failed bytes, without touching prior files."""
+    observed = row["command"]
+    timeout = observed["timeout_seconds"]
+    observed.update(arguments=list(SYSTEM_BAR_TASKBAR_QUERY),
+                    stdout_retained_character_limit=SYSTEM_BAR_WINDOW_LIMIT)
+    stdout = stderr = None
+    try:
+        reader = getattr(device, "read_taskbar", None)
+        result = (reader(timeout=timeout) if reader is not None else
+                  device.adb(*SYSTEM_BAR_TASKBAR_QUERY, timeout=timeout, check=False))
+        stdout, stderr = result.stdout, result.stderr
+        observed["exit_code"] = result.returncode
+    except subprocess.TimeoutExpired as error:
+        stdout, stderr = error.stdout, error.stderr
+        observed["command_timeout_seconds"] = error.timeout
+        row["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
+    except (OSError, SmokeFailure) as error:
+        row["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
+    finally:
+        row["timing"]["end"] = time.monotonic()
+        observed["seconds"] = row["timing"]["end"] - row["timing"]["start"]
+    raw_streams = row["raw_streams"] = {}
+    for stream, value in (("stdout", stdout), ("stderr", stderr)):
+        available = isinstance(value, (bytes, str))
+        raw = value if isinstance(value, bytes) else value.encode("utf-8") if isinstance(value, str) else b""
+        try:
+            text = raw.decode("utf-8")
+            valid_utf8 = available
+        except UnicodeError:
+            text, valid_utf8 = raw.decode("utf-8", errors="replace"), False
+        # Common command admission still consumes an exact decoded text observation.
+        observed[stream] = ui_stream_observation(text if valid_utf8 and "exit_code" in observed else value)
+        retained = raw[-SYSTEM_BAR_WINDOW_LIMIT:]
+        filename = row["retained_text_file"] if stream == "stdout" else row["retained_text_file"] + ".stderr"
+        descriptor = {"file": filename, "available": available,
+                      "transport": "binary" if isinstance(value, bytes) else "provided_text" if isinstance(value, str) else "unavailable",
+                      "bytes": len(retained),
+                      "total_bytes": len(raw), "sha256": hashlib.sha256(retained).hexdigest(),
+                      "complete": available and len(raw) <= SYSTEM_BAR_WINDOW_LIMIT, "utf8_valid": valid_utf8}
+        raw_streams[stream] = descriptor
+        try:
+            with (output / filename).open("xb") as target:
+                target.write(retained)
+        except OSError as error:
+            row["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
+        if stream == "stdout":
+            observed["stdout_tail"] = text[-SYSTEM_BAR_WINDOW_LIMIT:]
+            observed["stdout_tail_truncated"] = len(text) > SYSTEM_BAR_WINDOW_LIMIT
+            row["retained_text_sha256"] = descriptor["sha256"]
+    row["parser_passed"] = taskbar_state_fields_pass(observed["stdout_tail"])
+
+
+def taskbar_read_passes(row: dict) -> bool:
+    """A clean read is distinct from a structurally accepted Taskbar subsection."""
+    if not (isinstance(row, dict) and "error" not in row
+            and system_bar_interval_passes(row.get("timing"), 5)):
+        return False
+    command = row.get("command")
+    if not (interactive_command_passes(command, SYSTEM_BAR_TASKBAR_QUERY, SYSTEM_BAR_WINDOW_LIMIT)
+            and type(command.get("seconds")) in (int, float) and math.isfinite(command["seconds"])
+            and type(command.get("timeout_seconds")) in (int, float)
+            and math.isfinite(command["timeout_seconds"]) and 0 < command["timeout_seconds"] <= 5
+            and 0 <= command["seconds"] <= command["timeout_seconds"]
+            and not any(marker in command["stdout_tail"] for marker in
+                        ("DUMP TIMEOUT", "Error dumping service info:", "Failure while dumping the service:",
+                         "Got a RemoteException while dumping the service"))
+            and isinstance(row.get("raw_streams"), dict) and set(row["raw_streams"]) == {"stdout", "stderr"}):
+        return False
+    for stream, text in (("stdout", command["stdout_tail"]), ("stderr", "")):
+        raw = row["raw_streams"][stream]
+        encoded = text.encode("utf-8")
+        if not (isinstance(raw, dict) and set(raw) == {"file", "available", "transport", "bytes", "total_bytes", "sha256", "complete", "utf8_valid"}
+                and raw["available"] is True and raw["complete"] is True and raw["utf8_valid"] is True
+                and raw["transport"] in ("binary", "provided_text")
+                and type(raw["bytes"]) is int and type(raw["total_bytes"]) is int
+                and raw["bytes"] == raw["total_bytes"] == len(encoded) <= SYSTEM_BAR_WINDOW_LIMIT
+                and raw["sha256"] == hashlib.sha256(encoded).hexdigest()):
+            return False
+    return True
+
+
+def bounded_diagnostic_bytes(output: Path, name: str, limit: int) -> bytes | None:
+    """Read a bounded regular artifact through a non-following, nonblocking descriptor."""
+    if not isinstance(output, Path) or output.is_symlink() or not output.is_dir():
+        return None
+    descriptor = None
+    try:
+        descriptor = os.open(output / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode) or not 0 <= before.st_size <= limit:
+            return None
+        data = os.read(descriptor, limit + 1)
+        after = os.fstat(descriptor)
+        if len(data) != before.st_size or after.st_size != before.st_size or after.st_mtime_ns != before.st_mtime_ns:
+            return None
+        return data
+    except OSError:
+        return None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def taskbar_files_match(row: dict, output: Path, stem: str) -> bool:
+    if not taskbar_read_passes(row):
+        return False
+    for stream in ("stdout", "stderr"):
+        raw = row["raw_streams"][stream]
+        expected = stem if stream == "stdout" else stem + ".stderr"
+        if raw["file"] != expected:
+            return False
+        data = bounded_diagnostic_bytes(output, expected, SYSTEM_BAR_WINDOW_LIMIT)
+        if data is None or len(data) != raw["bytes"] or hashlib.sha256(data).hexdigest() != raw["sha256"]:
+            return False
+    return True
+
+
+def retain_taskbar_recapture(device: Device, output: Path, state: dict, name: str) -> None:
+    """At most one second read; the first read's absolute deadline never resets."""
+    first = state["taskbar_observations"][name]
+    if (not taskbar_read_passes(first) or taskbar_state_fields_pass(first["command"]["stdout_tail"])
+            or any(raw["transport"] != "binary" for raw in first["raw_streams"].values())):
+        return
+    deadline = first["timing"]["start"] + 5
+    capture = {"version": 1, "checkpoint": name, "phase": "same_checkpoint_before_next_action",
+               "first_rejection": "strict_taskbar_structure", "deadline": deadline,
+               "timing": {"clock": "host_monotonic", "start": first["timing"]["start"]},
+               "attempts": [copy.deepcopy(first)], "selected_attempt": None}
+    state.setdefault("taskbar_recaptures", {})[name] = capture
+    started = time.monotonic()
+    if started < deadline:
+        second = {"attempt": 2, "phase": first["phase"], "command": {"timeout_seconds": deadline - started},
+                  "png_sha256": first["png_sha256"], "xml_sha256": first["xml_sha256"],
+                  "retained_text_file": name + ".taskbar-attempt-2.txt",
+                  "timing": {"clock": "host_monotonic", "start": started}}
+        capture["attempts"].append(second)
+        retain_taskbar_attempt(device, output, second)
+    capture["timing"]["end"] = time.monotonic()
+    if len(capture["attempts"]) == 2 and capture["timing"]["end"] <= deadline and taskbar_read_passes(capture["attempts"][1]) and capture["attempts"][1]["parser_passed"]:
+        capture["selected_attempt"] = 2
+
+
+def taskbar_recapture_passes(state: dict, name: str, output: Path | None) -> bool:
+    if output is None:
+        return False
+    capture = state["taskbar_recaptures"][name]
+    first = state["taskbar_observations"][name]
+    if not (isinstance(capture, dict) and set(capture) == {"version", "checkpoint", "phase", "first_rejection", "deadline", "timing", "attempts", "selected_attempt"}
+            and type(capture["version"]) is int and capture["version"] == 1 and capture["checkpoint"] == name
+            and capture["phase"] == "same_checkpoint_before_next_action"
+            and capture["first_rejection"] == "strict_taskbar_structure"
+            and type(capture["selected_attempt"]) is int and capture["selected_attempt"] == 2
+            and isinstance(capture["attempts"], list) and len(capture["attempts"]) == 2
+            and capture["attempts"][0] == first and taskbar_read_passes(first)
+            and not taskbar_state_fields_pass(first["command"]["stdout_tail"])
+            and first.get("parser_passed") is False
+            and system_bar_interval_passes(capture["timing"], 5)
+            and type(capture["deadline"]) is float and math.isfinite(capture["deadline"])
+            and capture["deadline"] == first["timing"]["start"] + 5
+            and capture["timing"]["start"] == first["timing"]["start"]
+            and capture["timing"]["end"] <= capture["deadline"]):
+        return False
+    for suffix, limit in (("png", SYSTEM_BAR_PNG_LIMIT), ("xml", 262144)):
+        data = bounded_diagnostic_bytes(output, name + "." + suffix, limit)
+        if data is None or hashlib.sha256(data).hexdigest() != first.get(suffix + "_sha256"):
+            return False
+    previous_end = state["light_bar_observations"][name]["timing"]["end"]
+    for number, row in enumerate(capture["attempts"], 1):
+        stem = name + (".taskbar.txt" if number == 1 else ".taskbar-attempt-2.txt")
+        if not (taskbar_read_passes(row) and all(raw["transport"] == "binary" for raw in row["raw_streams"].values())
+                and type(row.get("attempt")) is int and row["attempt"] == number
+                and row.get("phase") == "after_original_png_window_and_lightbar_observations"
+                and all(row.get(key) == state["window_observations"][name].get(key) for key in ("png_sha256", "xml_sha256"))
+                and previous_end <= row["timing"]["start"] <= row["timing"]["end"] <= capture["timing"]["end"]
+                and row["command"]["seconds"] == row["timing"]["end"] - row["timing"]["start"]
+                and row["command"].get("timeout_seconds") == capture["deadline"] - row["timing"]["start"]
+                and 0 < row["command"]["timeout_seconds"] <= 5
+                and row["command"]["seconds"] <= row["command"]["timeout_seconds"]
+                and row.get("retained_text_file") == stem
+                and row.get("retained_text_sha256") == row["raw_streams"]["stdout"]["sha256"]
+                and taskbar_files_match(row, output, stem)):
+            return False
+        previous_end = row["timing"]["end"]
+    second = capture["attempts"][1]
+    if second.get("parser_passed") is not True or not taskbar_state_fields_pass(second["command"]["stdout_tail"]):
+        return False
+    index = SYSTEM_BAR_CHECKPOINTS.index(name)
+    if index + 1 < len(SYSTEM_BAR_CHECKPOINTS):
+        following = state["window_observations"][SYSTEM_BAR_CHECKPOINTS[index + 1]].get("png_capture")
+        if not system_bar_interval_passes(following, 15) or capture["timing"]["end"] > following["start"]:
+            return False
+    return True
+
+
 def retain_system_bar_window(device: Device, output: Path, receipt: dict, name: str) -> None:
     state = receipt.setdefault("system_bar_evidence", {"scope": "fixed-rig-navigation-contrast",
         "profile": receipt.get("startup_display", {}).get("profile"), "serial": SERIAL,
@@ -1606,22 +1808,13 @@ def retain_system_bar_window(device: Device, output: Path, receipt: dict, name: 
     # window owner. Its state is a third sequential read, not the earlier PNG.
     taskbars = state.setdefault("taskbar_observations", {})
     require(name not in taskbars, "Duplicate Launcher Taskbar checkpoint")
-    taskbar = {"phase": "after_original_png_window_and_lightbar_observations", "command": {},
+    taskbar = {"attempt": 1, "phase": "after_original_png_window_and_lightbar_observations",
+               "command": {"timeout_seconds": 5}, "retained_text_file": name + ".taskbar.txt",
                "png_sha256": observed["png_sha256"], "xml_sha256": observed["xml_sha256"],
                "timing": {"clock": "host_monotonic", "start": time.monotonic()}}
     taskbars[name] = taskbar
-    try:
-        observe_interactive_command(device, SYSTEM_BAR_TASKBAR_QUERY, taskbar["command"],
-                                    timeout=5, retained_limit=SYSTEM_BAR_WINDOW_LIMIT)
-    except Exception as error:
-        taskbar["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
-    finally:
-        taskbar["timing"]["end"] = time.monotonic()
-    retained = taskbar["command"].get("stdout_tail", "")
-    path = output / (name + ".taskbar.txt")
-    path.write_text(retained, encoding="utf-8")
-    taskbar["retained_text_file"] = path.name
-    taskbar["retained_text_sha256"] = hashlib.sha256(retained.encode("utf-8")).hexdigest()
+    retain_taskbar_attempt(device, output, taskbar)
+    retain_taskbar_recapture(device, output, state, name)
 
 
 def qualify_system_bar_evidence(output: Path, receipt: dict) -> None:
@@ -1645,7 +1838,7 @@ def qualify_system_bar_evidence(output: Path, receipt: dict) -> None:
             except Exception as error:
                 row["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
         state["status"] = "passed"
-        require(system_bar_evidence_passes(state), "Installed navigation images or window observations did not qualify")
+        require(system_bar_evidence_passes(state, artifact_root=output), "Installed navigation images or window observations did not qualify")
     except Exception as error:
         state["status"] = "failed"
         state["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
@@ -1947,7 +2140,7 @@ def taskbar_state_fields_pass(text: str) -> bool:
     return True
 
 
-def system_bar_evidence_passes(state: dict) -> bool:
+def system_bar_evidence_passes(state: dict, *, artifact_root: Path | None = None) -> bool:
     if not (isinstance(state, dict) and state.get("scope") == "fixed-rig-navigation-contrast"
             and state.get("profile") == "raster-720x1280-280" and state.get("serial") == SERIAL
             and state.get("status") == "passed" and "error" not in state
@@ -1963,6 +2156,9 @@ def system_bar_evidence_passes(state: dict) -> bool:
             and re.fullmatch(r"[0-9a-f]{40}", state["source_commit"]) is not None
             and isinstance(state.get("unsigned_apk_sha256"), str)
             and re.fullmatch(r"[0-9a-f]{64}", state["unsigned_apk_sha256"]) is not None):
+        return False
+    recaptures = state.get("taskbar_recaptures", {})
+    if not isinstance(recaptures, dict) or not set(recaptures) <= set(SYSTEM_BAR_CHECKPOINTS):
         return False
     for name, observation in state["window_observations"].items():
         if not (isinstance(observation, dict) and observation.get("phase") == "after_original_png_capture"
@@ -2017,7 +2213,16 @@ def system_bar_evidence_passes(state: dict) -> bool:
                     for field in ("mTransitionDeferring", "mTransitionPending", "mTintChangePending"))
                 and lightbar_intensity_fields_pass(navigation)):
             return False
+        if name in recaptures:
+            if not taskbar_recapture_passes(state, name, artifact_root):
+                return False
+            continue
         taskbar = state["taskbar_observations"][name]
+        if isinstance(taskbar, dict) and "raw_streams" in taskbar:
+            if type(taskbar.get("attempt")) is not int or taskbar.get("attempt") != 1 or taskbar.get("parser_passed") is not True:
+                return False
+            if artifact_root is not None and not taskbar_files_match(taskbar, artifact_root, name + ".taskbar.txt"):
+                return False
         if not (isinstance(taskbar, dict) and "error" not in taskbar
                 and taskbar.get("phase") == "after_original_png_window_and_lightbar_observations"
                 and isinstance(taskbar.get("command"), dict)
@@ -2771,7 +2976,7 @@ def main() -> int:
         qualify_system_bar_evidence(output, receipt)
         receipt["status"] = "passed"
         complete_receipt(receipt, source, expected_mode=settings["mode"], expected_display_profile=display_profile,
-                         expected_system_bar_evidence=True)
+                         expected_system_bar_evidence=True, artifact_root=output)
     except Exception as error:
         receipt.update(status="failed", error=str(error))
         print("Installed emulator smoke failed: " + str(error), file=sys.stderr)
