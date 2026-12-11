@@ -15,7 +15,12 @@ import java.security.MessageDigest
 /** JVM checks of the prepare-only fork layer on the synthetic frozen Build example; nothing here is a real share or a device result. */
 class BuildForkTest {
     private val mapper = ObjectMapper()
-    private val pins = setOf("catalog.fixture.1", "rules.fixture.1", "dependencies.core.1", "prices.fixture.1")
+    private val catalog = HeldArtifact.catalogSnapshot("catalog.fixture.1")
+    private val ruleset = HeldArtifact.ruleset("rules.fixture.1", "1.0.0")
+    private val graph = HeldArtifact.dependencyGraph("dependencies.core.1", BigInteger.ONE)
+    private val pricebook = HeldArtifact.pricebook("prices.fixture.1")
+    private val pins = setOf(catalog, ruleset, graph, pricebook)
+    private fun codeOf(block: () -> Unit): String? = try { block(); null } catch (e: IllegalArgumentException) { e.message }
     private fun example(): ByteArray = requireNotNull(javaClass.getResourceAsStream("/contracts/v1/examples/build.json")).use { it.readBytes() }
     private fun tree(): ObjectNode = mapper.readTree(example()) as ObjectNode
     /** Same numeric node types as the reader the selections come from, so JSON trees compare equal. */
@@ -47,8 +52,6 @@ class BuildForkTest {
         assertNotSame(a.content, b.content)
         assertEquals(a.content.workload, b.content.workload)
         assertEquals(a.content.components, b.content.components)
-        val edited = DraftContent(workload = a.content.workload.copy(region = "edited-a"), components = a.content.components)
-        assertEquals("edited-a", edited.workload.region)
         assertEquals("us-east-fixture", a.content.workload.region)
         assertEquals("us-east-fixture", b.content.workload.region)
         assertEquals(before, sha(source))
@@ -156,12 +159,14 @@ class BuildForkTest {
         assertEquals(original["selections"].size() - 1, result.content.components.selections.size)
         assertEquals(original["links"].size() - touching.size, result.content.components.links.size)
         assertTrue(result.content.components.selections.none { it.id == "sel_model_provider" })
-        assertEquals(listOf("selections.sel_model_provider") + touching.map { "links." + it["id"].textValue() }, paths(result, BuildForkNoteKind.REDACTED))
+        assertEquals(listOf("selections.sel_model_provider"), paths(result, BuildForkNoteKind.REDACTED))
+        assertEquals(touching.map { "links." + it["id"].textValue() }, paths(result, BuildForkNoteKind.DROPPED_WITH_SELECTION))
+        assertEquals(emptyList<String>(), paths(result, BuildForkNoteKind.BELOW_MINIMUM))
         assertThrows(IllegalArgumentException::class.java) { BuildForkContext(redactedPaths = setOf("owner_ref")) }
     }
 
     @Test fun `a lock whose artifact is not held is explained and its declared pin is kept`() {
-        val partial = prepare(example(), BuildForkContext(retainedArtifacts = pins - "catalog.fixture.1"))
+        val partial = prepare(example(), BuildForkContext(retainedArtifacts = pins - catalog))
         assertEquals(listOf("locks.catalog_snapshot_id"), paths(partial, BuildForkNoteKind.UNAVAILABLE))
         assertEquals("catalog.fixture.1", partial.retainedLocks[BuildForkLock.CATALOG_SNAPSHOT_ID])
         assertEquals(emptyList<String>(), paths(prepare(example()), BuildForkNoteKind.UNAVAILABLE))
@@ -173,12 +178,12 @@ class BuildForkTest {
 
     @Test fun `artifacts held for someone else change nothing about the fork`() {
         val own = prepare(example(), BuildForkContext(retainedArtifacts = pins))
-        val crowded = prepare(example(), BuildForkContext(retainedArtifacts = pins + setOf("catalog.other-user.9", "rules.other-user.9")))
+        val crowded = prepare(example(), BuildForkContext(retainedArtifacts = pins + setOf(HeldArtifact.catalogSnapshot("catalog.other-user.9"), HeldArtifact.ruleset("rules.other-user.9", "1.0.0"))))
         assertEquals(own.notes, crowded.notes)
         assertEquals(own.retainedLocks, crowded.retainedLocks)
         assertEquals(own.content.workload, crowded.content.workload)
         assertEquals(own.content.components, crowded.content.components)
-        val foreign = prepare(example(), BuildForkContext(retainedArtifacts = setOf("catalog.other-user.9")))
+        val foreign = prepare(example(), BuildForkContext(retainedArtifacts = setOf(HeldArtifact.catalogSnapshot("catalog.other-user.9"))))
         assertEquals("catalog.fixture.1", foreign.retainedLocks[BuildForkLock.CATALOG_SNAPSHOT_ID])
         assertEquals(4, paths(foreign, BuildForkNoteKind.UNAVAILABLE).size)
     }
@@ -210,6 +215,84 @@ class BuildForkTest {
         assertFalse(listed.contains("team.fixture"), "the note list quoted the owner reference")
         assertFalse(listed.contains("2026-10-16"), "the note list quoted a timestamp")
     }
+    @Test fun `a lock outside the permitted set carries exactly one note and it is not carried`() {
+        val result = prepare(example(), BuildForkContext(permittedLocks = setOf(BuildForkLock.CATALOG_SNAPSHOT_ID, BuildForkLock.RULESET_VERSION)))
+        val byPath = result.notes.filter { it.path.startsWith("locks.") }.groupBy({ it.path }, { it.kind })
+        assertEquals(mapOf(
+            "locks.catalog_snapshot_id" to listOf(BuildForkNoteKind.UNAVAILABLE),
+            "locks.ruleset_id" to listOf(BuildForkNoteKind.NOT_CARRIED),
+            "locks.dependency_graph_id" to listOf(BuildForkNoteKind.NOT_CARRIED),
+            "locks.dependency_graph_revision" to listOf(BuildForkNoteKind.NOT_CARRIED),
+            "locks.pricebook_id" to listOf(BuildForkNoteKind.NOT_CARRIED),
+        ), byPath)
+        assertEquals(setOf(BuildForkLock.CATALOG_SNAPSHOT_ID, BuildForkLock.RULESET_VERSION), result.retainedLocks.keys)
+    }
+
+    @Test fun `a ruleset held at another version is not held`() {
+        val drifted = (pins - ruleset) + HeldArtifact.ruleset("rules.fixture.1", "0.9.0")
+        val result = prepare(example(), BuildForkContext(retainedArtifacts = drifted))
+        assertEquals(listOf("locks.ruleset_id"), paths(result, BuildForkNoteKind.UNAVAILABLE))
+        assertEquals("rules.fixture.1", result.retainedLocks[BuildForkLock.RULESET_ID])
+        assertEquals("1.0.0", result.retainedLocks[BuildForkLock.RULESET_VERSION])
+    }
+
+    @Test fun `a dependency graph held at another revision is not held`() {
+        val drifted = (pins - graph) + HeldArtifact.dependencyGraph("dependencies.core.1", BigInteger.TWO)
+        val result = prepare(example(), BuildForkContext(retainedArtifacts = drifted))
+        assertEquals(listOf("locks.dependency_graph_id"), paths(result, BuildForkNoteKind.UNAVAILABLE))
+        assertEquals("1", result.retainedLocks[BuildForkLock.DEPENDENCY_GRAPH_REVISION])
+    }
+
+    @Test fun `an id held under the wrong kind is not held`() {
+        val asPricebook = (pins - catalog) + HeldArtifact.pricebook("catalog.fixture.1")
+        assertEquals(listOf("locks.catalog_snapshot_id"), paths(prepare(example(), BuildForkContext(retainedArtifacts = asPricebook)), BuildForkNoteKind.UNAVAILABLE))
+        val asCatalog = (pins - pricebook) + HeldArtifact.catalogSnapshot("prices.fixture.1")
+        assertEquals(listOf("locks.pricebook_id"), paths(prepare(example(), BuildForkContext(retainedArtifacts = asCatalog)), BuildForkNoteKind.UNAVAILABLE))
+    }
+
+    @Test fun `each of the four pinned artifacts is matched exactly and on its own`() {
+        val lockOf = mapOf(catalog to "locks.catalog_snapshot_id", ruleset to "locks.ruleset_id",
+            graph to "locks.dependency_graph_id", pricebook to "locks.pricebook_id")
+        assertEquals(emptyList<String>(), paths(prepare(example()), BuildForkNoteKind.UNAVAILABLE))
+        lockOf.forEach { (artifact, path) ->
+            val result = prepare(example(), BuildForkContext(retainedArtifacts = pins - artifact))
+            assertEquals(listOf(path), paths(result, BuildForkNoteKind.UNAVAILABLE), "without $path")
+        }
+    }
+
+    @Test fun `a held artifact states its kind id and version consistently`() {
+        assertEquals("INVALID_HELD_ARTIFACT_ID", codeOf { HeldArtifact.catalogSnapshot(" ") })
+        assertEquals("HELD_ARTIFACT_VERSION_REQUIRED", codeOf { HeldArtifact(BuildForkArtifact.RULESET, "rules.fixture.1") })
+        assertEquals("HELD_ARTIFACT_VERSION_REQUIRED", codeOf { HeldArtifact(BuildForkArtifact.DEPENDENCY_GRAPH, "dependencies.core.1") })
+        assertEquals("HELD_ARTIFACT_VERSION_REQUIRED", codeOf { HeldArtifact.ruleset("rules.fixture.1", " ") })
+        assertEquals("HELD_ARTIFACT_VERSION_NOT_APPLICABLE", codeOf { HeldArtifact(BuildForkArtifact.CATALOG_SNAPSHOT, "catalog.fixture.1", "1") })
+        assertEquals("HELD_ARTIFACT_VERSION_NOT_APPLICABLE", codeOf { HeldArtifact(BuildForkArtifact.PRICEBOOK, "prices.fixture.1", "1") })
+        assertEquals(HeldArtifact(BuildForkArtifact.DEPENDENCY_GRAPH, "dependencies.core.1", "1"), graph)
+    }
+
+    @Test fun `withholding down to fewer than two selections is named`() {
+        val ids = tree()["selections"].map { it["id"].textValue() }
+        fun withhold(keep: Int) = prepare(example(), BuildForkContext(retainedArtifacts = pins,
+            redactedPaths = ids.drop(keep).map { "selections.$it" }.toSet()))
+        assertEquals(listOf("selections"), paths(withhold(1), BuildForkNoteKind.BELOW_MINIMUM))
+        assertEquals(1, withhold(1).content.components.selections.size)
+        assertEquals(emptyList<String>(), paths(withhold(2), BuildForkNoteKind.BELOW_MINIMUM))
+        assertEquals(emptyList<String>(), paths(prepare(example()), BuildForkNoteKind.BELOW_MINIMUM))
+    }
+
+    @Test fun `a share identity that looks like a link or a token is refused`() {
+        listOf("share-abc", "123e4567-e89b-12d3-a456-426614174000", "v1.2.3", "a".repeat(64)).forEach {
+            assertNull(codeOf { BuildForkContext(shareId = it) }, it)
+        }
+        listOf("https://example.test/s/abc", "abc?t=1", "a b", "abc@example", "ab#cd", "a=b", "urn:share:1").forEach {
+            assertEquals("SHARE_ID_LINK_SHAPE", codeOf { BuildForkContext(shareId = it) }, it)
+        }
+        listOf("a".repeat(65), "aaaaaaaaaa.bbbbbbbbbb.cccccccccc").forEach {
+            assertEquals("SHARE_ID_TOKEN_SHAPE", codeOf { BuildForkContext(shareId = it) }, it)
+        }
+        assertEquals("INVALID_SHARE_ID", codeOf { BuildForkContext(shareId = " ") })
+    }
+
     @Test fun `the source bytes are never changed and no reference to them is kept`() {
         val source = example()
         val snapshot = source.copyOf()

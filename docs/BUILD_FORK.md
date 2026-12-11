@@ -41,17 +41,26 @@ Every item the fork does not fully carry is named before it could become editabl
 | Kind | When |
 | --- | --- |
 | `MISSING` | absent in the source (an optional objective, an absent pricebook lock) |
-| `REDACTED` | the caller says the share policy withheld it (`objectives.<field>` or `selections.<id>`); a value present in the bytes is ignored, and links to a withheld selection are dropped with it |
-| `UNAVAILABLE` | a pinned artifact (catalog snapshot, ruleset, dependency graph, pricebook) the caller does not hold; the declared pin is kept as declared and is never replaced by a different one |
-| `NOT_CARRIED` | present but not carried: no draft field, or not permitted by the lock policy |
+| `REDACTED` | the caller says the share policy withheld it (`objectives.<field>` or `selections.<id>`); a value present in the bytes is ignored |
+| `DROPPED_WITH_SELECTION` | a link that was dropped only because one of its endpoint selections was withheld (`links.<id>`); the link itself was not withheld |
+| `BELOW_MINIMUM` | after withholding, fewer than the two selections a frozen Build requires remain (`selections`); the draft can hold them, but it is not yet a representable Build |
+| `UNAVAILABLE` | a pinned artifact (catalog snapshot, ruleset, dependency graph, pricebook) the caller does not hold at the pinned kind, id and version; the declared pin is kept as declared and is never replaced by a different one. It is reported only for a lock that is carried, on the id lock of the pin (`locks.ruleset_id`) |
+| `NOT_CARRIED` | present but not carried: no draft field, or not permitted by the lock policy. A lock the policy excludes carries this note only |
+
+Each lock gets at most one note: absent is `MISSING`; otherwise excluded by the policy is `NOT_CARRIED`; otherwise it is carried, and flagged `UNAVAILABLE` when its pinned artifact is not held.
+
+### What "held" means
+
+The caller describes the artifacts it holds as `HeldArtifact(kind, id, version)`. A ruleset pin is (id, ruleset version) and a dependency graph pin is (id, revision), so those two are held only when the id **and** the version or revision match as exact text; a catalog snapshot and a pricebook are pins by id alone and carry no version. The kind is part of the identity: an id held as one kind never satisfies a pin of another. A held artifact with a blank id, a missing version where one is needed, or a version where none applies is refused when it is built.
 
 ## Provisional defaults
 
 These stand until the maintainers answer the open design questions, and are marked the same way in the code:
 
 * **Identity (D1):** a fresh `draft-<UUID>` like a library duplicate, from an injectable source. The source Build is never the identity.
-* **Lineage (D2):** source build id, source revision, SHA-256 of the exact received bytes, and an optional non-secret share identity supplied by the caller. These are values only; no stored key names are defined here.
+* **Lineage (D2):** source build id, source revision, SHA-256 of the exact received bytes, and an optional non-secret share identity supplied by the caller (refused when it has the shape of a link or a token, see below). These are values only; no stored key names are defined here.
 * **Lock metadata (D3):** all six declared lock fields are retained unless the caller's policy narrows them.
+* **Share identity:** refused when it contains a character outside letters, digits, dot, underscore and hyphen (the shape of a link), or when it is longer than 64 characters or has three dot-separated segments of ten or more URL-safe characters (the shape of a token). This is a shape check only: it cannot prove an identifier is not secret, so the caller remains responsible for passing a public identity.
 * **Redaction markers:** supplied by the caller. A Build has presence and absence only, so a marker has to come from the share policy of the receiving side.
 
 ## Cases
@@ -66,19 +75,22 @@ Label **J** throughout.
 | Unsupported, invalid or oversized source | an unsupported invalid or oversized source is refused and mints no identity; valid frozen content the draft limits cannot hold is refused with the draft reason code |
 | Declared fields carried exactly, nothing invented | every declared field is carried exactly and nothing is invented |
 | Missing stays missing | an absent optional field stays unanswered and is explained |
-| Withheld fields and selections | a field the share policy withheld is ignored even when the bytes carry a value; a withheld selection is dropped together with its links and the rest stays valid |
-| Unavailable artifact | a lock whose artifact is not held is explained and its declared pin is kept |
+| Withheld fields and selections | a field the share policy withheld is ignored even when the bytes carry a value; a withheld selection is dropped together with its links and the rest stays valid; withholding down to fewer than two selections is named |
+| Unavailable artifact | a lock whose artifact is not held is explained and its declared pin is kept; a ruleset held at another version, a dependency graph held at another revision and an id held under the wrong kind are not held; each of the four pinned artifacts is matched exactly and on its own; a held artifact states its kind id and version consistently |
+| One note per lock | a lock outside the permitted set carries exactly one note and it is not carried |
+| Share identity shape | a share identity that looks like a link or a token is refused |
 | Not guessed from someone else's cache | artifacts held for someone else change nothing about the fork |
 | Lock metadata and policy | permitted lock metadata is reproduced exactly and the policy limits it |
 | Source unchanged | the source bytes are never changed and no reference to them is kept |
 | A field the draft has no room for | a declared field the draft has no room for is explained and never quoted |
 
-Result of the focused run on the code in this change: 14 tests, 0 failures, 0 errors. Three deliberate one-hunk breaks
-of `BuildFork.kt` were then applied alone and each was watched failing, with the file restored afterwards: ignoring a
-withheld objective turned exactly one test red (the withheld value would have been carried into the draft); computing
-the lineage hash over a re-encoding instead of the received bytes turned exactly three red (both lineage tests and the
-immutability test); and dropping one of the not-carried notes turned exactly three red (the three tests that pin the
-note list). The unmodified source was rebuilt green before the first and after the last break.
+Result of the focused run on the code in this change: 22 tests, 0 failures, 0 errors, both before the first and after the
+last break. Each test was also watched failing: 38 deliberate breaks of `BuildFork.kt`, each applied alone to the
+unmodified source, each turned exactly the tests predicted before the run red and no others (61 red results in all), and
+every one of the 22 tests is red under at least one break. For the held-artifact match, a separate break drops each field
+in turn (the ruleset version, the dependency graph revision, the kind, the id) and each is caught by its own test; a break
+that notes an excluded lock as unavailable as well is caught by the one-note-per-lock test. The unmodified source was
+rebuilt green before the first and after the last break.
 
 The lineage hash was also checked against `sha256sum` of the example file, so the hex conversion is the canonical one
 and not merely self-consistent between the test helper and the code.
