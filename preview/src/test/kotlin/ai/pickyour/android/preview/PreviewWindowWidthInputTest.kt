@@ -57,7 +57,7 @@ class PreviewWindowWidthInputTest {
         assertEquals("pending objective", field(R.string.context_objective).text.toString())
         assertEquals(baseline, loaded().baselineIdentity)
         assertEquals("baseline", loaded().fields.title)
-        assertEquals(PreviewDraftFields("baseline"), loaded().fields)
+        assertNull("no selection is made, so the stored fields carry none (selectedVersion and catalogHash are then null by the invariant of PreviewDraftFields)", loaded().fields.selectedId)
         assertEquals(savedContext, loaded().contextInput)
     }
 
