@@ -32,20 +32,23 @@ class PreviewWindowWidthInputTest {
     }
     @After fun close() { controller.pause().stop().destroy() }
 
-    @Test @Config(qualifiers = "w320dp-h480dp") fun pendingInputSurvivesRecreationAtWidth320Dp() = assertPendingInputSurvivesRecreation()
-    @Test @Config(qualifiers = "w599dp-h480dp") fun pendingInputSurvivesRecreationAtWidth599Dp() = assertPendingInputSurvivesRecreation()
-    @Test @Config(qualifiers = "w600dp-h480dp") fun pendingInputSurvivesRecreationAtWidth600Dp() = assertPendingInputSurvivesRecreation()
-    @Test @Config(qualifiers = "w839dp-h480dp") fun pendingInputSurvivesRecreationAtWidth839Dp() = assertPendingInputSurvivesRecreation()
-    @Test @Config(qualifiers = "w840dp-h480dp") fun pendingInputSurvivesRecreationAtWidth840Dp() = assertPendingInputSurvivesRecreation()
-    @Test @Config(qualifiers = "w1199dp-h480dp") fun pendingInputSurvivesRecreationAtWidth1199Dp() = assertPendingInputSurvivesRecreation()
-    @Test @Config(qualifiers = "w1200dp-h480dp") fun pendingInputSurvivesRecreationAtWidth1200Dp() = assertPendingInputSurvivesRecreation()
-    @Test @Config(qualifiers = "w1599dp-h480dp") fun pendingInputSurvivesRecreationAtWidth1599Dp() = assertPendingInputSurvivesRecreation()
-    @Test @Config(qualifiers = "w1600dp-h480dp") fun pendingInputSurvivesRecreationAtWidth1600Dp() = assertPendingInputSurvivesRecreation()
+    @Test @Config(qualifiers = "w320dp-h480dp") fun pendingInputSurvivesRecreationAtWidth320Dp() = assertPendingInputSurvivesRecreation(320)
+    @Test @Config(qualifiers = "w599dp-h480dp") fun pendingInputSurvivesRecreationAtWidth599Dp() = assertPendingInputSurvivesRecreation(599)
+    @Test @Config(qualifiers = "w600dp-h480dp") fun pendingInputSurvivesRecreationAtWidth600Dp() = assertPendingInputSurvivesRecreation(600)
+    @Test @Config(qualifiers = "w839dp-h480dp") fun pendingInputSurvivesRecreationAtWidth839Dp() = assertPendingInputSurvivesRecreation(839)
+    @Test @Config(qualifiers = "w840dp-h480dp") fun pendingInputSurvivesRecreationAtWidth840Dp() = assertPendingInputSurvivesRecreation(840)
+    @Test @Config(qualifiers = "w1199dp-h480dp") fun pendingInputSurvivesRecreationAtWidth1199Dp() = assertPendingInputSurvivesRecreation(1199)
+    @Test @Config(qualifiers = "w1200dp-h480dp") fun pendingInputSurvivesRecreationAtWidth1200Dp() = assertPendingInputSurvivesRecreation(1200)
+    @Test @Config(qualifiers = "w1599dp-h480dp") fun pendingInputSurvivesRecreationAtWidth1599Dp() = assertPendingInputSurvivesRecreation(1599)
+    @Test @Config(qualifiers = "w1600dp-h480dp") fun pendingInputSurvivesRecreationAtWidth1600Dp() = assertPendingInputSurvivesRecreation(1600)
 
-    private fun assertPendingInputSurvivesRecreation() {
+    private fun assertPendingInputSurvivesRecreation(width: Int) {
+        assertEquals("The qualifier did not apply the width typed beside it", width,
+            activity.resources.configuration.screenWidthDp)
         field(R.string.draft_title).setText("baseline")
         save()
         val baseline = loaded().baselineIdentity
+        val savedContext = loaded().contextInput
         AutosaveUiClock.pause()
         field(R.string.draft_title).setText("pending title")
         field(R.string.context_objective).setText("pending objective")
@@ -53,6 +56,9 @@ class PreviewWindowWidthInputTest {
         assertEquals("pending title", field(R.string.draft_title).text.toString())
         assertEquals("pending objective", field(R.string.context_objective).text.toString())
         assertEquals(baseline, loaded().baselineIdentity)
+        assertEquals("baseline", loaded().fields.title)
+        assertEquals(PreviewDraftFields("baseline"), loaded().fields)
+        assertEquals(savedContext, loaded().contextInput)
     }
 
     private fun views(root: View = activity.window.decorView): List<View> = buildList {

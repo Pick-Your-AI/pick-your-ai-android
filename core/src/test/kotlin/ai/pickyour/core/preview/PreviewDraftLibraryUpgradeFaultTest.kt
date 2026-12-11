@@ -17,7 +17,7 @@ class PreviewDraftLibraryUpgradeFaultTest {
             .save(created.record, PreviewDraftFields("predecessor title")) as PreviewDraftSave.Saved
         val before = contents()
         val faulty = PreviewDraftLibrary(root, {}, {}, { throw IOException("injected directory scan failure") })
-        assertThrows(IllegalArgumentException::class.java) { faulty.openLegacy() }
+        assertEquals("Draft unavailable: IO_FAILURE", assertThrows(IllegalArgumentException::class.java) { faulty.openLegacy() }.message)
         assertFalse(Files.exists(root.resolve("guest-draft")))
         assertEquals(before, contents())
         assertEquals(PreviewDraftLoad.Missing, PreviewDraftLibrary(root).openLegacy().load())
