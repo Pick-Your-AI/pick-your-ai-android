@@ -25,7 +25,7 @@ Measured at commit c948b709163d25cd4b42e8a562ab9be6ada50409.
 | --- | --- | --- | --- | --- | --- |
 | Gradle distribution | 8.11.1 | gradle/wrapper/gradle-wrapper.properties:4 | repository maintainer | wrapper distribution change | measured |
 | Wrapper jar SHA-256 | 2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046 | gradle/wrapper/wrapper.sha256:1 | repository maintainer | wrapper jar change | measured |
-| Strict dependency verification | enabled; 2,630 lines | gradle/verification-metadata.xml | repository maintainer | dependency graph change | measured |
+| Strict dependency verification | verify-metadata=true; 360 components, 2,630 lines | gradle/verification-metadata.xml:4 | repository maintainer | dependency graph change | measured |
 | Kotlin | 2.1.20 | build.gradle.kts:9 | repository maintainer | Kotlin upgrade | measured |
 | JVM toolchain | 21 | core/build.gradle.kts:2 | repository maintainer | JDK or toolchain change | measured |
 | Kotlin jvmTarget | JVM_17 | core/build.gradle.kts:2 | repository maintainer | JDK or toolchain change | measured |
@@ -35,10 +35,10 @@ Measured at commit c948b709163d25cd4b42e8a562ab9be6ada50409.
 | Dependency locking | lockAllConfigurations | core/build.gradle.kts:16 | repository maintainer | lockfile policy change | measured |
 | Gradle lockfile | 36 locked dependency entries (40 lines) | core/gradle.lockfile | repository maintainer | any dependency resolution change | measured |
 | Python reference pins | 10 packages pinned on Python 3.12, hash-locked | requirements-contracts.txt, requirements-contracts.lock | contract lane owner | reference tooling change | measured |
-| compileSdk and targetSdk | 35 | docs/REPOSITORY_SCOPE.md:10-11 | release qualification owner | Play target API policy | measured; decision open: D2 |
-| minSdk | 26 | docs/REPOSITORY_SCOPE.md:10-11 | release qualification owner | supported-device decision | measured; decision open: D1 |
+| compileSdk and targetSdk | SDK 35 | docs/REPOSITORY_SCOPE.md:11 | release qualification owner | Play target API policy | measured; decision open: D2 |
+| minSdk | minSdk 26 | docs/REPOSITORY_SCOPE.md:11 | release qualification owner | supported-device decision | measured; decision open: D1 |
 | Frozen shared contracts | v1; contract_version 1.0.0; 43 files in the import manifest | contracts/v1/IMPORT_MANIFEST.json:3, docs/REPOSITORY_SCOPE.md:163 | contract lane owner | contract semantics change through the research contract lane | measured |
-| Platform policy obligations | five obligations, official sources accessed 2026-10-19 | docs/PLAY_POLICY_REGISTER.md:32-38 | support/operations owner | any policy refresh trigger | measured; decisions open: D1-D3 |
+| Platform policy obligations | five obligations, official sources accessed 2026-10-19 | docs/PLAY_POLICY_REGISTER.md:3, :32-38 | support/operations owner | any policy refresh trigger | measured; decisions open: D1-D3 |
 
 ## Platform policy facts
 

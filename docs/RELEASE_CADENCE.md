@@ -3,8 +3,8 @@
 ## Purpose
 
 This document records when the platform policy record is refreshed and what evidence
-must be retained when it is. It extends the published refresh triggers to contract changes and SDK end-of-support
-notices.
+must be retained when it is. It extends the published refresh triggers to contract
+changes and SDK end-of-support notices.
 
 It is a record, not a decision. It grants no release, store or production authority.
 

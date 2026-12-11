@@ -3,7 +3,7 @@
 
 Stdlib only. Compatible with Python 3.12 (no 3.13+ features).
 
-Six assertions:
+Eight assertions:
   A1  every cited file:line still holds EVERY claimed token (case-insensitive,
       because the register is a human-readable summary of the source line). A
       claimed token is a version, hash, number, code identifier, or enum constant;
@@ -22,6 +22,14 @@ Six assertions:
   A6  the row set is pinned to EXPECTED_ITEMS: a missing row, an added row or a
       duplicate is a finding. Without the pin, deleting an obligation still printed a
       smaller count and exited 0.
+  A7  a qualified claim must be held WITH its qualifier: `SDK 35` or
+      `verify-metadata=true` is checked as a label immediately before its value. A
+      bare number is satisfied by any other number on the same cited line, which is
+      how two SDK rows survived substitution by the `21` and `17` in their paragraph.
+  A8  an access date a row states must be the date its cited lines record. A5 keeps
+      dates out of the token claims on purpose, which left the one date a table row
+      does state checked by nothing: `2026-10-19` could become `2023-10-19` and the
+      register still passed.
 
 Exit 0 when all rows pass, 1 when any assertion fails. Each failure is reported as
   ASSERTION <id> <row-item>: <message>
@@ -40,7 +48,7 @@ ALLOWED_ROLES = {
 }
 
 CITATION_RE = re.compile(
-    r"([A-Za-z0-9_./-]+\.[A-Za-z][A-Za-z0-9]*)"
+    r"(?:([A-Za-z0-9_./-]+\.[A-Za-z][A-Za-z0-9]*))?"
     r"(?::(\d+)(?:-(\d+))?)?"
 )
 VERSION_RE = re.compile(r"\d+\.\d+(?:\.\d+)*")
@@ -98,9 +106,22 @@ def parse_rows(text):
 
 
 def parse_citations(source):
+    """Read `path:line`, `path:lo-hi` and a bare `:lo-hi` that continues the last path.
+
+    The continuation form is checked rather than dropped: a citation the reader
+    quietly ignores is a citation that proves nothing, and the register already
+    writes `path:3, :32-38` for one row.
+    """
     out = []
+    last_path = None
     for m in CITATION_RE.finditer(source):
-        out.append((m.group(1),
+        if m.group(1) is None and m.group(2) is None:
+            continue                      # the regex can match empty; nothing is cited
+        path = m.group(1) or last_path
+        if path is None:
+            continue                      # a range with no path before it cites nothing
+        last_path = path
+        out.append((path,
                     int(m.group(2)) if m.group(2) else None,
                     int(m.group(3)) if m.group(3) else None))
     return out
@@ -159,6 +180,7 @@ def compute_value(path, lines):
     base = os.path.basename(path)
     if base == "verification-metadata.xml":
         out["lines"] = len(lines)
+        out["components"] = sum(1 for l in lines if l.strip().startswith("<component "))
     elif base == "gradle.lockfile":
         deps = [l for l in lines if l.strip() and not l.startswith("#")
                 and not l.strip().startswith("empty=")]
@@ -181,6 +203,10 @@ def compute_value(path, lines):
     return out
 
 
+COUNT_RE = re.compile(
+    r"\d[\d,]*\s+(?:lines|components|locked dependency entr\w*|packages|files in the import manifest)")
+
+
 def extract_counts(value):
     """Pull the claimed counts out of a value cell."""
     out = {}
@@ -199,6 +225,9 @@ def extract_counts(value):
     m = re.search(r"(\d+)\s+files in the import manifest", value)
     if m:
         out["files"] = int(m.group(1))
+    m = re.search(r"(\d[\d,]*)\s+components", value)
+    if m:
+        out["components"] = int(m.group(1).replace(",", ""))
     return out
 
 
@@ -230,17 +259,17 @@ def check_a1(row, tree, findings):
         hi = hi if hi else lo
         hi = min(hi, len(lines))
         line_blobs.append(" ".join(lines[lo - 1:hi]))
-        # a line citation of the import manifest still needs its file count computed
-        # from the whole file; the line blob alone cannot prove the count.
-        if os.path.basename(path) == "IMPORT_MANIFEST.json":
-            computed = compute_value(path, lines)
-            claimed = extract_counts(value)
-            if computed.get("files") is not None and claimed.get("files") is not None \
-                    and computed["files"] != claimed["files"]:
+        # a line citation still cannot prove a whole-file count: compute it from the
+        # whole file whenever the value claims one.
+        computed = compute_value(path, lines)
+        claimed = extract_counts(value)
+        for label, want in claimed.items():
+            got = computed.get(label)
+            if got is not None and got != want:
                 findings.append(("A1", item,
-                    "%s: claimed %s files in the import manifest but it computes %s"
-                    % (path, claimed["files"], computed["files"])))
-    tokens = claim_tokens(value)
+                    "%s: claimed %s %s but file computes %s" % (path, want, label, got)))
+    # a whole-file count is proven by compute_value, never by the cited line
+    tokens = claim_tokens(COUNT_RE.sub(" ", value))
     if tokens and line_blobs:
         # every claimed token must be held by the cited lines. A bare number must
         # appear standalone (so "17" is not satisfied by the enum constant JVM_17);
@@ -366,6 +395,83 @@ def check_a5(text, tree, findings):
                                  "date %s is not held by the cited lines" % d))
 
 
+LABEL_NUM_RE = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9_.-]*)\s+(\d+(?:\.\d+)*)")
+LABEL_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9_.-]*)=(\w+)")
+ACCESSED_RE = re.compile(r"accessed\s+(\d{4}-\d{2}-\d{2})")
+
+
+def _qualified_in_blob(label, held, blob):
+    """Does the cited text carry this label immediately before this value?
+
+    Separate by at most a separator run, so `verify-metadata=true` matches
+    `<verify-metadata>true</verify-metadata>` and `SDK 35` matches
+    `compile/target SDK 35`, while `SDK 35` does NOT match `minSdk 35` (there the
+    word before the number is minSdk) and `verify-metadata=true` does not match
+    `verify-metadata>false`.
+    """
+    pattern = r"(?<![A-Za-z0-9_])" + re.escape(label) + r"[-_\s:=<>()\"\']*" \
+        + re.escape(held) + r"(?![A-Za-z0-9_])"
+    return re.search(pattern, blob, re.IGNORECASE) is not None
+
+
+def check_a7(row, tree, findings):
+    """A qualified claim must be held with its qualifier, not just its number.
+
+    A bare number is satisfied by any other number on the cited line, which is how
+    two SDK values survived substitution by `21` and `17` from the same paragraph.
+    Writing the value as `SDK 35` or `verify-metadata=true` makes the claim
+    falsifiable: the label has to sit immediately before the value in the source.
+    """
+    item, value = row["item"], row["value"]
+    cites = parse_citations(row["source"])
+    blobs = []
+    for path, lo, hi in cites:
+        lines = read_lines(tree, path)
+        if lines is None or lo is None or lo > len(lines):
+            continue
+        blob = " ".join(lines[lo - 1:min(hi or lo, len(lines))])
+        blobs.append(blob)
+    blob = " ".join(blobs)
+    if not blob:
+        return  # A1/A4 own a row with no readable cited line
+    # an access date is A8's claim, not a labelled number
+    scan = ACCESSED_RE.sub("accessed DATE", value)
+    for label, num in LABEL_NUM_RE.findall(scan):
+        if not _qualified_in_blob(label, num, blob):
+            findings.append(("A7", item,
+                "claimed %s %s but the cited lines do not hold that label before that value"
+                % (label, num)))
+    for label, word in LABEL_FLAG_RE.findall(value):
+        if not _qualified_in_blob(label, word, blob):
+            findings.append(("A7", item,
+                "claimed %s=%s but the cited lines do not hold that assignment" % (label, word)))
+
+
+def check_a8(row, tree, findings):
+    """An access date the register states must be the date its source records.
+
+    A5 keeps dates out of the token claims on purpose, because a policy date is a
+    prose fact, not a table cell. That left the one date a table row does state --
+    when its sources were read -- checked by nothing at all: `2026-10-19` could
+    become `2023-10-19` and the register still passed.
+    """
+    item, value = row["item"], row["value"]
+    claimed = ACCESSED_RE.findall(value)
+    if not claimed:
+        return
+    blobs = []
+    for path, lo, hi in parse_citations(row["source"]):
+        lines = read_lines(tree, path)
+        if lines is None or lo is None or lo > len(lines):
+            continue
+        blobs.append(" ".join(lines[lo - 1:min(hi or lo, len(lines))]))
+    blob = " ".join(blobs)
+    for date in claimed:
+        if date not in blob:
+            findings.append(("A8", item,
+                "claims sources accessed %s but no cited line records that date" % date))
+
+
 def check_a6(rows, findings):
     """The row set is pinned: a missing or added row is a finding, not a new count."""
     present = [r["item"] for r in rows]
@@ -386,6 +492,8 @@ def check(register_path, tree):
     findings = []
     for row in rows:
         check_a1(row, tree, findings)
+        check_a7(row, tree, findings)
+        check_a8(row, tree, findings)
         check_a2(row, findings)
         check_a3(row, tree, findings)
         check_a4(row, tree, findings)
@@ -404,7 +512,7 @@ def main():
             print("ASSERTION %s %s: %s" % (aid, item, msg))
         print("FAIL: %d finding(s)" % len(findings))
         return 1
-    print("PASS: all rows satisfy A1-A6 and the row set is pinned")
+    print("PASS: all rows satisfy A1-A8 and the row set is pinned")
     return 0
 
 

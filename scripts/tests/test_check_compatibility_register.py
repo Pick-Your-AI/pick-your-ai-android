@@ -197,6 +197,65 @@ class TestChecker(unittest.TestCase):
         fired = self.assert_fired(findings, "A6", "Android Gradle Plugin")
         print("  RED 11 fired: %s" % fired[2])
 
+    def test_red_12_qualified_value_substituted(self):
+        # RED CASE 12 (A7): a qualified value swapped for another number on the same
+        # cited lines. `SDK 35` -> `SDK 26` passes a bare-token check, because 26 is
+        # on that line too; it fails once the label has to sit before the number.
+        def mutate(text):
+            return text.replace("| SDK 35 |", "| SDK 26 |")
+        rows, findings = run_on_copy(mutate)
+        fired = self.assert_fired(findings, "A7", "compileSdk and targetSdk")
+        print("  RED 12 fired: %s" % fired[2])
+
+    def test_red_13_boolean_flag_flipped(self):
+        # RED CASE 13 (A7): the row that used to say "enabled; 2,630 lines" claimed a
+        # word nothing read. As `verify-metadata=false` it must be refuted by the line
+        # that turns verification on.
+        def mutate(text):
+            return text.replace("verify-metadata=true", "verify-metadata=false")
+        rows, findings = run_on_copy(mutate)
+        fired = self.assert_fired(findings, "A7", "Strict dependency verification")
+        print("  RED 13 fired: %s" % fired[2])
+
+    def test_red_14_access_date_substituted(self):
+        # RED CASE 14 (A8): the access date is the freshness signal the cadence exists
+        # to maintain, and it was the one date no check read.
+        def mutate(text):
+            return text.replace("accessed 2026-10-19", "accessed 2023-10-19")
+        rows, findings = run_on_copy(mutate)
+        fired = self.assert_fired(findings, "A8", "Platform policy obligations")
+        print("  RED 14 fired: %s" % fired[2])
+
+    def test_red_15_component_count_wrong(self):
+        # RED CASE 15 (A1): the strict-verification row's component count is the only
+        # claim that reads a whole 2,630-line file. 360 -> 361 must fire: if the
+        # components computation is removed, nothing computes the count and this case
+        # goes green, which is why test_components_are_computed exists beside it.
+        def mutate(text):
+            return text.replace("360 components", "361 components")
+        rows, findings = run_on_copy(mutate)
+        fired = self.assert_fired(findings, "A1", "Strict dependency verification")
+        print("  RED 15 fired: %s" % fired[2])
+
+    def test_components_are_computed(self):
+        # The computation itself, asserted directly: deleting components from
+        # compute_value leaves test_red_15 unable to fire, and this test names why.
+        lines = chk.read_lines(TREE, "gradle/verification-metadata.xml")
+        self.assertIsNotNone(lines, "verification-metadata.xml must be readable")
+        computed = chk.compute_value("gradle/verification-metadata.xml", lines)
+        self.assertIn("components", computed,
+                      "compute_value no longer counts <component> entries")
+        self.assertEqual(computed["components"], 360)
+
+    def test_citation_continuation_is_checked_not_dropped(self):
+        # A citation form the reader silently ignores proves nothing: `path:3, :32-38`
+        # must resolve to two ranges, and a bare path to a whole-file citation.
+        parse = chk.parse_citations
+        self.assertEqual(parse("docs/x.md:3, :32-38"),
+                         [("docs/x.md", 3, None), ("docs/x.md", 32, 38)])
+        self.assertEqual(parse("gradle/verification-metadata.xml"),
+                         [("gradle/verification-metadata.xml", None, None)])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
