@@ -80,6 +80,8 @@ class DraftCompatibleOptionsVerdictSeverityTest {
         val option = completed(ready(i, source, slot, listOf(conflict))).options.single()
         assertEquals(setOf("fail"), option.reasons.map { it.finding.outcome }.toSet())
         assertEquals(setOf("warning"), option.reasons.map { it.finding.severity }.toSet())
+        // Exact attribution: one reason per flipped rule, in ruleset order. A dropped or extra reason fails here.
+        assertEquals(listOf("rule.model.provider.match", "rule.api.model.access"), option.reasons.map { it.finding.ruleId })
         assertEquals(CompatibleOptionVerdict.INCOMPATIBLE, option.verdict)
     }
 }
