@@ -237,6 +237,68 @@ class TestChecker(unittest.TestCase):
         fired = self.assert_fired(findings, "A1", "Strict dependency verification")
         print("  RED 15 fired: %s" % fired[2])
 
+    def test_red_16_widened_citation_refused(self):
+        # RED CASE 16 (A1): a citation widened to a block is not proof for a value.
+        # `gradle-wrapper.properties:4` states 8.11.1; `:1-7` states it too, but the
+        # citation then also covers every neighbour, so a substituted value hides in
+        # the block. A value has one home line, so the row must cite that line.
+        def mutate(text):
+            return text.replace("gradle/wrapper/gradle-wrapper.properties:4",
+                                "gradle/wrapper/gradle-wrapper.properties:1-7")
+        rows, findings = run_on_copy(mutate)
+        fired = self.assert_fired(findings, "A1", "Gradle distribution")
+        self.assertIn("cite the line, not the block", fired[2])
+        print("  RED 16 fired: %s" % fired[2])
+
+    def test_red_17_widened_citation_hides_a_substitution(self):
+        # RED CASE 17 (A1): the review's class, on a row whose neighbour line holds the
+        # substituted number. `JVM toolchain` 21 -> 17 cited `build.gradle.kts:1-3`:
+        # line 3 states 17, and the joined blob accepted it.
+        def mutate(text):
+            return text.replace("| JVM toolchain | 21 | core/build.gradle.kts:2 |",
+                                "| JVM toolchain | 17 | core/build.gradle.kts:1-3 |")
+        rows, findings = run_on_copy(mutate)
+        fired = self.assert_fired(findings, "A1", "JVM toolchain")
+        print("  RED 17 fired: %s" % fired[2])
+
+    def test_red_18_label_wrong_on_the_cited_line(self):
+        # RED CASE 18 (A7): the number is on the cited line, the label is not. `SDK 21`
+        # against `build.gradle.kts:2` holds 21, so A1 must stay green and only the
+        # qualifier check may fire.
+        def mutate(text):
+            return text.replace("| JVM toolchain | 21 | core/build.gradle.kts:2 |",
+                                "| JVM toolchain | SDK 21 | core/build.gradle.kts:2 |")
+        rows, findings = run_on_copy(mutate)
+        fired = self.assert_fired(findings, "A7", "JVM toolchain")
+        print("  RED 18 fired: %s" % fired[2])
+
+    def test_red_19_label_and_value_on_different_lines(self):
+        # RED CASE 19 (A7): a label on one cited line and its value on the next. The
+        # joined blob used to match across the line break, which is how a widened
+        # citation survived; the qualifier must sit on the SAME line as its value.
+        tmp = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(tmp, "docs"))
+            with open(os.path.join(tmp, "docs", "x.md"), "w", encoding="utf-8") as fh:
+                fh.write("verify-metadata\n")
+                fh.write("true\n")
+            register = (
+                "# Compatibility register\n\n"
+                "| Item | Current value | Source | Owner role | Review trigger | Status |\n"
+                "| --- | --- | --- | --- | --- | --- |\n"
+                "| Strict dependency verification | verify-metadata=true | docs/x.md:1-2 "
+                "| repository maintainer | dependency graph change | measured |\n"
+            )
+            reg_path = os.path.join(tmp, "REGISTER.md")
+            with open(reg_path, "w", encoding="utf-8") as fh:
+                fh.write(register)
+            rows, findings = chk.check(reg_path, tmp)
+            fired = self.assert_fired(findings, "A7", "Strict dependency verification",
+                                      ignore=("A6",))
+            print("  RED 19 fired: %s" % fired[2])
+        finally:
+            shutil.rmtree(tmp)
+
     def test_components_are_computed(self):
         # The computation itself, asserted directly: deleting components from
         # compute_value leaves test_red_15 unable to fire, and this test names why.

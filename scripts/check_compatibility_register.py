@@ -9,7 +9,9 @@ Eight assertions:
       claimed token is a version, hash, number, code identifier, or enum constant;
       date components and lowercase prose are not claims. Rows that cite no line
       have their value COMPUTED from the whole file (line count, entry count,
-      pin count).
+      pin count). Each token must be held by ONE cited line, and a row that claims
+      a value cites the line that states it rather than a block: a joined range let
+      a neighbouring line satisfy a substituted value, so `:1-7` proved nothing.
   A2  every row has an owner ROLE drawn from the allowed-role allowlist.
   A3  no row points into a changed contracts/v1 or FROZEN_* path: a cited frozen
       contract file's on-disk SHA-256 equals the import manifest's recorded SHA-256,
@@ -23,9 +25,10 @@ Eight assertions:
       duplicate is a finding. Without the pin, deleting an obligation still printed a
       smaller count and exited 0.
   A7  a qualified claim must be held WITH its qualifier: `SDK 35` or
-      `verify-metadata=true` is checked as a label immediately before its value. A
-      bare number is satisfied by any other number on the same cited line, which is
-      how two SDK rows survived substitution by the `21` and `17` in their paragraph.
+      `verify-metadata=true` is checked as a label immediately before its value, on
+      the same cited line. A bare number is satisfied by any other number on the
+      same cited line, which is how two SDK rows survived substitution by the `21`
+      and `17` in their paragraph.
   A8  an access date a row states must be the date its cited lines record. A5 keeps
       dates out of the token claims on purpose, which left the one date a table row
       does state checked by nothing: `2026-10-19` could become `2023-10-19` and the
@@ -238,7 +241,8 @@ def check_a1(row, tree, findings):
     if not cites:
         findings.append(("A1", item, "no source citation parsed"))
         return
-    line_blobs = []
+    line_texts = []
+    block_cites = []
     for path, lo, hi in cites:
         lines = read_lines(tree, path)
         if lines is None:
@@ -258,7 +262,9 @@ def check_a1(row, tree, findings):
             continue
         hi = hi if hi else lo
         hi = min(hi, len(lines))
-        line_blobs.append(" ".join(lines[lo - 1:hi]))
+        if hi > lo:
+            block_cites.append("%s:%d-%d" % (path, lo, hi))
+        line_texts.extend(lines[lo - 1:hi])
         # a line citation still cannot prove a whole-file count: compute it from the
         # whole file whenever the value claims one.
         computed = compute_value(path, lines)
@@ -270,13 +276,22 @@ def check_a1(row, tree, findings):
                     "%s: claimed %s %s but file computes %s" % (path, want, label, got)))
     # a whole-file count is proven by compute_value, never by the cited line
     tokens = claim_tokens(COUNT_RE.sub(" ", value))
-    if tokens and line_blobs:
-        # every claimed token must be held by the cited lines. A bare number must
-        # appear standalone (so "17" is not satisfied by the enum constant JVM_17);
-        # other tokens match case-insensitively because the register summarises the
-        # source (e.g. "toolchain" vs "jvmToolchain").
-        blob = " ".join(line_blobs).lower()
-        missing = [tok for tok in tokens if not _token_held(tok, blob)]
+    if tokens and block_cites:
+        # A widened citation made A1 vacuous: the check joined the cited range into
+        # one blob, so a value could be satisfied by a neighbouring line in the same
+        # block. A value has one home line, so a row that claims a value cites it.
+        findings.append(("A1", item,
+            "cite the line, not the block: %s (a claimed value must be cited at the "
+            "line that states it)" % ", ".join(block_cites)))
+        return
+    if tokens and line_texts:
+        # every claimed token must be held by ONE cited line: not by the join of
+        # several, and not across a line break. A bare number must appear standalone
+        # (so "17" is not satisfied by the enum constant JVM_17); other tokens match
+        # case-insensitively because the register summarises the source
+        # (e.g. "toolchain" vs "jvmToolchain").
+        missing = [tok for tok in tokens
+                   if not any(_token_held(tok, line.lower()) for line in line_texts)]
         if missing:
             findings.append(("A1", item,
                 "cited lines do not hold claimed value (missing %s)" % missing))
@@ -424,27 +439,30 @@ def check_a7(row, tree, findings):
     """
     item, value = row["item"], row["value"]
     cites = parse_citations(row["source"])
-    blobs = []
+    line_texts = []
     for path, lo, hi in cites:
         lines = read_lines(tree, path)
         if lines is None or lo is None or lo > len(lines):
             continue
-        blob = " ".join(lines[lo - 1:min(hi or lo, len(lines))])
-        blobs.append(blob)
-    blob = " ".join(blobs)
-    if not blob:
+        hi = min(hi or lo, len(lines))
+        line_texts.extend(lines[lo - 1:hi])
+    if not line_texts:
         return  # A1/A4 own a row with no readable cited line
     # an access date is A8's claim, not a labelled number
     scan = ACCESSED_RE.sub("accessed DATE", value)
+    # the label and its value must sit on the SAME cited line: a joined blob let a
+    # label on one line qualify a number on the next, which is how a widened
+    # citation survived a substituted value.
     for label, num in LABEL_NUM_RE.findall(scan):
-        if not _qualified_in_blob(label, num, blob):
+        if not any(_qualified_in_blob(label, num, line) for line in line_texts):
             findings.append(("A7", item,
-                "claimed %s %s but the cited lines do not hold that label before that value"
+                "claimed %s %s but no single cited line holds that label before that value"
                 % (label, num)))
     for label, word in LABEL_FLAG_RE.findall(value):
-        if not _qualified_in_blob(label, word, blob):
+        if not any(_qualified_in_blob(label, word, line) for line in line_texts):
             findings.append(("A7", item,
-                "claimed %s=%s but the cited lines do not hold that assignment" % (label, word)))
+                "claimed %s=%s but no single cited line holds that assignment"
+                % (label, word)))
 
 
 def check_a8(row, tree, findings):
