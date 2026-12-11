@@ -4,6 +4,7 @@ import ai.pickyour.core.contracts.FrozenEvaluationReport
 import ai.pickyour.core.contracts.FrozenEvaluationReportDecoding
 import ai.pickyour.core.contracts.FrozenEvaluationReportDecoder
 import java.io.InputStream
+import java.io.PushbackInputStream
 import java.math.BigInteger
 
 class HistoricalEvaluation internal constructor(
@@ -35,8 +36,14 @@ sealed interface ShareEvaluationResolution {
 class ShareEvaluationBinding {
     fun bind(build: ResolvedBuildIdentities, reportInput: InputStream?): ShareEvaluationResolution {
         if (reportInput == null) return ShareEvaluationResolution.Rejected(ShareRefusal.REPORT_MISSING)
+        // An empty stream supplies no report, so it is REPORT_MISSING rather than INVALID_INPUT. The one-byte
+        // peek decides that without buffering the stream, and the wrapper is never closed: the caller owns it.
+        val peek = PushbackInputStream(reportInput, 1)
+        val first = peek.read()
+        if (first == -1) return ShareEvaluationResolution.Rejected(ShareRefusal.REPORT_MISSING)
+        peek.unread(first)
         val decoder = FrozenEvaluationReportDecoder()
-        val report = when (val result = decoder.decode(reportInput)) {
+        val report = when (val result = decoder.decode(peek)) {
             is FrozenEvaluationReportDecoding.Decoded -> result.report
             is FrozenEvaluationReportDecoding.InvalidInput ->
                 return ShareEvaluationResolution.Rejected(ShareRefusal.INVALID_INPUT)

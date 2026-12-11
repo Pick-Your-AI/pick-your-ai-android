@@ -43,7 +43,7 @@ class ShareResolutionViewTest {
 
     private fun record(findings: MutableList<String>, owner: Class<*>, member: String, type: Class<*>, pathOrFileOnly: Boolean) {
         val name = type.name
-        if (excludedTypeNames.contains(name) || (!pathOrFileOnly && writerSimpleNames.contains(simpleName(type)))) {
+        if (excludedTypeNames.contains(name) || writerSimpleNames.contains(simpleName(type))) {
             findings += "$owner $member is $name"
         }
         if (pathOrFileOnly && pathOrFileNames.contains(name)) {

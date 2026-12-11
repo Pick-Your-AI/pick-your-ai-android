@@ -5,11 +5,26 @@ import ai.pickyour.core.importing.JsonInputResult
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import java.io.InputStream
 import java.math.BigInteger
 
 class ShareEvaluationBindingTest {
     private val binding = ShareEvaluationBinding()
     private val resolver = ShareBuildResolver()
+
+    /** Records whether anything closed the stream, so stream ownership is asserted rather than assumed. */
+    private class CloseRecordingStream(bytes: ByteArray) : InputStream() {
+        private val delegate = bytes.inputStream()
+        var closed = false
+            private set
+
+        override fun read(): Int = delegate.read()
+        override fun read(bytes: ByteArray, offset: Int, length: Int): Int = delegate.read(bytes, offset, length)
+        override fun close() {
+            closed = true
+            delegate.close()
+        }
+    }
 
     private fun resource(path: String): ByteArray = requireNotNull(javaClass.getResourceAsStream(path)).use { it.readBytes() }
     private fun report(): ByteArray = resource("/contracts/v1/examples/evaluation-report.json")
@@ -74,6 +89,20 @@ class ShareEvaluationBindingTest {
     @Test fun `a malformed report is rejected as invalid input`() {
         val truncated = report().toString(Charsets.UTF_8).trimEnd().dropLast(1).toByteArray()
         assertEquals(ShareRefusal.INVALID_INPUT, rejection(binding.bind(identities(), truncated.inputStream())))
+    }
+
+    @Test fun `an empty report stream is reported missing and never decoded as invalid input`() {
+        assertEquals(ShareRefusal.REPORT_MISSING, rejection(binding.bind(identities(), ByteArray(0).inputStream())))
+    }
+
+    @Test fun `non-empty bytes that are not a report are invalid input and never reported missing`() {
+        assertEquals(ShareRefusal.INVALID_INPUT, rejection(binding.bind(identities(), "not a report".toByteArray().inputStream())))
+    }
+
+    @Test fun `binding never closes the report stream the caller owns`() {
+        val stream = CloseRecordingStream(report())
+        assertTrue(binding.bind(identities(), stream) is ShareEvaluationResolution.Bound)
+        assertFalse(stream.closed)
     }
 
     @Test fun `a report with an unsupported schema version is rejected as unsupported`() {

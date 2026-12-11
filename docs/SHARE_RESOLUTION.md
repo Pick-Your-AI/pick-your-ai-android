@@ -6,19 +6,20 @@ what the delivered code proves, how its tests were run and labelled, what waits
 on other issues, which owner decisions still shape its provisional parts, and
 the two stated limits of its no-write proof. The slice lives in
 `core/src/main/kotlin/ai/pickyour/core/preview/`, with its tests in
-`core/src/test/kotlin/ai/pickyour/core/preview/`. Every measurement below was
-taken at base commit `c948b709163d25cd4b42e8a562ab9be6ada50409`.
+`core/src/test/kotlin/ai/pickyour/core/preview/`. Code facts below were
+measured at base commit `c9b87f94651cd79854bf2ea5f6972effcd68a301`; line
+counts and test counts are of the tree with this change.
 
 Seven code files were delivered, plus this record; no existing file was edited:
 
 | file | lines |
 | --- | --- |
-| `core/src/main/kotlin/ai/pickyour/core/preview/ShareRefusal.kt` | 10 |
+| `core/src/main/kotlin/ai/pickyour/core/preview/ShareRefusal.kt` | 15 |
 | `core/src/main/kotlin/ai/pickyour/core/preview/ShareBuildResolver.kt` | 34 |
-| `core/src/main/kotlin/ai/pickyour/core/preview/ShareEvaluationBinding.kt` | 61 |
+| `core/src/main/kotlin/ai/pickyour/core/preview/ShareEvaluationBinding.kt` | 68 |
 | `core/src/main/kotlin/ai/pickyour/core/preview/ShareResolutionView.kt` | 29 |
 | `core/src/test/kotlin/ai/pickyour/core/preview/ShareBuildResolverTest.kt` | 52 |
-| `core/src/test/kotlin/ai/pickyour/core/preview/ShareEvaluationBindingTest.kt` | 98 |
+| `core/src/test/kotlin/ai/pickyour/core/preview/ShareEvaluationBindingTest.kt` | 127 |
 | `core/src/test/kotlin/ai/pickyour/core/preview/ShareResolutionViewTest.kt` | 82 |
 
 Related reading: the [frozen v1 consumer
@@ -59,12 +60,12 @@ equal yields `Bound`. `pricebookId` is not comparable: the report carries no
 `pricebookId` field (`core/src/main/kotlin/ai/pickyour/core/contracts/FrozenEvaluationReport.kt:54-70`),
 so only the five shared fields can be lock-compared. A `null` report yields
 `REPORT_MISSING` and is never synthesized from current data
-(`ShareEvaluationBinding.kt:37`). The report decoder's outcomes map onto the
+(`ShareEvaluationBinding.kt:38`). The report decoder's outcomes map onto the
 same closed refusal list (`FrozenEvaluationReport.kt:76-81`). `requested`
 returns `ShareEvaluation.Requested`, a distinct type carrying no
 `FrozenEvaluationReport` at all, so a reevaluation can never hold a historical
-result's evidence. Thirteen tests cover this case, including seven
-parameterised per-field mismatch cases, each pinned by its own test.
+result's evidence. Sixteen tests cover this case, including seven
+per-field mismatch cases, each pinned by its own test.
 
 ### View without writing
 
@@ -88,12 +89,13 @@ Every test result in this slice is labelled **JVM** only. The tests are JUnit 5
 on the `:core` Gradle module; the runs were offline, with no network. No result
 here was produced on a device, an emulator, an installed app, or in production;
 none of those was run. The green counts of record are 5/0 for the resolver
-tests, then 18/0 and 20/0 for the cumulative suites — all JVM, with one JUnit
-XML folder per run. The whole `:core:test` suite was run against the base commit
-and against the base plus the delivered files: 8,428 tests with 0 failed on the
-base (149 classes), and 8,448 tests with 0 failed with the delivered files (152
-classes), so the delta is exactly the three new classes and their 20 tests. Each
-deliberate break was watched red exactly as predicted and then restored. What
+tests, 16/0 for the evaluation-binding tests, and 23/0 cumulative across the
+three classes — all JVM, with one JUnit XML folder per run. The whole
+`:core:test` suite was run against the base commit and against the base plus
+the delivered files: 8,428 tests with 0 failed on the base (149 classes), and
+8,451 tests with 0 failed with the delivered files (152 classes), so the delta
+is exactly the three new classes and their 23 tests. Each deliberate break was
+watched red exactly as predicted and then restored. What
 was not run: device or emulator tests, installed-app runs, production runs, and
 any networked resolution.
 
@@ -125,7 +127,7 @@ Four items are provisional, each shaped by one owner question (Q1–Q4):
 
 - **`ShareRefusal`'s wire form** (Q4: do refusal states travel in the share
   envelope, or stay client-side). The six `encoded` strings
-  (`ShareRefusal.kt:3-10`) are chosen for this slice only; an owner answer
+  (`ShareRefusal.kt:8-15`) are chosen for this slice only; an owner answer
   could rename, split or remove them.
 - **Which fields a public projection redacts** (Q3: the share policy's
   redaction rule set). This slice exposes identities, not a redacted
@@ -140,13 +142,13 @@ Four items are provisional, each shaped by one owner question (Q1–Q4):
 
 The bound result wraps its evaluation rather than exposing it bare:
 `Bound(val evaluation: ShareEvaluation.Historical)`
-(`core/src/main/kotlin/ai/pickyour/core/preview/ShareEvaluationBinding.kt:31`).
+(`core/src/main/kotlin/ai/pickyour/core/preview/ShareEvaluationBinding.kt:32`).
 A reader wanting the historical report reaches it through that property, not
 through the resolution. The binding tests pin the shape: they read the wrapped
 value at
-`core/src/test/kotlin/ai/pickyour/core/preview/ShareEvaluationBindingTest.kt:29-30`,
-and cast the bound result to `ShareEvaluationResolution.Bound` at `:94` and
-check it is `ShareEvaluation.Historical` at `:95`.
+`core/src/test/kotlin/ai/pickyour/core/preview/ShareEvaluationBindingTest.kt:44-45`,
+and cast the bound result to `ShareEvaluationResolution.Bound` at `:123` and
+check it is `ShareEvaluation.Historical` at `:124`.
 
 ## The two limits of the no-write proof
 
