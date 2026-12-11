@@ -1,0 +1,11 @@
+Contributed by VerdantBloom LLC. Originally written as 0BSD; contributed here under this
+repository's MIT licence (0BSD permits relicensing).
+
+Third-party parts keep their own licences:
+- sherpa-onnx 2.0.2 AAR (k2-fsa/sherpa-onnx, bundles ONNX Runtime): Apache-2.0.
+  Not committed; fetched and sha256-checked by scripts/fetch-sherpa.sh.
+  https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE
+- Models, not committed, downloaded separately and pushed by scripts/push-models.sh:
+  NVIDIA Parakeet TDT 0.6B v2 int8 (CC-BY-4.0, attribution required),
+  Kokoro multi-lang v1.1 int8 (Apache-2.0).
+- AndroidX / Jetpack Compose: Apache-2.0 (Gradle dependencies).
