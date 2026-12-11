@@ -1,6 +1,8 @@
 # brand-check configuration (Pick Your AI brand kit, decision 0005).
 # https://github.com/Pick-Your-AI/pick-your-ai-brand-kit/blob/main/decisions/0005-enforcement.md
-# Only the AGENTS.md check runs here until the audit in .github#55 decides whether this
-# repository ships Pick Your AI interfaces, pages or images and needs every check.
+# All six checks run here (the default); the .github#55 audit moved this repository to full scope.
+# The colour check reads #RRGGBB and #AARRGGBB values in Android XML. It does not read Kotlin, resolve
+# theme attributes or look at PNG pixels, so those still need a manual check.
 
-checks: [agents]
+ignore: []
+allow: []
