@@ -46,14 +46,35 @@ internal class FaultyStore(val inner: OutboxStore) : OutboxStore {
     var failWrites: OutboxStorageFailure? = null
     /** Writes for real, then reports that the write may or may not have happened. */
     var uncertainWrites = false
+    /** Reports that the write may have happened and does NOT write: the install really failed. */
+    var uncertainWithoutWriting = false
+    /** After an uncertain answer, the next read fails once. */
+    var failReadAfterUncertain = false
+    private var failNextRead = false
 
-    override fun read(): OutboxRead { reads++; return inner.read() }
+    override fun read(): OutboxRead {
+        reads++
+        if (failNextRead) { failNextRead = false; return OutboxRead.Failed(OutboxStorageFailure.IO_FAILURE) }
+        return inner.read()
+    }
+
+    /** When set, the room report fails with this reason. */
+    var capacityFailure: OutboxStorageFailure? = null
+
+    override fun capacity(): OutboxCapacity = capacityFailure?.let { OutboxCapacity.Failed(it) } ?: inner.capacity()
 
     override fun write(expected: OutboxVersion?, next: OutboxSnapshot): OutboxWrite {
         writes++
         failWrites?.let { return OutboxWrite.Failed(it) }
+        if (uncertainWithoutWriting) {
+            failNextRead = failReadAfterUncertain
+            return OutboxWrite.Uncertain(OutboxVersion(this, "not-stored"))
+        }
         val result = inner.write(expected, next)
-        if (uncertainWrites && result is OutboxWrite.Written) return OutboxWrite.Uncertain(result.version)
+        if (uncertainWrites && result is OutboxWrite.Written) {
+            failNextRead = failReadAfterUncertain
+            return OutboxWrite.Uncertain(result.version)
+        }
         return result
     }
 }

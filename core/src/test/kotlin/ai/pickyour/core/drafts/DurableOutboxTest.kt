@@ -198,6 +198,35 @@ class DurableOutboxTest {
         assertEquals(invalid(EnqueueRefusal.LIMIT_EXCEEDED), overflow)
     }
 
+    @Test fun `an uncertain enqueue that stored nothing says so and the retry queues exactly one record`() {
+        val inner = InMemoryOutboxStore()
+        val faulty = FaultyStore(inner)
+        val keys = Keys()
+        val outbox = enabled(faulty, keys)
+        faulty.uncertainWithoutWriting = true
+        assertEquals(Enqueue.NotStored, outbox.enqueue(req()))
+        assertEquals(0, snapshotOf(inner).records.size)
+        faulty.uncertainWithoutWriting = false
+        val record = queued(outbox.enqueue(req()))
+        assertEquals("key-2", record.operationId)
+        assertEquals(1, snapshotOf(inner).records.size)
+        assertEquals(record, recordOf(inner, record.operationId))
+    }
+
+    @Test fun `an uncertain enqueue stays uncertain when the re-read finds the record or cannot read`() {
+        val inner = InMemoryOutboxStore()
+        val faulty = FaultyStore(inner)
+        val outbox = enabled(faulty)
+        faulty.uncertainWrites = true
+        assertEquals(Enqueue.Uncertain, outbox.enqueue(req()))
+        assertEquals(1, snapshotOf(inner).records.size)
+        faulty.uncertainWrites = false
+        faulty.uncertainWithoutWriting = true
+        faulty.failReadAfterUncertain = true
+        assertEquals(Enqueue.Uncertain, outbox.enqueue(req(local = 2, expected = 2)))
+        assertEquals(1, snapshotOf(inner).records.size)
+    }
+
     @Test fun `a delivery is handed out only after the attempt is stored`() {
         val inner = InMemoryOutboxStore()
         val faulty = FaultyStore(inner)

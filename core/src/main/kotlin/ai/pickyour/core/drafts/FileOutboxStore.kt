@@ -10,6 +10,8 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.DirectoryIteratorException
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * JVM file-backed outbox, written the way the draft store writes: every snapshot is an immutable
@@ -19,18 +21,25 @@ import java.nio.file.StandardOpenOption.WRITE
  * Nothing is created until the first write, so a disabled outbox leaves the directory untouched. The caller
  * provides an existing, durably provisioned app-private directory. This is a JVM adapter: Android filesystem
  * and power-loss behavior are unverified, and "process death" in tests is simulated by reopening a new instance.
- * The cache never evicts, so retained history is bounded only by [RETENTION]; a full store reports
- * LIMIT_EXCEEDED and does not discard anything (open owner decision, see docs/OUTBOX.md).
+ * The cache never evicts, so retained history is bounded only by [RETENTION], which is a lifetime ceiling on
+ * the number of writes; a full store reports LIMIT_EXCEEDED and does not discard anything (open owner decision,
+ * see docs/OUTBOX.md). [capacity] reports what is left so the facade can stop taking new work while records it
+ * already holds can still be marked and resolved. That report is advisory: it is read outside the cache's own
+ * install lock, so another writer may use the room first, and the cache's refusal stays the hard stop.
  */
 class FileOutboxStore internal constructor(
     directory: Path,
     private val cacheFactory: (Path) -> VerifiedArtifactCache,
     private val syncRoot: (Path) -> Unit,
+    private val retention: CacheRetentionLimits,
 ) : OutboxStore {
-    constructor(directory: Path) : this(directory, { VerifiedArtifactCache(it, OutboxLimits.MAX_SNAPSHOT_BYTES, RETENTION) },
-        { path -> FileChannel.open(path, READ).use { it.force(true) } })
+    constructor(directory: Path) : this(directory, RETENTION)
+    /** Smaller or larger retention for tests; [capacity] and the cache it builds use the same limits. */
+    internal constructor(directory: Path, retention: CacheRetentionLimits) :
+        this(directory, { VerifiedArtifactCache(it, OutboxLimits.MAX_SNAPSHOT_BYTES, retention) },
+            { path -> FileChannel.open(path, READ).use { it.force(true) } }, retention)
     internal constructor(directory: Path, cacheFactory: (Path) -> VerifiedArtifactCache) :
-        this(directory, cacheFactory, { path -> FileChannel.open(path, READ).use { it.force(true) } })
+        this(directory, cacheFactory, { path -> FileChannel.open(path, READ).use { it.force(true) } }, RETENTION)
 
     private val root: Path
     private val store: Path
@@ -76,6 +85,34 @@ class FileOutboxStore internal constructor(
                 is CacheInstall.Failed -> { attemptedHash = null; OutboxWrite.Failed(map(result.reason)) }
             }
         }
+    }
+
+    /**
+     * Room left under [retention], counted the way the cache counts it (VerifiedArtifactCache.enforceRetention):
+     * only regular `<64 hex>.bin` files, a non-regular one is corrupt, and a new snapshot is accepted while the
+     * files already kept are fewer than the file limit and the new bytes fit in what is left of the byte limit.
+     */
+    override fun capacity(): OutboxCapacity {
+        if (!Files.exists(store, NOFOLLOW_LINKS)) return OutboxCapacity.Free(retention.maxArtifacts.toLong(), retention.maxRetainedBytes)
+        return guarded({ OutboxCapacity.Failed(it) }) { measure() }
+    }
+
+    private fun measure(): OutboxCapacity {
+        if (!Files.isDirectory(store, NOFOLLOW_LINKS)) return OutboxCapacity.Failed(OutboxStorageFailure.CORRUPT)
+        var files = 0L
+        var bytes = 0L
+        try {
+            Files.newDirectoryStream(store).use { entries ->
+                for (entry in entries) {
+                    if (!ARTIFACT_NAME.matches(entry.fileName.toString())) continue
+                    val attributes = Files.readAttributes(entry, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+                    if (!attributes.isRegularFile) return OutboxCapacity.Failed(OutboxStorageFailure.CORRUPT)
+                    files++
+                    bytes += attributes.size()
+                }
+            }
+        } catch (_: DirectoryIteratorException) { return OutboxCapacity.Failed(OutboxStorageFailure.IO_FAILURE) }
+        return OutboxCapacity.Free(maxOf(0L, retention.maxArtifacts - files), maxOf(0L, retention.maxRetainedBytes - bytes))
     }
 
     private sealed interface Current {
@@ -126,5 +163,7 @@ class FileOutboxStore internal constructor(
         /** Retained snapshots: each write adds one immutable artifact and nothing is evicted. PROVISIONAL. */
         val RETENTION = CacheRetentionLimits(maxArtifacts = 1_024, maxRetainedBytes = 64L * 1_048_576)
         private val activeRoots = HashSet<Path>()
+        /** Same name rule as the cache's artifact files; a copy, pinned to the cache by an agreement test. */
+        private val ARTIFACT_NAME = Regex("[0-9a-f]{64}\\.bin")
     }
 }

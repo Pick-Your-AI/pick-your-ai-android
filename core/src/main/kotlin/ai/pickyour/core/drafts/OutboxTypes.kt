@@ -25,6 +25,13 @@ object OutboxLimits {
      * would exceed this is refused with LIMIT_EXCEEDED and nothing is discarded.
      */
     const val MAX_SNAPSHOT_BYTES = 8 * 1_048_576
+    /**
+     * Room kept under [MAX_SNAPSHOT_BYTES] (and, in the file store, under the retention budget per write) so a stored
+     * record can still be marked and resolved. Resolving a record grows it by at most about 128 bytes (attempt count,
+     * status word, a revision and a receipt number of up to 19 digits, state and conflict words); 64 records x 128
+     * bytes = 8 KiB. A new write is admitted only if its snapshot fits under the ceiling minus this margin.
+     */
+    const val ACK_MARGIN_BYTES = 8 * 1_024
 }
 
 /**

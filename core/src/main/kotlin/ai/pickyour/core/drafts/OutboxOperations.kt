@@ -20,6 +20,8 @@ class EnqueueRequest(
 enum class EnqueueRefusal {
     BAD_LOCAL_REVISION, EXPECTED_REVISION, LIMIT_EXCEEDED, BAD_PAYLOAD, IDENTITY_MISMATCH, REVISION_MISMATCH,
     EXPECTED_NOT_CONSECUTIVE, LOCAL_REVISION_NOT_MONOTONIC, KEY_COLLISION, BAD_KEY,
+    /** The store has no room for new work while keeping room to finish the work it already holds. Nothing is discarded. */
+    STORE_FULL,
 }
 
 sealed interface Enqueue {
@@ -29,8 +31,13 @@ sealed interface Enqueue {
     data object Disabled : Enqueue
     data class Invalid(val reason: EnqueueRefusal) : Enqueue
     data class StorageFailed(val reason: OutboxStorageFailure) : Enqueue
-    /** The write may have become visible; repeat the same request, it will find it. */
+    /**
+     * The write may be stored but is not known to be durable: visible is not durable. A re-read found the record,
+     * so repeat the same request; it finds the stored record and keeps its key.
+     */
     data object Uncertain : Enqueue
+    /** The write was not stored (a re-read found nothing): it is safe to repeat the same request, which queues one record. */
+    data object NotStored : Enqueue
 }
 
 /** What a transport would send. [operationId] is the stored idempotency key, never a new one. */

@@ -12,14 +12,29 @@ import java.util.UUID
  *
  * Check order for [enqueue]: mode, local revision, kind and expected revision, payload size, payload
  * decoding, build identity, candidate revision, then storage (existing operation, per-build chain,
- * capacity, key). Every state change is stored before it is reported; a storage failure is never
- * reported as success, and an uncertain write is retried as the SAME operation.
+ * record capacity, key, then room: the snapshot size under the ceiling minus [OutboxLimits.ACK_MARGIN_BYTES],
+ * and the store's own room, see below). Every state change is stored before it is reported; a storage failure
+ * is never reported as success, and an uncertain write is re-read once and then retried as the SAME operation.
+ *
+ * Room for new work is kept apart from room to finish old work: a new record is admitted only while the store
+ * can still take its own write plus one markAttempt and one resolving write for every pending record, the new
+ * one included. markAttempt and apply never check capacity. The reserve does not cover a second attempt for the
+ * same record; each retry is one more write. [OutboxStore.capacity] is advisory (another writer may use the
+ * room first); the store's own refusal stays the hard stop, and then markAttempt and apply answer
+ * StorageFailed / Unpersisted with LIMIT_EXCEEDED, the record stays pending and nothing is discarded.
  */
-class DurableOutbox(
+class DurableOutbox internal constructor(
     private val store: OutboxStore,
-    private val mode: RemoteWrites = RemoteWrites.DISABLED,
-    private val keys: () -> String = { "op-" + UUID.randomUUID() },
+    private val mode: RemoteWrites,
+    private val keys: () -> String,
+    private val snapshotCeiling: Int,
 ) {
+    constructor(
+        store: OutboxStore,
+        mode: RemoteWrites = RemoteWrites.DISABLED,
+        keys: () -> String = { "op-" + UUID.randomUUID() },
+    ) : this(store, mode, keys, OutboxLimits.MAX_SNAPSHOT_BYTES)
+
     private val decoder = FrozenBuildSnapshotDecoder()
 
     fun enqueue(request: EnqueueRequest): Enqueue {
@@ -49,14 +64,42 @@ class DurableOutbox(
             if (snapshot.records.any { it.operationId == key }) return Enqueue.Invalid(EnqueueRefusal.KEY_COLLISION)
             val record = OutboxRecord(key, request.buildId, request.kind, request.localRevision, request.expectedServerRevision,
                 candidate, sha, OutboxState.PENDING, 0, AttemptStatus.NOT_ATTEMPTED, null, null, null, null)
-            when (val written = store.write(loaded.version, OutboxSnapshot(room + record, snapshot.nextReceiptSeq))) {
+            val next = OutboxSnapshot(room + record, snapshot.nextReceiptSeq)
+            roomRefusal(next)?.let { return it }
+            when (val written = store.write(loaded.version, next)) {
                 is OutboxWrite.Written -> return Enqueue.Queued(record)
                 OutboxWrite.Conflict -> continue
                 is OutboxWrite.Failed -> return Enqueue.StorageFailed(written.reason)
-                is OutboxWrite.Uncertain -> return Enqueue.Uncertain
+                is OutboxWrite.Uncertain -> return settle(request, sha)
             }
         }
         return Enqueue.StorageFailed(OutboxStorageFailure.BUSY)
+    }
+
+    /**
+     * Refuses a snapshot that would leave no room to finish the work already held. The size check keeps the
+     * resolving writes under the snapshot ceiling; the capacity check keeps them inside the store's budget.
+     */
+    private fun roomRefusal(next: OutboxSnapshot): Enqueue? {
+        val size = OutboxEnvelope.encode(next, Int.MAX_VALUE).size
+        if (size > snapshotCeiling - OutboxLimits.ACK_MARGIN_BYTES) return Enqueue.Invalid(EnqueueRefusal.LIMIT_EXCEEDED)
+        return when (val capacity = store.capacity()) {
+            OutboxCapacity.Unbounded -> null
+            is OutboxCapacity.Failed -> Enqueue.StorageFailed(capacity.reason)
+            is OutboxCapacity.Free -> {
+                // This write, then one markAttempt and one resolving write for each pending record.
+                val needed = 1L + 2L * next.records.count { it.state == OutboxState.PENDING }
+                if (capacity.writes < needed || capacity.bytes < needed * (size + OutboxLimits.ACK_MARGIN_BYTES)) {
+                    Enqueue.Invalid(EnqueueRefusal.STORE_FULL)
+                } else null
+            }
+        }
+    }
+
+    /** After an uncertain write: read once. Found means visible, not known durable; not found means nothing was stored. */
+    private fun settle(request: EnqueueRequest, sha: String): Enqueue {
+        val read = store.read() as? OutboxRead.Loaded ?: return Enqueue.Uncertain
+        return if (read.snapshot.records.any { same(it, request, sha) }) Enqueue.Uncertain else Enqueue.NotStored
     }
 
     /** Read only: the record that may be sent now for this build, if any. */
