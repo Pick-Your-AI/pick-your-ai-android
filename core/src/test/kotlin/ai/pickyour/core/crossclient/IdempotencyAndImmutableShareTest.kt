@@ -108,7 +108,7 @@ class IdempotencyAndImmutableShareTest {
     }
 
     /**
-     * PROVISIONAL (D3): the archive entry is what this scaffold treats as the immutable share source.
+     * PROVISIONAL (question Q2 on issue #70): the archive entry is what this scaffold treats as the immutable share source.
      * There is no recipient or edit permission in :core; this pins only that an archived source cannot
      * be replaced under its identity.
      */

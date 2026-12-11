@@ -1,9 +1,11 @@
 package ai.pickyour.core.crossclient
 
+import ai.pickyour.core.drafts.DraftContent
 import ai.pickyour.core.drafts.DraftProjectionArtifact
 import ai.pickyour.core.drafts.DraftProjectionCreation
 import ai.pickyour.core.drafts.DraftProjectionPreparation
 import ai.pickyour.core.drafts.DraftSave
+import ai.pickyour.core.drafts.DraftSelections
 import ai.pickyour.core.drafts.DraftSnapshotArchival
 import ai.pickyour.core.drafts.DraftSnapshotIdentity
 import ai.pickyour.core.drafts.DraftSnapshotInputs
@@ -15,6 +17,7 @@ import ai.pickyour.core.drafts.RetainedDraftSnapshot
 import ai.pickyour.core.drafts.SnapshotArchiveLoad
 import ai.pickyour.core.drafts.SnapshotArchiveRead
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.DecimalNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -23,6 +26,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.math.BigDecimal
 import java.math.BigInteger
 import java.nio.file.Files
 import java.nio.file.Path
@@ -39,6 +43,7 @@ class LifecycleRoundTripTest {
     private class Run(val variant: ScenarioVariant, val candidate: ByteArray, val archive: LocalSnapshotArchive,
         val entryKey: ai.pickyour.core.drafts.SnapshotArchiveKey, val draftContent: ai.pickyour.core.drafts.DraftContent)
 
+    // The fixture documents are serialised with the test's own mapper; the candidate and retained builds are read with the product's reader.
     private fun artifact(node: ObjectNode, counter: String): DraftProjectionArtifact {
         val bytes = ScenarioFixtures.mapper.writeValueAsBytes(node)
         val version = if (counter == "version") node[counter].textValue() else node[counter].bigIntegerValue().toString()
@@ -62,10 +67,9 @@ class LifecycleRoundTripTest {
         )
     }
 
-    private fun run(): Run {
+    private fun run(content: DraftContent = ProjectionFixtures.content(allKinds = true)): Run {
         val variant = ScenarioFixtures.distinct()
         val pins = variant.pins
-        val content = ProjectionFixtures.content(allKinds = true)
         val store = LocalDraftStore(directory("source"))
         val saved = (store.save(null, content, mapOf("opaque" to "retain only")) as DraftSave.Saved).draft
         val base = ProjectionFixtures.identity(pins.buildId)
@@ -85,7 +89,10 @@ class LifecycleRoundTripTest {
     private fun read(run: Run): RetainedDraftSnapshot =
         (LocalSnapshotArchive(directory("archive")).read(run.entryKey) as SnapshotArchiveRead.Available).snapshot
 
-    private fun parse(bytes: ByteArray): JsonNode = ScenarioFixtures.mapper.readTree(bytes)
+    private fun parse(bytes: ByteArray): ObjectNode = ScenarioFixtures.read(bytes)
+
+    private fun settingOf(build: ObjectNode, kind: String, field: String): BigDecimal =
+        build["selections"].first { it["kind"].textValue() == kind }["settings"][field].decimalValue()
 
     /**
      * The retained build equals the candidate build under the shared comparison, the retained pins equal
@@ -102,7 +109,7 @@ class LifecycleRoundTripTest {
         assertEquals(0, same.content.size, "no content difference between candidate build and retained build")
         assertEquals(0, same.spelling.size, "no spelling difference between candidate build and retained build")
         assertTrue(same.isIdentical, "the retained build is identical to the candidate build")
-        val changed = (retainedBuild as ObjectNode).deepCopy().put("revision", 20)
+        val changed = retainedBuild.deepCopy().put("revision", 20)
         val control = SemanticComparison.compare(ScenarioKind.BUILD, candidateBuild, changed)
         assertTrue(control.identity.isNotEmpty(), "control: a changed build revision must be an identity difference")
 
@@ -142,10 +149,48 @@ class LifecycleRoundTripTest {
         assertEquals(workload.region, objectives["region"].textValue(), "region equals the draft's")
         assertEquals("USD", objectives["currency"].textValue(), "currency from the frozen example")
         assertEquals(workload.currency, objectives["currency"].textValue(), "currency equals the draft's")
-        assertEquals("1000.00", objectives["monthly_budget_amount"].textValue(), "budget amount string, spelling kept")
+        assertEquals("1000.00", objectives["monthly_budget_amount"].textValue(), "budget amount is a JSON string and is kept byte for byte")
         assertEquals(workload.monthlyBudgetAmount!!.encoded, objectives["monthly_budget_amount"].textValue(), "budget equals the draft's")
         assertEquals(BigInteger.valueOf(200), objectives["requests_per_day"].bigIntegerValue(), "requests per day from the frozen example")
         assertEquals(workload.requestsPerDay, objectives["requests_per_day"].bigIntegerValue(), "requests per day equals the draft's")
+    }
+
+    /**
+     * The product's own write, archive and read keep the scale of two decimal settings that the frozen schema allows (a model temperature and a monitoring sample rate):
+     * a model temperature and a monitoring sample rate are plain JSON numbers there, so 0.40 and 0.10 come back with
+     * their trailing zero. This is a local JVM check of that path only; it says nothing about another reader or a service.
+     */
+    @Test fun trailingZeroDecimalNumbersSurviveTheArchiveRoundTrip() {
+        val base = ProjectionFixtures.content(allKinds = true)
+        val selections = base.components.selections.map { selection ->
+            when (selection.kind) {
+                "model" -> selection.configured(selection.settings.also { it.set<JsonNode>("temperature", DecimalNode.valueOf(BigDecimal("0.40"))) })
+                "monitoring_stack" -> selection.configured(selection.settings.also { it.set<JsonNode>("sample_rate", DecimalNode.valueOf(BigDecimal("0.10"))) })
+                else -> selection
+            }
+        }
+        val content = ProjectionFixtures.content(allKinds = true, components = DraftSelections(selections, base.components.links))
+        val run = run(content)
+        val retained = read(run)
+        val candidateBuild = parse(run.candidate)
+        val retainedBuild = parse(retained.bytes())
+        assertEquals(BigDecimal("0.40"), settingOf(candidateBuild, "model", "temperature"), "the candidate keeps the scale of temperature")
+        assertEquals(BigDecimal("0.40"), settingOf(retainedBuild, "model", "temperature"), "the retained build keeps the scale of temperature")
+        assertEquals(BigDecimal("0.10"), settingOf(candidateBuild, "monitoring_stack", "sample_rate"), "the candidate keeps the scale of sample_rate")
+        assertEquals(BigDecimal("0.10"), settingOf(retainedBuild, "monitoring_stack", "sample_rate"), "the retained build keeps the scale of sample_rate")
+        val same = SemanticComparison.compare(ScenarioKind.BUILD, candidateBuild, retainedBuild)
+        assertEquals(0, same.identity.size, "no identity difference between candidate build and retained build")
+        assertEquals(0, same.content.size, "no content difference between candidate build and retained build")
+        assertEquals(0, same.spelling.size, "no spelling difference between candidate build and retained build")
+        assertTrue(same.isIdentical, "the retained build is identical to the candidate build")
+        val changed = retainedBuild.deepCopy()
+        val model = changed["selections"].first { it["kind"].textValue() == "model" }["settings"] as ObjectNode
+        model.set<JsonNode>("temperature", DecimalNode.valueOf(BigDecimal("0.4")))
+        val control = SemanticComparison.compare(ScenarioKind.BUILD, candidateBuild, changed)
+        assertEquals(1, control.spelling.size, "control: a scale-only change of temperature is one spelling difference")
+        assertEquals(0, control.content.size, "control: a scale-only change of temperature is no content difference")
+        assertEquals(0, control.identity.size, "control: a scale-only change of temperature is no identity difference")
+        assertTrue(control.spelling.single().path.endsWith("/settings/temperature"), "control: the spelling difference sits at temperature")
     }
 
     /**

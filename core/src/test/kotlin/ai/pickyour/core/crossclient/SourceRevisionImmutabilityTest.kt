@@ -1,10 +1,30 @@
 package ai.pickyour.core.crossclient
 
-import ai.pickyour.core.drafts.*
+import ai.pickyour.core.drafts.DraftContent
+import ai.pickyour.core.drafts.DraftLoad
+import ai.pickyour.core.drafts.DraftProjectionArtifact
+import ai.pickyour.core.drafts.DraftProjectionCreation
+import ai.pickyour.core.drafts.DraftProjectionPreparation
+import ai.pickyour.core.drafts.DraftProjectionProblem
+import ai.pickyour.core.drafts.DraftSave
+import ai.pickyour.core.drafts.DraftSnapshotIdentity
+import ai.pickyour.core.drafts.DraftSnapshotInputs
+import ai.pickyour.core.drafts.LocalDraftStore
+import ai.pickyour.core.drafts.ProjectionArtifactKind
+import ai.pickyour.core.drafts.ProjectionArtifactPin
+import ai.pickyour.core.drafts.ProjectionFixtures
+import ai.pickyour.core.drafts.SnapshotArchiveKey
+import ai.pickyour.core.drafts.SnapshotBundleCodec
 import ai.pickyour.core.importing.BoundedJsonReader
 import ai.pickyour.core.importing.JsonInputResult
 import ai.pickyour.core.importing.JsonRejection
-import ai.pickyour.core.preview.*
+import ai.pickyour.core.preview.PreviewDraftContext
+import ai.pickyour.core.preview.PreviewDraftFields
+import ai.pickyour.core.preview.PreviewDraftId
+import ai.pickyour.core.preview.PreviewDraftLibrary
+import ai.pickyour.core.preview.PreviewDraftLoad
+import ai.pickyour.core.preview.PreviewDraftSave
+import ai.pickyour.core.preview.PreviewLibraryCreate
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -14,17 +34,18 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 
+// ScenarioFixtures and ScenarioVariant are declared in ScenarioPins.kt, in this package.
 /**
  * Local halves of view, duplicate, export and import: none of them may change the source revision.
  * JVM only, frozen v1 examples and in-memory distinct-revision variants; no Android, web or server run
- * is claimed. PROVISIONAL (D3): the mapping of these operations to view, fork, export and import is
+ * is claimed. PROVISIONAL (question Q2 on issue #70): the mapping of these operations to view, fork, export and import is
  * the current-operations reading and waits for an owner ruling.
  */
 class SourceRevisionImmutabilityTest {
     @TempDir lateinit var root: Path
 
     /**
-     * PROVISIONAL (D3): view is load, revision and the snapshot review.
+     * PROVISIONAL (question Q2 on issue #70): view is load, revision and the snapshot review.
      * Three saved revisions; reading them leaves every stored file and the current token as they were.
      */
     @Test fun viewingADraftNeverChangesAnyStoredByte() {
@@ -62,7 +83,7 @@ class SourceRevisionImmutabilityTest {
     }
 
     /**
-     * PROVISIONAL (D3): fork is the preview library's duplicate.
+     * PROVISIONAL (question Q2 on issue #70): fork is the preview library's duplicate.
      * The copy gets a new directory id and records where it came from; the source directory never changes.
      */
     @Test fun duplicateCreatesNewIdentityAndLeavesSourceDirectoryByteIdentical() {
@@ -119,7 +140,7 @@ class SourceRevisionImmutabilityTest {
     }
 
     /**
-     * PROVISIONAL (D3): export is the snapshot bundle encode, and its decode reads it back.
+     * PROVISIONAL (question Q2 on issue #70): export is the snapshot bundle encode, and its decode reads it back.
      * Build revision 19, catalog 3, graph 7, pricebook 5 come from the in-memory distinct variant.
      */
     @Test fun exportedBundleDecodesToTheSameBuildAndPins() {
@@ -146,15 +167,15 @@ class SourceRevisionImmutabilityTest {
         assertEquals(emptyList<String>(), pinsOf(decoded.pins, decoded.entry.key).diff(scenario),
             "expected the decoded pins to equal the scenario pins")
 
-        val candidateBuild = ScenarioFixtures.mapper.readTree(candidate.bytes())
-        val decodedBuild = ScenarioFixtures.mapper.readTree(decoded.bytes())
+        val candidateBuild = ScenarioFixtures.read(candidate.bytes())
+        val decodedBuild = ScenarioFixtures.read(decoded.bytes())
         assertEquals(emptyList<SemanticDifference>(), SemanticComparison.compare(ScenarioKind.BUILD, candidateBuild, decodedBuild).differences,
             "expected the decoded build bytes to have zero differences against the candidate build bytes")
         assertEquals(scenario.buildRevision, decodedBuild["revision"].bigIntegerValue(), "expected build revision 19 in the decoded build")
         assertEquals(scenario.rulesetVersion, decodedBuild["locks"]["ruleset_version"].textValue(), "expected the decoded ruleset lock")
         assertEquals(scenario.graphRevision, decodedBuild["locks"]["dependency_graph_revision"].bigIntegerValue(),
             "expected the decoded graph revision lock to be 7")
-        val tampered = decodedBuild.deepCopy<ObjectNode>().put("name", "tampered name")
+        val tampered = decodedBuild.deepCopy().put("name", "tampered name")
         assertEquals(listOf("/name"), SemanticComparison.compare(ScenarioKind.BUILD, candidateBuild, tampered).differences.map { it.path },
             "expected the comparison to report a changed build name")
 
@@ -180,7 +201,7 @@ class SourceRevisionImmutabilityTest {
     }
 
     /**
-     * PROVISIONAL (D3): import is the bounded JSON reader.
+     * PROVISIONAL (question Q2 on issue #70): import is the bounded JSON reader.
      * The input array is never altered, a second read gives the same document, a repeated key is refused.
      */
     @Test fun importingBytesNeverAltersTheInputAndRejectsDuplicateKeys() {

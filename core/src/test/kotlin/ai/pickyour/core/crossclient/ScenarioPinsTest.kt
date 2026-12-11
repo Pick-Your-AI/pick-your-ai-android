@@ -21,7 +21,7 @@ class ScenarioPinsTest {
         eq("$label: pricebook_id must equal the pricebook's own id", pins.pricebookId, locks["pricebook_id"].textValue())
     }
 
-    /** P1: the six build locks agree with the pinned documents; the record has exactly ten properties. */
+    /** P1: the six build locks agree with the pinned documents. */
     @Test
     fun pinsFromFixturesMatchBuildLocksForEveryLockField() {
         val plain = ScenarioFixtures.plain()
@@ -37,9 +37,6 @@ class ScenarioPinsTest {
             "prices.fixture.1", BigInteger.valueOf(5), "build.fixture.1", BigInteger.valueOf(19)), distinct.pins)
         eq("huge catalog revision must be exactly 2^70", two70, ScenarioFixtures.huge().pins.catalogRevision)
         eq("2^70 literal", BigInteger("1180591620717411303424"), two70)
-        val properties = ScenarioPins::class.java.declaredFields.filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
-        eq("the pins record must have exactly ten properties", 10, properties.size)
-        eq("PROPERTY_COUNT must be 10", 10, ScenarioPins.PROPERTY_COUNT)
     }
 
     /** P2: change only one property; diff names exactly that property. */
@@ -58,8 +55,8 @@ class ScenarioPinsTest {
             "buildId" to { p: ScenarioPins -> p.copy(buildId = p.buildId + "x") },
             "buildRevision" to { p: ScenarioPins -> p.copy(buildRevision = p.buildRevision + BigInteger.ONE) },
         )
-        eq("the case list must cover every property", ScenarioPins.PROPERTY_COUNT, cases.size)
         val declared = ScenarioPins::class.java.declaredFields.filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) }.map { it.name }
+        eq("the case list must cover every property", declared.size, cases.size)
         eq("the case names must be the declared property names", declared.toSet(), cases.map { it.first }.toSet())
         eq("equal pins have no difference", emptyList<String>(), base.diff(base.copy()))
         for ((name, change) in cases) {

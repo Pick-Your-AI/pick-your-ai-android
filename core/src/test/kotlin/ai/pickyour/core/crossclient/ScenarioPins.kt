@@ -1,5 +1,7 @@
 package ai.pickyour.core.crossclient
 
+import ai.pickyour.core.importing.BoundedJsonReader
+import ai.pickyour.core.importing.JsonInputResult
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.cfg.JsonNodeFeature
@@ -33,8 +35,6 @@ internal data class ScenarioPins(
     }
 
     companion object {
-        const val PROPERTY_COUNT = 10
-
         /** Reads each document's OWN id / version / revision; never reads a build lock. */
         fun fromVariant(variant: ScenarioVariant): ScenarioPins = ScenarioPins(
             catalogId = variant.catalog["id"].textValue(), catalogRevision = variant.catalog["revision"].bigIntegerValue(),
@@ -64,11 +64,18 @@ internal class ScenarioVariant(
 }
 
 internal object ScenarioFixtures {
-    /** The shared mapper used for every parse and every serialisation: floats as BigDecimal, integers as BigInteger; trailing zeros of a parsed decimal are kept (1.0 stays 1.0). */
+    /** The test fixtures' own mapper: it reads the frozen example files, builds in-memory variants and serialises the fixture documents; the product does not read or write with it (`read` below calls the product's reader). Its trailing-zero setting is off, so a parsed 1.0 stays 1.0. */
     val mapper: ObjectMapper = ObjectMapper()
         .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
         .enable(DeserializationFeature.USE_BIG_INTEGER_FOR_INTS)
         .configure(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES, false)
+
+    /** Reads the bytes with the product's own reader, the one the draft store and the archive index use, so documents the product wrote are read the way the product reads them: a decimal number keeps the scale it was written with, so 0.40 stays 0.40 (the reader rejects a scale beyond plus or minus 10000, and a number longer than its length limit). */
+    fun read(bytes: ByteArray): ObjectNode {
+        val result = BoundedJsonReader().read(bytes.inputStream())
+        if (result is JsonInputResult.Parsed) return result.value
+        throw AssertionError("the product reader did not accept the document")
+    }
 
     private fun load(kind: ScenarioKind): ObjectNode =
         ScenarioFixtures::class.java.getResourceAsStream("/contracts/v1/examples/${kind.resourceName}.json")!!

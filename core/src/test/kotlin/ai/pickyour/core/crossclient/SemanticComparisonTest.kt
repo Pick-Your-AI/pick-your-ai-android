@@ -117,7 +117,7 @@ class SemanticComparisonTest {
         }
     }
 
-    /** C4: PROVISIONAL (D2): equal value with a different scale is SPELLING, a different value is CONTENT. */
+    /** C4: PROVISIONAL (question Q1 on issue #70): equal value with a different scale is SPELLING, a different value is CONTENT. */
     @Test
     fun numberSpellingIsReportedNotSilentlyNormalised() {
         val one = IntNode.valueOf(1)
@@ -136,12 +136,12 @@ class SemanticComparisonTest {
         val two70 = BigInteger.ONE.shiftLeft(70)
         val big = SemanticComparison.compare(ScenarioKind.BUILD, holder(BigIntegerNode.valueOf(two70)), holder(BigIntegerNode.valueOf(two70 + BigInteger.ONE)))
         eq("2^70 versus 2^70+1 is one content difference", listOf("/n"), big.content.map { it.path })
-        val parsed = SemanticComparison.compare(ScenarioKind.BUILD, mapper.readTree("{\"n\":1180591620717411303424}"), mapper.readTree("{\"n\":1180591620717411303425}"))
+        val parsed = SemanticComparison.compare(ScenarioKind.BUILD, ScenarioFixtures.read("{\"n\":1180591620717411303424}".toByteArray()), ScenarioFixtures.read("{\"n\":1180591620717411303425}".toByteArray()))
         eq("parsed 2^70 versus 2^70+1 is one content difference", 1, parsed.content.size)
         yes("equal numbers of equal scale are identical", SemanticComparison.compare(ScenarioKind.BUILD, holder(one), holder(IntNode.valueOf(1))).isIdentical)
-        val parsedScale = SemanticComparison.compare(ScenarioKind.BUILD, ScenarioFixtures.mapper.readTree("{\"n\":1}"), ScenarioFixtures.mapper.readTree("{\"n\":1.0}"))
-        eq("parsed 1 versus parsed 1.0 is one spelling difference", listOf("/n"), parsedScale.spelling.map { it.path })
-        yes("1 versus 1e0 has the same scale, so it is not a spelling difference (D2 limit, PROVISIONAL)",
+        val parsedScale = SemanticComparison.compare(ScenarioKind.BUILD, ScenarioFixtures.read("{\"n\":1}".toByteArray()), ScenarioFixtures.read("{\"n\":1.0}".toByteArray()))
+        eq("1 versus 1.0, read by the product's reader, is one spelling difference", listOf("/n"), parsedScale.spelling.map { it.path })
+        yes("1 versus 1e0 has the same scale, so it is not a spelling difference (limit of question Q1 on issue #70, PROVISIONAL)",
             SemanticComparison.compare(ScenarioKind.BUILD, holder(one), holder(DecimalNode.valueOf(BigDecimal("1e0")))).isIdentical)
     }
 

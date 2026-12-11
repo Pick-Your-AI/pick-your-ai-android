@@ -24,7 +24,7 @@ internal class SemanticResult(val differences: List<SemanticDifference>) {
 
 internal object SemanticComparison {
     /**
-     * PROVISIONAL (D2): numbers equal in decimal value but written with a different scale are SPELLING, not CONTENT;
+     * PROVISIONAL (question Q1 on issue #70): numbers equal in decimal value but written with a different scale are SPELLING, not CONTENT;
      * a different decimal value is CONTENT (IDENTITY when the top-level member is one of kind.identityFields).
      * Objects: member order does not matter; a missing or extra member is a difference at that member's path.
      * Arrays: ordered, element by element; extra elements are differences at their own index.
