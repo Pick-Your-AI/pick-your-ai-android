@@ -29,7 +29,10 @@ internal fun currentProvisionalGuidance(selections: DraftSelections, ruleset: Js
         findings.map { GuidanceFinding(it.ruleId, it.outcome) }
     })
 
-private data class GuidanceSelection(val id: String, val kind: String, val role: String, val enabled: Boolean)
+private data class GuidanceSelection(val id: String, val kind: String, val role: String, val enabled: Boolean) {
+    // Printing must not disclose private draft or saved content.
+    override fun toString(): String = "GuidanceSelection"
+}
 private data class GuidanceFinding(val ruleId: String, val outcome: String)
 
 /** Both adapters share the complete profile gate and the same finite typed presence policy. */

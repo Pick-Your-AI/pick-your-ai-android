@@ -54,7 +54,10 @@ class Cd1Answer internal constructor(
  */
 class Cd1AnswerIndex private constructor(private val original: ByteArray, private val records: Map<List<String>, Record>) {
     private data class Record(val path: String, val state: Cd1State, val value: JsonNode?,
-                              val source: String?, val assumption: Boolean?)
+                              val source: String?, val assumption: Boolean?) {
+        // Printing must not disclose private draft or saved content.
+        override fun toString(): String = "Cd1AnswerRecord"
+    }
 
     val originalBytes: ByteArray get() = original.copyOf()
     val originalSHA256: String = MessageDigest.getInstance("SHA-256").digest(original)
