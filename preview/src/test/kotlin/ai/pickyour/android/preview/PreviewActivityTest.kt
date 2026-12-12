@@ -3088,4 +3088,67 @@ class PreviewActivityTest {
         assertTrue(loaded().components.selections.isEmpty())
     }
 
+    @Test fun restoreWhileTransactionLockIsHeldReportsSaveFailedAndKeepsTheHead() {
+        field(R.string.draft_title).setText("retained title")
+        save()
+        field(R.string.draft_title).setText("current title")
+        save()
+        val baseline = loaded().baselineIdentity
+        val retained = loaded().history.map { it.revision to it.content }
+        val root = activity.noBackupFilesDir.toPath()
+        FileChannel.open(root.resolve("guest-draft").resolve("transaction.lock"), WRITE).use { channel ->
+            channel.lock().use {
+                val confirmation = restoreConfirmation(1)
+                confirmation.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                await { hasText(R.string.draft_save_failed) }
+            }
+        }
+        assertEquals(baseline, loaded().baselineIdentity)
+        assertEquals(retained, loaded().history.map { it.revision to it.content })
+        assertTrue(button(R.string.draft_history).isEnabled)
+    }
+
+    @Test fun restoreAfterAnExternalWriteReportsConflictAndDisablesStorage() {
+        field(R.string.draft_title).setText("retained title")
+        save()
+        field(R.string.draft_title).setText("current title")
+        save()
+        val external = (adapter().save(loaded(), PreviewDraftFields("other writer")) as PreviewDraftSave.Saved).record
+        val head = external.baselineIdentity
+        val retained = loaded().history.map { it.revision to it.content }
+        val confirmation = restoreConfirmation(1)
+        confirmation.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        await { hasText(R.string.draft_conflict) }
+        assertFalse(button(R.string.save_draft).isEnabled)
+        assertFalse(button(R.string.draft_history).isEnabled)
+        assertEquals(head, loaded().baselineIdentity)
+        assertEquals(retained, loaded().history.map { it.revision to it.content })
+    }
+
+    @Test fun restoreWhileLibraryLockIsHeldReportsUncertainAndDisablesStorage() {
+        field(R.string.draft_title).setText("retained title")
+        save()
+        field(R.string.draft_title).setText("current title")
+        save()
+        val baseline = loaded().baselineIdentity
+        val retained = loaded().history.map { it.revision to it.content }
+        val root = activity.noBackupFilesDir.toPath()
+        button(R.string.draft_history).performClick()
+        await { dialog().isShowing }
+        FileChannel.open(root.resolve(".preview-library.lock"), WRITE).use { channel ->
+            channel.lock().use {
+                shadowOf(dialog()).clickOnItem(1)
+                await { dialog().isShowing }
+                dialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+                await { dialog().isShowing }
+                dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                await { hasText(R.string.draft_uncertain) }
+                assertFalse(button(R.string.save_draft).isEnabled)
+                assertFalse(button(R.string.draft_history).isEnabled)
+            }
+        }
+        assertEquals(baseline, loaded().baselineIdentity)
+        assertEquals(retained, loaded().history.map { it.revision to it.content })
+    }
+
 }

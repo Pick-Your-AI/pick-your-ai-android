@@ -426,4 +426,42 @@ class PreviewAutosaveActivityTest {
         assertFalse(hasText(R.string.draft_saved))
         assertEquals(PreviewDraftLoad.Missing, adapter().load())
     }
+
+    @Test fun manualSaveFailsWhileTheTransactionLockIsHeldAndRetryWithoutRecreationAdvancesTheHead() {
+        val first = seed()
+        val root = activity.noBackupFilesDir.toPath()
+        val retained = loaded().history.map { it.revision to it.content }
+        FileChannel.open(root.resolve("guest-draft").resolve("transaction.lock"), WRITE).use { channel ->
+            channel.lock().use {
+                field(R.string.draft_title).setText("retry this exact text")
+                button(R.string.save_draft).performClick()
+                await { hasText(R.string.draft_save_failed) }
+            }
+        }
+        assertEquals(first.baselineIdentity, loaded().baselineIdentity)
+        assertEquals(retained, loaded().history.map { it.revision to it.content })
+        button(R.string.save_draft).performClick()
+        await { hasText(R.string.draft_saved) }
+        assertEquals(first.revision + 1, loaded().revision)
+        assertEquals("retry this exact text", loaded().fields.title)
+    }
+
+    @Test fun aFullHistoryRejectsTheNextSaveAsHistoryFullAndKeepsEveryRetainedRevision() {
+        var current = seed()
+        for (index in 1 until 128) {
+            current = (adapter().save(current, PreviewDraftFields("fill " + index)) as PreviewDraftSave.Saved).record
+        }
+        recreate()
+        await { hasText(R.string.draft_reconcile) }
+        reopen()
+        val head = loaded().baselineIdentity
+        val retained = loaded().history.map { it.revision to it.content }
+        assertEquals(128, retained.size)
+        field(R.string.draft_title).setText("history full trigger")
+        button(R.string.save_draft).performClick()
+        await { hasText(R.string.draft_history_full) }
+        assertEquals(head, loaded().baselineIdentity)
+        assertEquals(retained, loaded().history.map { it.revision to it.content })
+    }
+
 }
