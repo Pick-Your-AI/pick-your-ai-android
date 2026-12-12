@@ -12,6 +12,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import ai.pickyour.core.configuration.EnvironmentAdmission
 import ai.pickyour.core.navigation.ExternalLinkPolicy
 import ai.pickyour.core.navigation.LinkDecision
 
@@ -33,6 +34,7 @@ internal class LocalHelp(
     private val launch: (Intent) -> Unit = { activity.startActivity(it) },
     private val beforeShow: () -> Unit = {},
     private val captureCatalogIdentity: () -> HelpCatalogIdentity = { HelpCatalogIdentity.UNAVAILABLE_OR_LOADING },
+    private val captureEnvironmentAdmission: () -> EnvironmentAdmission = { EnvironmentBootstrap.read(activity) },
 ) {
     private var currentDialog: AlertDialog? = null
     private var closed = false
@@ -55,6 +57,11 @@ internal class LocalHelp(
         content.addView(text(activity.getString(R.string.help_build,
             BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, Build.VERSION.SDK_INT)))
         content.addView(text(activity.getString(R.string.help_environment, BuildConfig.APPLICATION_ID)))
+        val profile = captureEnvironmentAdmission() as? EnvironmentAdmission.SyntheticPreview
+        if (profile != null) { // Values come only from the admitted profile; nothing outside it.
+            content.addView(text(activity.getString(R.string.help_environment_admission,
+                profile.environment.name, profile.configurationVersion, profile.contractVersion, profile.catalogSchemaVersion)))
+        }
         val catalogMessage = when (catalogIdentity) {
             HelpCatalogIdentity.BUNDLED_V1 -> R.string.help_catalog_known
             HelpCatalogIdentity.UNRECOGNIZED -> R.string.help_catalog_unrecognized
