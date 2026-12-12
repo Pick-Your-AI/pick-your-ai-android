@@ -1,0 +1,31 @@
+<resources>
+    <!-- The app's look configuration module's type and spacing values. Named
+         consumers are the code sites these values replace the inline literal at;
+         they read these values once the module is wired. Each value is one literal
+         that exists TODAY in :preview, one-to-one: the spacing steps dp(6), dp(8),
+         dp(12), dp(16), dp(20), dp(48) and the type sizes 16sp, 18sp, 20sp, 22sp.
+         Each value names one consumer site with the literal as the anchor; a value
+         with no consumer fails scripts/check_config_consumers.py.
+         The heading-conditional textSize sites (20sp/18sp, 20sp/16sp) carry two
+         values each and cite the same line for both branches. -->
+    <!-- consumer: preview/src/main/kotlin/ai/pickyour/android/preview/LibraryRevisionComparison.kt#dp(6) -->
+    <dimen name="spacing_6">6dp</dimen>
+    <!-- consumer: preview/src/main/kotlin/ai/pickyour/android/preview/LocalDiagnostics.kt#dp(8) -->
+    <dimen name="spacing_8">8dp</dimen>
+    <!-- consumer: preview/src/main/kotlin/ai/pickyour/android/preview/LocalDiagnostics.kt#dp(12) -->
+    <dimen name="spacing_12">12dp</dimen>
+    <!-- consumer: preview/src/main/kotlin/ai/pickyour/android/preview/LibraryRevisionComparison.kt#dp(16) -->
+    <dimen name="spacing_16">16dp</dimen>
+    <!-- consumer: preview/src/main/kotlin/ai/pickyour/android/preview/LibraryRevisionComparison.kt#dp(20) -->
+    <dimen name="spacing_20">20dp</dimen>
+    <!-- consumer: preview/src/main/kotlin/ai/pickyour/android/preview/LocalPrivacy.kt#dp(48) -->
+    <dimen name="spacing_48">48dp</dimen>
+    <!-- consumer: preview/src/main/kotlin/ai/pickyour/android/preview/FindingsSelectionNavigator.kt#16f -->
+    <dimen name="text_size_16">16sp</dimen>
+    <!-- consumer: preview/src/main/kotlin/ai/pickyour/android/preview/EnvironmentBootstrap.kt#18f -->
+    <dimen name="text_size_18">18sp</dimen>
+    <!-- consumer: preview/src/main/kotlin/ai/pickyour/android/preview/CatalogComparisonSection.kt#20f -->
+    <dimen name="text_size_20">20sp</dimen>
+    <!-- consumer: preview/src/main/kotlin/ai/pickyour/android/preview/EnvironmentBootstrap.kt#22f -->
+    <dimen name="text_size_22">22sp</dimen>
+</resources>

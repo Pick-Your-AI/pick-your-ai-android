@@ -1,0 +1,206 @@
+"""Tests for scripts/check_config_consumers.py (the look-configuration consumer rule).
+
+Stdlib unittest, no third-party imports: the repo's Python tier is unittest, and
+this file is named test_android_* so the CI job at .github/workflows/core.yml
+(`python -m unittest discover -s scripts/tests -p 'test_android*.py'`) runs it
+without any workflow edit. The look configuration module is intentionally not
+registered in the Gradle build yet: wiring it edits pinned foundation inputs
+(settings.gradle.kts, preview/build.gradle.kts), so registration is a follow-up
+that needs the maintainer's decision on how pins are updated. The consumer rule
+still holds here, enforced by this checker running in the plain Python check tier.
+Every test drives the real script through subprocess against a fixture tree it
+builds in a TemporaryDirectory (or the real repository for
+test_real_tree_config_module_is_clean), so each rule is proven by the script
+actually failing. No rule is asserted by reading the script's source.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CHECKER = Path(__file__).resolve().parents[1] / "check_config_consumers.py"
+
+COLORS_GOOD = """<resources>
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_bg">#f4f8f7</color>
+</resources>
+"""
+
+COLORS_NO_COMMENT = """<resources>
+    <color name="pyai_color_bg">#f4f8f7</color>
+</resources>
+"""
+
+COLORS_MISSING_FILE = """<resources>
+    <!-- consumer: preview/src/main/res/values/stylez.xml#PreviewTheme -->
+    <color name="pyai_color_bg">#f4f8f7</color>
+</resources>
+"""
+
+COLORS_ANCHOR_ABSENT = """<resources>
+    <!-- consumer: preview/src/main/res/values/styles.xml#NoSuchStyle -->
+    <color name="pyai_color_bg">#f4f8f7</color>
+</resources>
+"""
+
+THEME_XML = """<resources>
+    <style name="PreviewTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">?android:attr/colorBackground</item>
+    </style>
+</resources>
+"""
+
+
+class ConfigConsumerCheckTest(unittest.TestCase):
+    def make_config(self, colors: str, extra_files: list[str] | None = None) -> Path:
+        """A fixture repository: the config module under test plus a consumer
+        file whose anchor the comments can (or cannot) name."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/colors.xml", colors)
+        self.write(root / "preview/src/main/res/values/styles.xml", THEME_XML)
+        for rel in extra_files or []:
+            body = "// placeholder\n" if rel.endswith(".kt") else "x\n"
+            self.write(root / rel, body)
+        return root
+
+    @staticmethod
+    def write(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    @staticmethod
+    def run_checker(tree: Path) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(CHECKER), "--tree", str(tree)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+    def test_value_without_consumer_comment_fails(self) -> None:
+        r = self.run_checker(self.make_config(COLORS_NO_COMMENT))
+        self.assertNotEqual(r.returncode, 0, "a value with no consumer comment must be red")
+        self.assertIn("pyai_color_bg", r.stdout, r.stdout)
+
+    def test_consumer_naming_missing_file_fails(self) -> None:
+        r = self.run_checker(self.make_config(COLORS_MISSING_FILE))
+        self.assertNotEqual(r.returncode, 0, "a consumer naming a missing file must be red")
+        self.assertIn("stylez.xml", r.stdout, r.stdout)
+
+    def test_consumer_anchor_not_found_fails(self) -> None:
+        r = self.run_checker(self.make_config(COLORS_ANCHOR_ABSENT))
+        self.assertNotEqual(r.returncode, 0, "a consumer whose anchor is absent must be red")
+        self.assertIn("NoSuchStyle", r.stdout, r.stdout)
+
+    def test_code_file_inside_config_fails(self) -> None:
+        tree = self.make_config(
+            COLORS_GOOD,
+            ["config/src/main/kotlin/ai/pickyour/android/config/Tokens.kt"],
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "code inside :config must be red")
+        self.assertIn("Tokens.kt", r.stdout, r.stdout)
+
+    def test_night_value_without_consumer_comment_fails(self) -> None:
+        tree = self.make_config(COLORS_GOOD)
+        self.write(
+            tree / "config/src/main/res/values-night/colors.xml",
+            '<resources>\n    <color name="pyai_color_bg">#080e16</color>\n</resources>\n',
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a values-night value is a value too")
+        self.assertIn("values-night", r.stdout, r.stdout)
+
+    def test_clean_module_passes(self) -> None:
+        r = self.run_checker(self.make_config(COLORS_GOOD))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_drawable_xml_inside_config_fails(self) -> None:
+        tree = self.make_config(
+            COLORS_GOOD,
+            ["config/src/main/res/drawable/bg.xml"],
+        )
+        self.write(
+            tree / "config/src/main/res/drawable/bg.xml",
+            '<shape xmlns:android="http://schemas.android.com/apk/res/android">\n'
+            '    <solid android:color="#ff0000"/>\n'
+            "</shape>\n",
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a colour outside values*/ is a smuggled value")
+        self.assertIn("bg.xml", r.stdout, r.stdout)
+
+    def test_consumer_path_outside_tree_fails(self) -> None:
+        tree = self.make_config(COLORS_GOOD)
+        outside = tree.parent / "outside_consumer.txt"
+        outside.write_text("ANCHOR_OUTSIDE_TREE\n", encoding="utf-8")
+        self.addCleanup(outside.unlink, missing_ok=True)
+        escape = os.path.relpath(outside, tree)
+        self.write(
+            tree / "config/src/main/res/values/colors.xml",
+            "<resources>\n"
+            f"    <!-- consumer: {escape}#ANCHOR_OUTSIDE_TREE -->\n"
+            '    <color name="pyai_color_bg">#f4f8f7</color>\n'
+            "</resources>\n",
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a consumer path outside the tree must be red")
+        self.assertIn("outside", r.stdout, r.stdout)
+
+    def test_two_values_on_one_line_fails(self) -> None:
+        tree = self.make_config(
+            "<resources>\n"
+            "    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->\n"
+            '    <color name="pyai_color_bg">#f4f8f7</color><color name="pyai_color_surface">#ffffff</color>\n'
+            "</resources>\n"
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "two values on one line must be red")
+        self.assertIn("more than one value on a line", r.stdout, r.stdout)
+
+    def test_consumer_comment_after_value_fails(self) -> None:
+        tree = self.make_config(
+            "<resources>\n"
+            '    <color name="pyai_color_bg">#f4f8f7</color> <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->\n'
+            '    <color name="pyai_color_surface">#ffffff</color>\n'
+            "</resources>\n"
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a consumer comment after the value must be red")
+        self.assertIn("line BEFORE", r.stdout, r.stdout)
+
+    def test_orphan_consumer_comment_fails(self) -> None:
+        tree = self.make_config(
+            "<resources>\n"
+            "    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->\n"
+            "</resources>\n"
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a consumer comment with no value must be red")
+        self.assertIn("consumer comment with no value", r.stdout, r.stdout)
+
+    def test_nested_values_folder_fails(self) -> None:
+        tree = self.make_config(COLORS_GOOD)
+        self.write(
+            tree / "config/src/main/res/values/sub/bg.xml",
+            '<resources>\n    <color name="b">#ff0000</color>\n</resources>\n',
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a colour in a nested values/ folder is a smuggled value")
+        self.assertIn("sub", r.stdout, r.stdout)
+
+    def test_real_tree_config_module_is_clean(self) -> None:
+        r = self.run_checker(REPO_ROOT)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

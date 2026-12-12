@@ -1,0 +1,47 @@
+<resources>
+    <!-- The app's look configuration module's light-theme values. Named consumers are
+         the styles these values are replacing the stock look in; they read these values
+         once the module is wired. Each value is one semantic colour token from the
+         website's brand tokens (pickyour.ai), mapped one-to-one: the token's name minus
+         the "color-" prefix, prefixed pyai_color_. Each value names the style that reads
+         it; a value with no consumer fails scripts/check_config_consumers.py.
+         The 7 theme-invariant tokens live here for both themes; the 5 that differ carry
+         their night value in values-night/colors.xml. No value ships below that a named
+         consumer reads, and no colour is invented here that the website does not define. -->
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_bg">#f4f8f7</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_surface">#ffffff</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_text">#12302e</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_accent">#13775e</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_focus">#13775e</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_brand">#0f766e</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_on_brand">#ffffff</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_brand_dot">#fbbf24</color>
+
+    <!-- consumer: preview/src/main/res/values-v27/styles.xml#PreviewAlertDialogTheme -->
+    <color name="pyai_color_preview_bg">#21113b</color>
+
+    <!-- consumer: preview/src/main/res/values-v27/styles.xml#PreviewAlertDialogTheme -->
+    <color name="pyai_color_preview_border">#4b286a</color>
+
+    <!-- consumer: preview/src/main/res/values-v27/styles.xml#PreviewAlertDialogTheme -->
+    <color name="pyai_color_preview_text">#d7cee9</color>
+
+    <!-- consumer: preview/src/main/res/values-v27/styles.xml#PreviewAlertDialogTheme -->
+    <color name="pyai_color_preview_emphasis">#ffffff</color>
+</resources>
