@@ -12,6 +12,7 @@
     <string name="help_title">Help</string>
     <string name="help_build">App version: %1$s (code %2$d)\nAndroid API: %3$d</string>
     <string name="help_environment">App ID: %1$s\nEnvironment: synthetic local preview\nRemote API: not configured</string>
+    <string name="help_environment_admission">Admitted environment: %1$s\nConfiguration version: %2$s\nContract version: %3$s\nCatalog schema version: %4$s</string>
     <string name="help_catalog_known">Loaded bundled catalog: catalog.fixture.1\nCatalog revision: 1\nCatalog schema: 1.0.0\nSynthetic example versions only.</string>
     <string name="help_catalog_unrecognized">Catalog versions unavailable: the loaded bytes do not match the bundled example.</string>
     <string name="help_catalog_unavailable">Catalog versions unavailable while loading or after an unsuccessful load. Close Help and retry the bundled catalog.</string>
