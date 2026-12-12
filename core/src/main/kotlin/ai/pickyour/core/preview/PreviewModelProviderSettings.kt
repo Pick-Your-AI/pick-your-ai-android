@@ -91,8 +91,8 @@ object PreviewModelProviderSettings {
         if (key == CREDENTIAL && !credentialPattern.matcher(raw).find()) return reject(problem)
         val value = mapper.nodeFactory.textNode(raw)
         // Use the original complete Selection receiver for field feedback, then the whole-settings adapter
-        // for aggregate admission. A failure cannot expose a partially configured command.
-        val oneField = selection.settings.also { it.set<JsonNode>(key, value) }
+        // for aggregate admission. Omit obsolete siblings that the requested edit can remove or shrink.
+        val oneField = mapper.createObjectNode().also { it.set<JsonNode>(key, value) }
         val accepted = try {
             LocalSelection.fromJson(selection.toJson().also { it.set<JsonNode>("settings", oneField) })
             key != API_BASE_URL || PreviewSelectionSensitiveInput.allows(KIND, mapper.createObjectNode().put(API_BASE_URL, raw))

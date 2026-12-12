@@ -90,8 +90,8 @@ object PreviewHostingPlatformSettings {
         }
         val value = mapper.nodeFactory.textNode(raw)
         // Field feedback still passes through the original complete Selection receiver.
-        // Whole-settings preparation below independently enforces the aggregate JSON budget.
-        val oneField = selection.settings.also { it.set<JsonNode>(key, value) }
+        // Omit obsolete siblings; whole-settings preparation independently enforces the final aggregate budget.
+        val oneField = mapper.createObjectNode().also { it.set<JsonNode>(key, value) }
         val accepted = try {
             LocalSelection.fromJson(selection.toJson().also { it.set<JsonNode>("settings", oneField) })
             true

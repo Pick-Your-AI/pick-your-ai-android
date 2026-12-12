@@ -63,6 +63,43 @@ jobs:
         run: sha256sum --check gradle/wrapper/wrapper.sha256
       - name: Compile and test JVM core
         run: ./gradlew --no-daemon --dependency-verification=strict --init-script scripts/runtime_inventory.init.gradle.kts :core:check :core:assemble runtimeInventory
+      - name: Require typed settings replacement budget regressions
+        run: |
+          python - <<'PYFIELDBUDGET'
+          import pathlib
+          import re
+          import xml.etree.ElementTree as ET
+          qualified = 'ai.pickyour.core.preview.PreviewTypedFieldBudgetTest'
+          expected = {
+              'modelReplacementsValidateTheRequestedSelectionInBothDirections()',
+              'providerReplacementsValidateEveryTextPairInBothDirections()',
+              'hostingReplacementsValidateTheRequestedSelectionInBothDirections()',
+              'modelStillRejectsAnOversizedFinalSelection()',
+              'providerStillRejectsAnOversizedFinalSelection()',
+              'hostingStillRejectsAnOversizedFinalSelection()',
+          }
+          suite = ET.parse(pathlib.Path('core/build/test-results/test') / ('TEST-' + qualified + '.xml')).getroot()
+          cases = suite.findall('testcase')
+          names = [case.attrib.get('name') for case in cases]
+          if suite.tag != 'testsuite' or suite.attrib.get('name') != qualified:
+              raise SystemExit('Wrong typed field budget suite')
+          if set(names) != expected or len(names) != len(expected) or any(case.attrib.get('classname') != qualified for case in cases):
+              raise SystemExit('Missing, repeated or foreign typed field budget case')
+          for key, value in {'tests': len(expected), 'failures': 0, 'errors': 0, 'skipped': 0}.items():
+              raw = suite.attrib.get(key, '')
+              if re.fullmatch(r'0|[1-9][0-9]*', raw) is None or int(raw) != value:
+                  raise SystemExit('Invalid typed field budget execution counters')
+          for child in suite:
+              if child.tag not in {'testcase', 'properties', 'system-out', 'system-err'}:
+                  raise SystemExit('Unexpected typed field budget report structure')
+              if child.tag == 'properties' and any(item.tag != 'property' or len(item) for item in child):
+                  raise SystemExit('Malformed typed field budget properties')
+              if child.tag in {'system-out', 'system-err'} and len(child):
+                  raise SystemExit('Malformed typed field budget diagnostics')
+          if any(child.tag not in {'system-out', 'system-err'} or len(child) for case in cases for child in case):
+              raise SystemExit('Typed field budget case failed, skipped or malformed')
+          print('Verified six typed replacement methods; JVM evidence only')
+          PYFIELDBUDGET
       - name: Require typed hosting platform Core regressions
         run: |
           python - <<'PYHOSTINGCORE'
