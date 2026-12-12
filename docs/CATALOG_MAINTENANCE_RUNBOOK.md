@@ -130,7 +130,9 @@ steps; it does not run them.
 
 The catalog-change audit trail is measured absent at this commit. Search run: grep -rniE
 "audit" with .kt/.java/.md/.py/.toml includes and --exclude-dir=.git over core/, preview/,
-docs/, scripts/, tests/, contracts/ returned 89 matching lines in 33 files, none a
+docs/, scripts/, tests/, contracts/, excluding CATALOG_MAINTENANCE_RUNBOOK.md,
+check_catalog_maintenance.py and test_check_catalog_maintenance.py, returned 89
+matching lines in 33 files, none a
 catalog-maintenance audit trail. The matches fall into three unrelated groups: guardrail
 enforcement modes, engineering and security audits (for example
 docs/security/DATA_INVENTORY_AND_THREAT_MODEL.md:43, which records operational audit
