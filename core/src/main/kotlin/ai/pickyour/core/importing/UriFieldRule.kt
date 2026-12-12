@@ -150,23 +150,21 @@ class UriFieldRule(
         if (dotted.size == 4 && dotted.all { part ->
                 part.isNotEmpty() && part.length <= 3 && part.all { char -> char in '0'..'9' }
             }) {
-            val octets = dotted.map { part -> part.toInt() }
-            // Four all-digit labels is a broken literal address, never a name a person means.
-            if (octets.any { value -> value > 255 }) return true
-            return when (octets[0]) {
-                0 -> true // "this host"
-                10 -> true // private-use
-                100 -> octets[1] in 64..127 // carrier-grade translation
-                127 -> true // loopback
-                169 -> octets[1] == 254 // link-local
-                172 -> octets[1] in 16..31 // private-use
-                192 -> octets[1] == 168 // private-use
-                // 224.0.0.0/4, 240.0.0.0/4 and 255.255.255.255 are addresses this process may name,
-                // not destinations a client's value may carry. The list remains provisory: an
-                // accepted architecture or measured load can move this arm, in one edit.
-                in 224..255 -> true
-                else -> false
+            // Four all-digit labels is a broken literal address, never a name a person means, and
+            // the address is read in decimal here.
+            if (refusedLiteral(dotted.map { part -> part.toInt() })) return true
+            // A label with a leading zero is also an octal octet to an old resolver, so the same
+            // host is asked the question twice: 012.0.0.1 is decimal 12.0.0.1 and octal 10.0.0.1,
+            // and 010.0.0.1 is decimal private-use and octal 8.0.0.1. Either reading refusing is
+            // enough, because a value is refused whenever one reader could reach a destination
+            // this client refuses. Nothing accepted today becomes refused by a reading that agrees.
+            if (dotted.any { part -> part.length > 1 && part[0] == '0' }) {
+                val octal = dotted.map { part -> literalOctet(part) }
+                if (octal.all { value -> value != null } && refusedLiteral(octal.filterNotNull())) {
+                    return true
+                }
             }
+            return false
         }
         // A numeric host that is not four decimal labels is a shorthand spelling of a literal
         // address: 127.1, 2130706433, 0177.0.0.1 and 0x7f.0.0.1 all name loopback. The spelling is
@@ -199,7 +197,38 @@ class UriFieldRule(
         // An IPv4-mapped, IPv4-translated or IPv4-compatible address names the same place as the
         // IPv4 address in its last 32 bits, so that address is asked the same question.
         val embedded = embeddedIpv4(groups) ?: return false
-        return isProhibitedLiteral(embedded)
+        // When the address carries its IPv4 in the low 32 bits, a dotted tail is that same address
+        // written out, so the tail is asked the question as it is written too: the quad decoder
+        // reads a leading-zero label in decimal, while a resolver reads it in octal, so
+        // "::ffff:012.0.0.1" names 10.0.0.1 there. A tail on any other address is bits of a public
+        // value rather than a destination of its own, so the spelling never decides the answer.
+        if (embedded.inLowQuad) {
+            val dottedTail = bare.substringAfterLast(':')
+            if (dottedTail.contains('.') && isProhibitedLiteral(dottedTail)) return true
+        }
+        return isProhibitedLiteral(embedded.address)
+    }
+
+    /**
+     * True when a decoded dotted quad names a destination this client refuses. An octet above 255
+     * is a broken literal address rather than a name, so it is refused with the rest.
+     */
+    private fun refusedLiteral(octets: List<Int>): Boolean {
+        if (octets.any { octet -> octet > 255 }) return true
+        return when (octets[0]) {
+            0 -> true // "this host"
+            10 -> true // private-use
+            100 -> octets[1] in 64..127 // carrier-grade translation
+            127 -> true // loopback
+            169 -> octets[1] == 254 // link-local
+            172 -> octets[1] in 16..31 // private-use
+            192 -> octets[1] == 168 // private-use
+            // 224.0.0.0/4, 240.0.0.0/4 and 255.255.255.255 are addresses this process may name,
+            // not destinations a client's value may carry. The list remains provisory: an
+            // accepted architecture and measured load can move this arm, in one edit.
+            in 224..255 -> true
+            else -> false
+        }
     }
 
     /**
@@ -259,23 +288,40 @@ class UriFieldRule(
         return (octets[0] shl 8 or octets[1]) to (octets[2] shl 8 or octets[3])
     }
 
+    /** An embedded IPv4 address, and whether it sits in the low 32 bits of the literal. */
+    private data class EmbeddedIpv4(val address: String, val inLowQuad: Boolean)
+
     /**
-     * The dotted IPv4 address an IPv6 address embeds in its last 32 bits, or null when the
-     * address embeds no IPv4. The three embeddings are the IPv4-mapped form (::ffff:a.b.c.d,
-     * groups zero but for 0xffff), the IPv4-translated form (::ffff:0:a.b.c.d) and the deprecated
-     * IPv4-compatible form (::a.b.c.d), and each asks the IPv4 question of the same address.
+     * The dotted IPv4 address an IPv6 address embeds, or null when the address embeds no IPv4.
+     * Five spellings are read, and each asks the IPv4 question of the address it names: the
+     * IPv4-mapped form (::ffff:a.b.c.d, groups zero but for 0xffff), the IPv4-translated form
+     * (::ffff:0:a.b.c.d), the deprecated IPv4-compatible form (::a.b.c.d), the NAT64 form
+     * (64:ff9b::a.b.c.d) and the 6to4 form (2002:AABB:CCDD::/48). The flag says where the
+     * address sits: the first four carry it in the low 32 bits, which is also what a dotted tail
+     * spells, and 6to4 carries it in the two groups after its prefix. Teredo is not read: its
+     * client address is obfuscated with a XOR, so the text does not name the IPv4 and this rule
+     * decides from the text alone.
      */
-    private fun embeddedIpv4(groups: List<Int>): String? {
+    private fun embeddedIpv4(groups: List<Int>): EmbeddedIpv4? {
         if (groups.size != 8) return null
         val mapped = groups.subList(0, 5).all { group -> group == 0 } && groups[5] == 0xffff
         val translated = groups.subList(0, 4).all { group -> group == 0 } &&
             groups[4] == 0xffff && groups[5] == 0
         val compatible = groups.subList(0, 6).all { group -> group == 0 }
-        if (!mapped && !translated && !compatible) return null
-        val low = groups[6].toLong() shl 16 or groups[7].toLong()
-        return listOf(
+        val nat64 = groups[0] == 0x0064 && groups[1] == 0xff9b &&
+            groups.subList(2, 6).all { group -> group == 0 }
+        val lowQuadForm = mapped || translated || compatible || nat64
+        val sixToFour = groups[0] == 0x2002
+        if (!lowQuadForm && !sixToFour) return null
+        val low = if (sixToFour && !lowQuadForm) {
+            groups[1].toLong() shl 16 or groups[2].toLong()
+        } else {
+            groups[6].toLong() shl 16 or groups[7].toLong()
+        }
+        val address = listOf(
             low ushr 24, low shr 16 and 0xffL, low shr 8 and 0xffL, low and 0xffL,
         ).joinToString(".") { part -> part.toInt().toString() }
+        return EmbeddedIpv4(address, lowQuadForm)
     }
 
     /**

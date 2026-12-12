@@ -67,6 +67,9 @@ class UriFieldRuleTest {
         listOf(
             "https://127.1/", "https://2130706433/", "https://0177.0.0.1/", "https://0x7f.0.0.1/",
             "https://0x7f000001/", "https://0X7F000001/", "https://017700000001/",
+            // A four-label host with a leading zero in a label: read as octal, 012.0.0.1 is
+            // 10.0.0.1, which this rule already refuses.
+            "https://012.0.0.1/",
         ).forEach { raw ->
             assertEquals(UriRuleRejection.PROHIBITED_DESTINATION, reason(raw), raw)
         }
@@ -172,6 +175,8 @@ class UriFieldRuleTest {
             "https://127.0.1/",
             "https://0x7f.0.0.1/",
             "https://0177.0.0.1/",
+            "https://012.0.0.1/",
+            "https://0012.0.0.1/",
             "https://10.0.0.1/",
             "https://0xc0a80001/",
             "https://169.254.1.1/",
@@ -267,5 +272,139 @@ class UriFieldRuleTest {
         assertThrows(IllegalArgumentException::class.java) { UriFieldRule(prohibitedNames = setOf("")) }
         assertThrows(IllegalArgumentException::class.java) { UriFieldRule(prohibitedNames = setOf(".example.invalid")) }
         assertThrows(IllegalArgumentException::class.java) { UriFieldRule(prohibitedNames = setOf("example..invalid")) }
+    }
+
+    @Test fun `refuses a four-label host whose leading-zero label is octal`() {
+        // A label with a leading zero is an octal octet to an old resolver, so 012.0.0.1 is
+        // 10.0.0.1 and 012.1.2.3 is 10.1.2.3. Both readings of the host are asked and either one
+        // refuses, so the answer can only gain refusals: 010.0.0.1 stays refused as decimal
+        // private-use even though its octal reading is the public 8.0.0.1. Predicted
+        // PROHIBITED_DESTINATION for every value below before this test was run; the first four
+        // were accepted on the head it replaces.
+        listOf(
+            "https://012.0.0.1/",
+            "https://012.0.0.1:8443/",
+            "https://012.1.2.3/",
+            "https://012.012.0.1/",
+            "https://012.0.0.0/",
+            // Already refused before the change, by the shorthand decoder rather than this arm:
+            // the four-character label misses the arm and the octal octet is read on that path.
+            "https://0012.0.0.1/",
+            "https://010.0.0.1/",
+        ).forEach { raw ->
+            assertEquals(UriRuleRejection.PROHIBITED_DESTINATION, reason(raw), raw)
+        }
+        // A leading-zero label is not refused for looking odd: when both readings name a public
+        // address, the host stays accepted.
+        listOf(
+            "https://011.0.0.1/",
+            "https://013.0.0.1/",
+            "https://8.8.8.8/",
+        ).forEach { raw ->
+            val decision = rule.inspect(raw)
+            assertTrue(
+                decision !is UriRuleDecision.Refused ||
+                    decision.reason != UriRuleRejection.PROHIBITED_DESTINATION,
+                raw,
+            )
+        }
+    }
+
+    @Test fun `refuses an IPv6 dotted tail whose octet is octal`() {
+        // The group decoder reads a dotted tail octet in decimal; a resolver reads a label with a
+        // leading zero in octal, so [::ffff:012.0.0.1] names 10.0.0.1 there. The tail is asked
+        // the IPv4 question as it is written when the address is one of the forms that carries an
+        // IPv4 in its low 32 bits. Predicted PROHIBITED_DESTINATION before the run; all three
+        // were accepted on the head this change replaces.
+        listOf(
+            "https://[::ffff:012.0.0.1]/",
+            "https://[::012.0.0.1]/",
+            "https://[0:0:0:0:0:ffff:012.0.0.1]/",
+        ).forEach { raw ->
+            assertEquals(UriRuleRejection.PROHIBITED_DESTINATION, reason(raw), raw)
+        }
+        listOf(
+            "https://[::ffff:011.0.0.1]/",
+            "https://[::ffff:8.8.8.8]/",
+        ).forEach { raw ->
+            val decision = rule.inspect(raw)
+            assertTrue(
+                decision !is UriRuleDecision.Refused ||
+                    decision.reason != UriRuleRejection.PROHIBITED_DESTINATION,
+                raw,
+            )
+        }
+    }
+
+    @Test fun `decides a public address the same way whatever spelling its tail takes`() {
+        // The tail of an address that embeds no IPv4 is bits of a public address, not a
+        // destination of its own, so a dotted spelling and a hexadecimal spelling of the same
+        // 128 bits must get the same answer. Predicted ACCEPTED for both before this test was
+        // run.
+        listOf(
+            "https://[2606:4700::10.0.0.1]/",
+            "https://[2606:4700::a00:1]/",
+        ).forEach { raw ->
+            val decision = rule.inspect(raw)
+            assertTrue(
+                decision !is UriRuleDecision.Refused ||
+                    decision.reason != UriRuleRejection.PROHIBITED_DESTINATION,
+                raw,
+            )
+        }
+    }
+
+    @Test fun `refuses the NAT64 form of a refused IPv4`() {
+        // 64:ff9b::/96 writes the IPv4 address in the low 32 bits: [64:ff9b::7f00:1] is
+        // 127.0.0.1 and [64:ff9b::c0a8:1] is the first address of the private-use 192.168
+        // block. Predicted PROHIBITED_DESTINATION before the run; all three were accepted on
+        // the head it replaces.
+        listOf(
+            "https://[64:ff9b::7f00:1]/",
+            "https://[64:ff9b::c0a8:1]/",
+            "https://[64:ff9b::a00:1]/",
+            "https://[64:ff9b::7f00:1]:8443/",
+        ).forEach { raw ->
+            assertEquals(UriRuleRejection.PROHIBITED_DESTINATION, reason(raw), raw)
+        }
+        // The prefix is not refused for its own sake: the same form over a public address is a
+        // destination this rule accepts.
+        listOf(
+            "https://[64:ff9b::5db8:d822]/",
+            "https://[64:ff9b::808:808]/",
+        ).forEach { raw ->
+            val decision = rule.inspect(raw)
+            assertTrue(
+                decision !is UriRuleDecision.Refused ||
+                    decision.reason != UriRuleRejection.PROHIBITED_DESTINATION,
+                raw,
+            )
+        }
+    }
+
+    @Test fun `refuses the six-to-four form of a refused IPv4`() {
+        // 2002::/16 carries the IPv4 address in bits 16 to 47: [2002:7f00:1::] is 127.0.0.1 and
+        // [2002:c0a8:101::] is a private-use address in the same block. Predicted
+        // PROHIBITED_DESTINATION before the run; all three were accepted on the head it
+        // replaces.
+        listOf(
+            "https://[2002:7f00:1::]/",
+            "https://[2002:c0a8:101::]/",
+            "https://[2002:a00:1::]/",
+            "https://[2002:7f00:1::]:8443/",
+        ).forEach { raw ->
+            assertEquals(UriRuleRejection.PROHIBITED_DESTINATION, reason(raw), raw)
+        }
+        listOf(
+            "https://[2002:5db8:d822::]/",
+            "https://[2002:808:808::]/",
+        ).forEach { raw ->
+            val decision = rule.inspect(raw)
+            assertTrue(
+                decision !is UriRuleDecision.Refused ||
+                    decision.reason != UriRuleRejection.PROHIBITED_DESTINATION,
+                raw,
+            )
+        }
     }
 }
