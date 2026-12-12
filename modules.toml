@@ -19,7 +19,7 @@
 # - Containment is separate: core.submodules names its eight registered packages;
 #   evidence.submodules names nested folders, not additional Gradle modules or edges.
 # - Named source references in owns use .kt file names relative to the entry's path.
-# - The 14-package inventory counts immediate packages below ai.pickyour.core;
+# - The 15-package inventory counts immediate packages below ai.pickyour.core;
 #   nested evidence packages are included recursively in evidence.
 # - status: future means the module is planned but not created yet.
 # - frozen: true applies to the imported contract package at its declared path,
@@ -252,7 +252,7 @@ invariants = [
 # They can expose public declarations and be dependency targets without separate modules.
 [leaf_packages.core]
 description = "Unregistered single-file leaf packages inside core (no module of their own)."
-packages = ["analysis", "cache", "configuration", "invalidation", "navigation", "resources"]
+packages = ["analysis", "authority", "cache", "configuration", "invalidation", "navigation", "resources"]
 
 # core.preview — the preview-logic helpers that live INSIDE :core (43 files).
 # NOTE the naming hazard: this package (ai.pickyour.core.preview) shares the word "preview"
