@@ -1,0 +1,22 @@
+<resources>
+    <!-- The app's look configuration module's night values. Named consumers are the
+         styles these values are replacing the stock look in; they read these values once
+         the module is wired. These 5 theme tokens differ light/dark in the website's
+         brand-tokens dark block; the 7 theme-invariant tokens are inherited from
+         values/colors.xml and are deliberately not repeated here. -->
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_bg">#080e16</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_surface">#101927</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_text">#eaf2f3</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_accent">#69e5bd</color>
+
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <color name="pyai_color_focus">#69e5bd</color>
+</resources>
