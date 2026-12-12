@@ -92,7 +92,7 @@ These cells are held by the navigation and lifecycle issue, [Android #76](https:
 
 ## Planned checks, not added by this change
 
-This change adds the three test files named in the matrix and no other test; the third is `PreviewWindowDensityInsetsActivityTest.kt`, whose four rows at 360 × 800 dp and 600 × 900 dp are the matrix rows above. The checks below are planned only: no test is written for them and no result is recorded. Each earns the label shown only when a recorded run passes.
+Three test files back the rows above: two arrived with the first version of this matrix, and `PreviewWindowDensityInsetsActivityTest.kt` holds the four rows at 360 × 800 dp and 600 × 900 dp. The checks below are planned only: no test is written for them and no result is recorded. Each earns the label shown only when a recorded run passes.
 
 - JVM-simulated Activity: a check at SDK 26 for the legacy Back path.
 - emulator (hosted lane): a kill during a pending edit, and a HOME, wait, return case.
