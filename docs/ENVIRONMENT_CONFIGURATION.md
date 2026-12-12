@@ -56,9 +56,10 @@ The admitted immutable result exposes finite environment/application/version,
 configuration/contract/catalog-schema versions and configured synthetic catalog
 ID/revision, with explicit null API version/URL. Those are **configured** values,
 not proof the catalog loaded, remains current, has source rights or fits a build.
-The other Help contributor owns the actual loaded-identity display. The packaged
-JSON and the CI receipt make configuration metadata independently inspectable;
-no arbitrary configuration value or parser exception enters the error screen,
+This repository's Help screen displays the actual loaded-identity and
+admitted environment labels. The packaged JSON and the CI receipt make
+configuration metadata independently inspectable; no arbitrary
+configuration value or parser exception enters the error screen,
 `toString` output or exported diagnostics.
 
 [EnvironmentBootstrap](../preview/src/main/kotlin/ai/pickyour/android/preview/EnvironmentBootstrap.kt)
