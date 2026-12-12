@@ -11,7 +11,10 @@ import re
 import shutil
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("catalog_check", ROOT / "scripts" / "check_catalog_maintenance.py")
@@ -66,6 +69,22 @@ class RedCaseTest(unittest.TestCase):
         self._write(broken)
         with self.assertRaises(check.RunbookCheckFailure):
             check.check_runbook_citations(self.tmp, broken)
+
+    def test_invalid_citation_spans_fail_the_checker(self):
+        text = _runbook_text(self.tmp)
+        for original, broken in [
+            ("docs/SOURCE_USE_REGISTER.md:3-9", "docs/SOURCE_USE_REGISTER.md:3-99999"),
+            ("EvidencePresentationPolicy.kt:84-88", "EvidencePresentationPolicy.kt:84-83"),
+            ("and :103", "and :99999"),
+            ("and\n:84-88", "and\n:84-99999"),
+        ]:
+            with self.subTest(citation=broken):
+                self.assertIn(original, text)
+                self._write(text.replace(original, broken, 1))
+                output = StringIO()
+                with patch.object(check, "RUNBOOK", self.tmp / RUNBOOK_REL), redirect_stdout(output):
+                    self.assertEqual(1, check.main(), output.getvalue())
+                self.assertIn("FAIL:", output.getvalue())
 
     def test_b2_wrong_claimed_count_is_caught(self):
         # Change the runbook's claimed MAX_BYTES count to a wrong value.
