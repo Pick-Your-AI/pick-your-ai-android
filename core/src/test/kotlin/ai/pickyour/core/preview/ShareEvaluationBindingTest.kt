@@ -95,6 +95,13 @@ class ShareEvaluationBindingTest {
         assertEquals(ShareRefusal.REPORT_MISSING, rejection(binding.bind(identities(), ByteArray(0).inputStream())))
     }
 
+    @Test fun `a first read that throws IOException is rejected as invalid input`() {
+        val throwing = object : InputStream() {
+            override fun read(): Int = throw java.io.IOException("first read fails")
+        }
+        assertEquals(ShareRefusal.INVALID_INPUT, rejection(binding.bind(identities(), throwing)))
+    }
+
     @Test fun `non-empty bytes that are not a report are invalid input and never reported missing`() {
         assertEquals(ShareRefusal.INVALID_INPUT, rejection(binding.bind(identities(), "not a report".toByteArray().inputStream())))
     }

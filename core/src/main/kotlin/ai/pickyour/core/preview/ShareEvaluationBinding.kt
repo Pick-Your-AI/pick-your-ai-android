@@ -3,6 +3,7 @@ package ai.pickyour.core.preview
 import ai.pickyour.core.contracts.FrozenEvaluationReport
 import ai.pickyour.core.contracts.FrozenEvaluationReportDecoding
 import ai.pickyour.core.contracts.FrozenEvaluationReportDecoder
+import java.io.IOException
 import java.io.InputStream
 import java.io.PushbackInputStream
 import java.math.BigInteger
@@ -39,7 +40,11 @@ class ShareEvaluationBinding {
         // An empty stream supplies no report, so it is REPORT_MISSING rather than INVALID_INPUT. The one-byte
         // peek decides that without buffering the stream, and the wrapper is never closed: the caller owns it.
         val peek = PushbackInputStream(reportInput, 1)
-        val first = peek.read()
+        val first = try {
+            peek.read()
+        } catch (e: IOException) {
+            return ShareEvaluationResolution.Rejected(ShareRefusal.INVALID_INPUT)
+        }
         if (first == -1) return ShareEvaluationResolution.Rejected(ShareRefusal.REPORT_MISSING)
         peek.unread(first)
         val decoder = FrozenEvaluationReportDecoder()

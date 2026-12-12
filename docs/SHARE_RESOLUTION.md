@@ -89,12 +89,12 @@ Every test result in this slice is labelled **JVM** only. The tests are JUnit 5
 on the `:core` Gradle module; the runs were offline, with no network. No result
 here was produced on a device, an emulator, an installed app, or in production;
 none of those was run. The green counts of record are 5/0 for the resolver
-tests, 16/0 for the evaluation-binding tests, and 23/0 cumulative across the
+tests, 17/0 for the evaluation-binding tests, and 24/0 cumulative across the
 three classes — all JVM, with one JUnit XML folder per run. The whole
 `:core:test` suite was run against the base commit and against the base plus
 the delivered files: 8,428 tests with 0 failed on the base (149 classes), and
-8,451 tests with 0 failed with the delivered files (152 classes), so the delta
-is exactly the three new classes and their 23 tests. Each deliberate break was
+8,452 tests with 0 failed with the delivered files (152 classes), so the delta
+is exactly the three new classes and their 24 tests. Each deliberate break was
 watched red exactly as predicted and then restored. What
 was not run: device or emulator tests, installed-app runs, production runs, and
 any networked resolution.
