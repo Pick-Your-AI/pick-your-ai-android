@@ -59,6 +59,10 @@ jobs:
           python -O -m unittest discover -s scripts/tests -p 'test_typed_comparison_fixtures.py' -v
       - name: Verify runtime SPDX mapping and stale-evidence guards
         run: python -m unittest discover -s scripts/tests -p 'test_runtime_sbom.py' -v
+      - name: Verify typed settings report structure guards
+        run: |
+          python -m unittest discover -s scripts -p 'check_typed_settings_report_shapes_test.py' -v
+          python -O -m unittest discover -s scripts -p 'check_typed_settings_report_shapes_test.py' -v
       - name: Check wrapper integrity
         run: sha256sum --check gradle/wrapper/wrapper.sha256
       - name: Compile and test JVM core
@@ -67,7 +71,49 @@ jobs:
         run: |
           python - <<'PYHOSTINGCORE'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewHostingPlatformSettingsTest': {
                   'threeOptionalFieldsUseTheExactFrozenStringPatternAndChoiceMetadata()',
@@ -93,6 +139,7 @@ jobs:
           for qualified, expected in required.items():
               path = pathlib.Path('core/build/test-results/test') / ("TEST-" + qualified + ".xml")
               suite = ET.parse(path).getroot()
+              require_report_structure(suite)
               cases = suite.findall("testcase")
               names = [case.attrib.get("name") for case in cases]
               if suite.tag != "testsuite" or suite.attrib.get("name") != qualified or any(case.attrib.get("classname") != qualified for case in cases):
@@ -827,7 +874,49 @@ jobs:
         run: |
           python - <<'PYMODEL'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewModelSettingsTest': {
                   'sevenOptionalFieldsRetainExactFrozenMetadataWithoutConditionalDefaults()',
@@ -855,6 +944,7 @@ jobs:
               module = 'core' if qualified.startswith('ai.pickyour.core.') else 'preview'
               task = 'test' if module == 'core' else 'testDebugUnitTest'
               suite = ET.parse(pathlib.Path(module) / 'build/test-results' / task / ('TEST-' + qualified + '.xml')).getroot()
+              require_report_structure(suite)
               cases = suite.findall('testcase')
               names = [case.attrib['name'] for case in cases]
               if suite.attrib.get('name') != qualified or any(case.attrib.get('classname') != qualified for case in cases):
@@ -988,7 +1078,49 @@ jobs:
         run: |
           python - <<'PYMODEL'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewModelProviderSettingsTest': {
                   'threeOptionalStringsUseTheExactFrozenMetadataWithoutInventedRegionConstraints()',
@@ -1016,6 +1148,7 @@ jobs:
               module = 'core' if qualified.startswith('ai.pickyour.core.') else 'preview'
               task = 'test' if module == 'core' else 'testDebugUnitTest'
               suite = ET.parse(pathlib.Path(module) / 'build/test-results' / task / ('TEST-' + qualified + '.xml')).getroot()
+              require_report_structure(suite)
               cases = suite.findall('testcase')
               names = [case.attrib['name'] for case in cases]
               if suite.attrib.get('name') != qualified or any(case.attrib.get('classname') != qualified for case in cases):
@@ -1153,7 +1286,49 @@ jobs:
         run: |
           python - <<'PYCOMPUTE'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewComputeSettingsTest': {
                   'threeFieldsUseTheExactFrozenRequiredTypesAndBounds()',
@@ -1175,6 +1350,7 @@ jobs:
           }
           for qualified, expected in required.items():
               suite = ET.parse(pathlib.Path('core') / 'build/test-results' / 'test' / ('TEST-' + qualified + '.xml')).getroot()
+              require_report_structure(suite)
               cases = suite.findall('testcase')
               names = [case.attrib['name'] for case in cases]
               if suite.attrib.get('name') != qualified or any(case.attrib.get('classname') != qualified for case in cases):
@@ -1229,7 +1405,49 @@ jobs:
         run: |
           python - <<'PYINFERENCE'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewInferenceSettingsTest': {
                   'fourOptionalFieldsRetainExactFrozenMetadataWithoutDefaults()',
@@ -1252,6 +1470,7 @@ jobs:
               module = 'core' if qualified.startswith('ai.pickyour.core.') else 'preview'
               task = 'test' if module == 'core' else 'testDebugUnitTest'
               suite = ET.parse(pathlib.Path(module) / 'build/test-results' / task / ('TEST-' + qualified + '.xml')).getroot()
+              require_report_structure(suite)
               cases = suite.findall('testcase')
               names = [case.attrib['name'] for case in cases]
               if suite.attrib.get('name') != qualified or any(case.attrib.get('classname') != qualified for case in cases):
