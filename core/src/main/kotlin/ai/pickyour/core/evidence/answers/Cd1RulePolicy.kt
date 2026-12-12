@@ -56,7 +56,10 @@ data class Cd1Finding(
     val sourcePath: String?,
     val presetSource: String?,
     val assumption: Boolean?,
-)
+) {
+    // Printing must not disclose private draft or saved content.
+    override fun toString(): String = "Cd1Finding"
+}
 
 object Cd1RulePolicy {
     fun evaluate(rule: Cd1Rule): Cd1Finding {
