@@ -93,8 +93,8 @@ of prerequisite #39's output and is consumed, not built, here.
 ## 4. Retraction
 
 Retraction handling is measured absent at this commit. Search run: grep -rniE "retract"
-over core/, preview/, docs/ with .kt/.java/.md includes and --exclude-dir=.git returned
-three matches, none an implementation: docs/ANDROID_PREVIEW.md:227 and
+over core/, preview/, docs/ with .kt/.java/.md includes and --exclude-dir=.git, excluding
+CATALOG_MAINTENANCE_RUNBOOK.md, returned three matches, none an implementation: docs/ANDROID_PREVIEW.md:227 and
 docs/EVIDENCE_POLICY.md:50 both describe prerequisite #39's intended output (approved
 freshness rules, retractions, supersession and change notification), and
 docs/API_CONSUMER_INTAKE.md:96 is a resource/evidence binding row that mentions retraction
