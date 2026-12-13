@@ -204,6 +204,15 @@ fixtures cover their own paths. Record the core and any enabled export results
 with their exact source versions and T3–T6 research and Android receiving review
 in the canonical 13.05 record.
 
+### Planning report completeness
+
+Record the target environment and confirm that the applicable scope supports it.
+Link each applicable checklist row to evidence for that environment and the
+recorded source revision. When evidence is unavailable, state what remains
+unknown. Leave the report incomplete while the environment is missing or
+unsupported, an applicable row lacks a matching evidence link, or an unknown
+remains unresolved. A named unknown tells the reviewer what evidence to obtain.
+
 
 ## Original hosted navigation-fixture observation
 
