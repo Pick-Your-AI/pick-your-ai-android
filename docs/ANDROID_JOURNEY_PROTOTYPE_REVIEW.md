@@ -103,19 +103,20 @@ and revisions when execution occurs; none are assigned by this protocol.
 3. **J2 — configure.** From a fresh detail on the exact acknowledged draft,
    choose **Use in draft**. For **Add new selection**, complete the editable
    role/settings/enabled form for the exact selected catalog kind/item/version.
-   For a displayed **Replace** target, inspect its exact-target confirmation;
-   that branch has no editable role/settings fields. Check the replacement's
-   catalog item/version/snapshot and verify that the local selection identity,
-   role, enabled state, settings and links remain retained. For each branch,
-   cancel once and verify unchanged saved content, then reopen a fresh admitted
-   action and choose **Commit local revision**. Wait for the managed transaction
-   acknowledgement before reviewing the saved components and enabled/disabled
-   state in the summary. The existing
-   `searchReplacementPreservesPrimaryAndSecondaryIdentitiesAndExactlyTheirRoles`
-   test [S2] supplies the replacement-retention source anchor, not a new executed
-   receipt. A pending main-form
-   edit disables this detail-to-selection authority until a fresh admitted action
-   can capture the acknowledged record; inspection must not discard that edit.
+   After Add is acknowledged, return to the same item to expose a **Replace**
+   target of that kind. Inspect its exact-target confirmation. That branch has
+   no editable role/settings fields. For each branch, cancel once and verify
+   unchanged saved content, then reopen a fresh action and choose
+   **Commit local revision**. Wait for acknowledgement and review the summary.
+   Add should advance the revision. The bundled catalog has one item/version per kind.
+   Replacing the newly added item with its same pin should keep the acknowledged
+   revision, selection identity, role, enabled state, settings and links.
+   Record a changed-version replacement as unexecuted on the bundled catalog.
+   The existing `searchReplacementPreservesPrimaryAndSecondaryIdentitiesAndExactlyTheirRoles`
+   test [S2] uses a newer synthetic version in a second snapshot and checks
+   retention on a new revision. A pending main-form edit disables selection from
+   detail until a fresh action can capture the acknowledged record. Inspection
+   must preserve that edit.
 4. **J3 — evaluate and inspect reasons.** On the acknowledged draft, observe
    rechecking/current/withheld/unavailable status. When a current observation is
    available, open its finding and read the outcome, severity, recorded reason
@@ -147,13 +148,16 @@ and revisions when execution occurs; none are assigned by this protocol.
    recorded price context. Close either inspection and verify the original editor
    and saved revision. No step computes a current-draft quote or transfers those
    amounts into it; this is a visible capability gap in the integrated journey.
-6. **J3 — compare alternatives.** Add two admitted exact catalog pins through
-   their details, open **Compare selected components**, and toggle differences.
-   Check repeated component headings, unknown/non-comparable fields and each
-   item's separate price conditions. Return to the same editor. A third distinct
-   pin requires removal first; this engineering bound is not an accepted product
-   comparison limit. Core T6 planning remains reachable through the summary's
-   existing planning action regardless of optional T3–T5 disposition.
+6. **J3 — compare catalog entries.** Add two admitted exact catalog pins of
+   different kinds through their details, open **Compare selected components**,
+   and toggle differences. Use the bundled `cat.compute_profile.fixture` and
+   `cat.storage.fixture` entries. Check repeated headings, non-comparable fields
+   and each item's separate price conditions. The bundled catalog can exercise that
+   comparison boundary. Record a same-kind alternative comparison as unexecuted
+   with those inputs. Return to the same editor. A third distinct pin requires
+   removal first; this engineering bound is not an accepted product comparison
+   limit. Core T6 planning remains reachable through the summary's existing
+   planning action regardless of optional T3–T5 disposition.
 7. **J4 — save, return and compare history.** Save a valid edit, such as
    `12.3400` in **Monthly budget amount**, and wait for acknowledgement.
    Record the saved draft ID, revision and value. In a separate edit, replace
