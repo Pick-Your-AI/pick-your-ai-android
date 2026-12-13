@@ -8,6 +8,7 @@ import android.widget.EditText
 import android.widget.TextView
 import ai.pickyour.core.preview.PreviewCatalogBrowser
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -36,6 +37,8 @@ class CatalogComparisonDisclosureActivityTest {
             .any { it.text.toString() == activity.getString(R.string.draft_saved) } }
         AutosaveUiClock.pause()
     }
+
+    @After fun close() { controller.pause().stop().destroy() }
 
     @Test fun comparisonDisclosesRecordedConditionsOnASameKindPair() {
         pinSameKindPair()
