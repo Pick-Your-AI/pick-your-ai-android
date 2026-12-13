@@ -98,7 +98,9 @@ class ObjectiveInputsMissingWordingActivityTest {
     }
 
     @Test fun unansweredDraftNamesAllThreeMissingInputsOnBothSurfaces() {
-        assertBothSurfaces(missingText(*inputLabels))
+        // Literal default-locale wording, independent of the resource; names "incomplete input, not a compatibility failure"
+        val expected = "Unanswered required objective inputs: Region, Currency, Data classification. This is incomplete input, not a compatibility failure. Overall build readiness, compatibility and pricing have not been evaluated."
+        assertBothSurfaces(expected)
     }
 
     @Test fun answeringInputsOneAtATimeShrinksTheNamedListOnBothSurfaces() {
