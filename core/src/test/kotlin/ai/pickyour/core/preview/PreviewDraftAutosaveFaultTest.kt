@@ -18,12 +18,14 @@ class PreviewDraftAutosaveFaultTest {
         var now = 0L
         var schedulingThrows = false
         var handleThrows = false
+        var handleCalls = 0
         val tasks = mutableListOf<Task>()
         override fun schedule(delayMillis: Long, action: () -> Unit): PreviewAutosaveCancellation? {
             if (schedulingThrows) throw IllegalStateException("injected scheduler failure")
             val task = Task(now + delayMillis, action)
             tasks += task
             return PreviewAutosaveCancellation {
+                handleCalls++
                 if (handleThrows) throw IllegalStateException("injected cancellation failure")
                 task.cancelled = true
             }
@@ -78,31 +80,42 @@ class PreviewDraftAutosaveFaultTest {
     @Test fun `a cancellation handle that throws neither escapes nor revives the retired request`() {
         val scheduler = Scheduler().apply { handleThrows = true }
         val ready = mutableListOf<PreviewAutosaveRequest>()
-        val autosave = PreviewDraftAutosave(scheduler) { ready += it }
+        val autosave = PreviewDraftAutosave(scheduler) { req ->
+            ready += req
+            assertTrue(write(req) is PreviewDraftSave.Saved)
+        }
         val authority = Any()
         val first = PreviewAutosaveRequest(id, null, authority, input("first"))
         val second = PreviewAutosaveRequest(id, null, authority, input("second"))
         assertTrue(autosave.schedule(first))
         assertTrue(autosave.schedule(second))
+        assertEquals(1, scheduler.handleCalls)
         assertEquals(2, scheduler.tasks.size)
         scheduler.tasks[0].action()
         assertTrue(ready.isEmpty())
         scheduler.tasks[1].action()
         assertEquals(1, ready.size)
         assertSame(second, ready.single())
+        assertEquals("second", loaded().fields.title)
+        val afterSecond = bytes()
 
         val third = PreviewAutosaveRequest(id, null, authority, input("third"))
         assertTrue(autosave.schedule(third))
+        assertEquals(1, scheduler.handleCalls)
         autosave.cancel()
+        assertEquals(2, scheduler.handleCalls)
         scheduler.tasks[2].action()
         assertEquals(1, ready.size)
 
         val fourth = PreviewAutosaveRequest(id, null, authority, input("fourth"))
         assertTrue(autosave.schedule(fourth))
+        assertEquals(2, scheduler.handleCalls)
         autosave.close()
+        assertEquals(3, scheduler.handleCalls)
         scheduler.tasks[3].action()
         assertEquals(1, ready.size)
         assertFalse(autosave.schedule(PreviewAutosaveRequest(id, null, authority, input("after close"))))
-        assertEquals(PreviewDraftLoad.Missing, adapter().load())
+        assertEquals("second", loaded().fields.title)
+        assertEquals(afterSecond, bytes())
     }
 }
