@@ -22,6 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowAlertDialog
 import java.util.concurrent.ExecutorService
@@ -30,6 +31,7 @@ import java.util.concurrent.TimeUnit
 /** Simulated Activity with an inset-clipped viewport; no installed-device or production-outcome claim. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class SummaryInspectorReachabilityActivityTest {
     private lateinit var controller: ActivityController<PreviewActivity>
