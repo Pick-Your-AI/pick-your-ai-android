@@ -97,7 +97,7 @@ class LocalHelpEnvironmentAdmissionTest {
     @Test fun helpShowsTheAdmittedCatalogSchemaVersion() {
         openHelp()
         assertTrue("catalog schema version line missing",
-            text().contains("Catalog schema version: ${admitted.catalogSchemaVersion}"))
+            text().contains("Configured catalog schema version: ${admitted.catalogSchemaVersion}"))
     }
 
     @Test fun helpShowsNothingOutsideTheAdmission() {
@@ -119,7 +119,8 @@ class LocalHelpEnvironmentAdmissionTest {
         val shown = text()
         assertFalse("admission line shown without an admission", shown.contains("Configuration version:"))
         assertFalse(shown.contains("Contract version:"))
-        assertFalse(shown.contains("Catalog schema version:"))
+        assertFalse(shown.contains("Configured catalog schema version:"))
+        assertFalse("Admitted environment shown without an admission", shown.contains("Admitted environment"))
         assertTrue(shown.contains("Remote API: not configured")) // The existing environment line remains.
     }
 }
