@@ -93,6 +93,39 @@ class CatalogBrowseStateResetActivityTest {
         }
     }
 
+    // The search field reapplies the saved query after the sections reset,
+    // so the query is kept even on an unsupported state.
+    @Test fun unsupportedSavedBrowseStateWithASavedQueryShowsResetMessageDefaultsButTheSearchFieldKeepsTheQuery() {
+        val invalidKeys = listOf<Pair<String, Any>>(
+            "catalogSort" to "NOT_A_SORT",
+            "catalogTier" to "T99",
+            "catalogPage" to 99,
+        )
+        for ((key, value) in invalidKeys) {
+            field(R.string.draft_title).setText("pending title")
+            val state = Bundle()
+            controller.pause().saveInstanceState(state).stop().destroy()
+            when (value) {
+                is String -> state.putString(key, value)
+                is Int -> state.putInt(key, value)
+                else -> fail("unexpected value type for $key")
+            }
+            state.putString("catalogQuery", "saved search")
+            controller = Robolectric.buildActivity(PreviewActivity::class.java).create(state).start().resume().visible()
+            await { button(R.string.save_draft).isEnabled }
+            assertTrue("reset message for $key", resetMessageShown())
+            val browse = browseBundle()
+            assertEquals("catalogSort for $key", "FIXTURE", browse.getString("catalogSort"))
+            assertEquals("catalogPage for $key", 0, browse.getInt("catalogPage"))
+            assertNull("catalogTier for $key", browse.getString("catalogTier"))
+            assertNull("catalogKind for $key", browse.getString("catalogKind"))
+            assertEquals("catalogQuery for $key", "saved search", browse.getString("catalogQuery"))
+            assertEquals("catalogQuery field for $key", "saved search", field(R.string.catalog_search).text.toString())
+            assertEquals("pending title", field(R.string.draft_title).text.toString())
+            assertTrue(adapter().load() is PreviewDraftLoad.Missing)
+        }
+    }
+
     @Test fun supportedSavedBrowseStateShowsNoResetMessageAndRestoresChoices() {
         val state = Bundle()
         controller.pause().saveInstanceState(state).stop().destroy()
