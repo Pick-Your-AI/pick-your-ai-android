@@ -55,8 +55,10 @@ class ResourceInspectionNoticeActivityTest {
     )
 
     private fun views(root: View = activity.window.decorView): List<View> = buildList {
-        add(root)
-        if (root is ViewGroup) repeat(root.childCount) { addAll(views(root.getChildAt(it))) }
+        if (root.visibility == View.VISIBLE) {
+            add(root)
+            if (root is ViewGroup) repeat(root.childCount) { addAll(views(root.getChildAt(it))) }
+        }
     }
 
     private fun button(label: Int, root: View = activity.window.decorView) = views(root)
