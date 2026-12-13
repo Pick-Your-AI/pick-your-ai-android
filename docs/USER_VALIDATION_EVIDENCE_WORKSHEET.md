@@ -45,25 +45,42 @@ collection. Obtain informed consent for each authorized session.
 
 ## Criterion audit
 
-Use the criterion ledger for the literal text. From each proposed finding,
-trace backward to the criterion and its
-pre-agreed decision rule, the approved protocol and consent references, and the
-sanitized task evidence. Record any break in that chain as a limitation.
+Use the criterion ledger for the literal text. Label the evidence for each
+proposed finding as a fictional example, internal walkthrough or authorized
+participant session. Fictional and walkthrough entries retain that scope even
+when every field is filled in. A session-based customer validation claim
+requires evidence from an authorized participant session.
+
+Trace each user-validation claim to the criterion, the decision rule fixed
+before results, the approved protocol, the consent reference for that session
+and the sanitized task evidence for the exact version. A missing link leaves
+the affected claim unvalidated. Record the gap and route it to the responsible
+reviewer.
 [Criterion ledger](delivery/criterion-evidence.json)
 
 | Criterion | Evidence for the receiving decision | Current disposition |
 | --- | --- | --- |
-| 73.1 | Approval and consent references, sanitized task observations and the receiver’s criterion decisions | Fieldwork and receiving decisions pending |
-| 73.2 | Approved protocol revision, authorized evidence source, participant and measurement limitations, and the exact version studied | Customer evidence unvalidated |
-| 73.3 | Previously agreed criteria, assessed results and limitations, and a receiving decision that records the unperformed research explicitly | Release acceptance pending |
+| 73.1 | Operational approval for the exact Android protocol, consent for the authorized session, sanitized task observations and the receiver’s criterion decisions | Fieldwork and receiving decisions pending |
+| 73.2 | Evidence type, approved protocol revision, authorized task evidence, participant and measurement limitations, and the exact version studied | Customer evidence unvalidated |
+| 73.3 | Decision rule fixed before results, assessed results and limitations, and a receiving decision that records unperformed customer research as unvalidated | Release acceptance pending |
 
 For each future observation, record the journey and hypothesis, expected
 behavior and pre-agreed rule, exact app source commit/tree and artifact
-hash/variant, dataset and contract pins, environment, expected and actual task
-outcomes, failure/recovery evidence, and assisted steps or measurement limits.
-Keep public references sanitized and maintain approved access to the underlying
-evidence. Record the receiver’s actual accept, narrow or reject decision, its
-rationale, scope and review reference. Route unresolved findings to the
+hash/variant, dataset and contract pins, approved non-identifying environment
+details, actual task outcomes, failure/recovery evidence, and assisted steps or
+measurement limits. Keep task outcomes and observed limitations separate from
+participant interpretations.
+
+Use only approved anonymized summaries and non-identifying evidence references
+in acceptance artifacts. Participant names, contact details, account and device
+identifiers, consent forms, raw notes and captures, and combinations of details
+that could identify a participant belong in approved research storage if #63
+authorizes their collection. Keep the evidence lookup there under the approved
+access and retention rules.
+
+Record the receiver’s actual accept, narrow or reject decision, its rationale,
+scope and review reference. A complete evidence trace remains pending until
+the required receiver records a decision. Route unresolved findings to the
 responsible feature or research role.
 
 | Claim | What the trace must support |
@@ -75,8 +92,9 @@ responsible feature or research role.
 
 ## Fictional paper example
 
-`EXAMPLE-J3` illustrates the distinction between a task outcome and an
-interpretation. The baseline expects missing cost coverage to stay visible.
+`EXAMPLE-J3` has evidence type **fictional example**. It illustrates the
+distinction between a task outcome and an interpretation. The baseline expects
+missing cost coverage to stay visible.
 In the example, a made-up summary displays a storage subtotal and labels the
 compute meter unpriced. The fictional interpretation is “compute is free.”
 Record the displayed state and the interpretation in separate fields. Route
