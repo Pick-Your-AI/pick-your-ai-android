@@ -48,8 +48,8 @@ from pathlib import Path
 DEFAULT_TREE = Path(__file__).resolve().parents[1]
 MODULE_RES = "config/src/main/res"
 CONSUMER_RE = re.compile(r"<!--\s*consumer:\s*(\S+)#(\S+)\s*-->")
-ITEM_RE = re.compile(r"^\s*<(color|dimen|string|style|item)\b")
-ITEM_ANY_RE = re.compile(r"<(color|dimen|string|style|item)\b")  # a value tag anywhere on the line
+ITEM_RE = re.compile(r"(?:^|<resources>)\s*<(bool|integer|color|dimen|string|style|item)\b")
+ITEM_ANY_RE = re.compile(r"<(bool|integer|color|dimen|string|style|item)\b")  # a value tag anywhere on the line
 VALUE_DIR_RE = re.compile(r"^values(-[a-zA-Z0-9]+)?$")
 ALLOWED_OUTSIDE_RES = {
     "build.gradle.kts",

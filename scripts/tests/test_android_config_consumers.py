@@ -57,6 +57,32 @@ THEME_XML = """<resources>
 </resources>
 """
 
+COLOR_ON_OPENING_LINE_NO_CONSUMER = """<resources><color name="pyai_color_bg">#f4f8f7</color>
+</resources>
+"""
+
+BOOL_GOOD = """<resources>
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <bool name="pyai_bool_feature">true</bool>
+</resources>
+"""
+
+BOOL_NO_CONSUMER = """<resources>
+    <bool name="pyai_bool_feature">true</bool>
+</resources>
+"""
+
+INTEGER_GOOD = """<resources>
+    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->
+    <integer name="pyai_int_max">100</integer>
+</resources>
+"""
+
+INTEGER_NO_CONSUMER = """<resources>
+    <integer name="pyai_int_max">100</integer>
+</resources>
+"""
+
 
 class ConfigConsumerCheckTest(unittest.TestCase):
     def make_config(self, colors: str, extra_files: list[str] | None = None) -> Path:
@@ -138,9 +164,62 @@ class ConfigConsumerCheckTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, "a colour outside values*/ is a smuggled value")
         self.assertIn("bg.xml", r.stdout, r.stdout)
 
+    def test_color_on_opening_line_without_consumer_fails(self) -> None:
+        """A color on the opening <resources> line without a consumer comment must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/colors.xml", COLOR_ON_OPENING_LINE_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "color on opening line without consumer must be red")
+        self.assertIn("pyai_color_bg", r.stdout, r.stdout)
+
+    def test_bool_without_consumer_fails(self) -> None:
+        """A bool value without a consumer comment must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/bools.xml", BOOL_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "bool without consumer must be red")
+        self.assertIn("pyai_bool_feature", r.stdout, r.stdout)
+
+    def test_bool_with_consumer_passes(self) -> None:
+        """A bool value with a consumer comment must pass."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/bools.xml", BOOL_GOOD)
+        self.write(root / "preview/src/main/res/values/styles.xml", THEME_XML)
+        r = self.run_checker(root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_integer_without_consumer_fails(self) -> None:
+        """An integer value without a consumer comment must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/integers.xml", INTEGER_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "integer without consumer must be red")
+        self.assertIn("pyai_int_max", r.stdout, r.stdout)
+
+    def test_integer_with_consumer_passes(self) -> None:
+        """An integer value with a consumer comment must pass."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/integers.xml", INTEGER_GOOD)
+        self.write(root / "preview/src/main/res/values/styles.xml", THEME_XML)
+        r = self.run_checker(root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_consumer_path_outside_tree_fails(self) -> None:
-        tree = self.make_config(COLORS_GOOD)
-        outside = tree.parent / "outside_consumer.txt"
+        """A consumer path that resolves outside the fixture tree must be red.
+        Uses a unique parent directory so the sibling file is not a fixed name in /tmp.
+        """
+        parent = Path(tempfile.mkdtemp(prefix="configcheck_parent_"))
+        self.addCleanup(shutil.rmtree, parent, True)
+        tree = parent / "repo"
+        tree.mkdir()
+        self.write(tree / "config/src/main/res/values/colors.xml", COLORS_GOOD)
+        self.write(tree / "preview/src/main/res/values/styles.xml", THEME_XML)
+        outside = parent / "outside_consumer.txt"
         outside.write_text("ANCHOR_OUTSIDE_TREE\n", encoding="utf-8")
         self.addCleanup(outside.unlink, missing_ok=True)
         escape = os.path.relpath(outside, tree)
