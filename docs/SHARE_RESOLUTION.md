@@ -7,7 +7,7 @@ on other issues, which owner decisions still shape its provisional parts, and
 the two stated limits of its no-write proof. The slice lives in
 `core/src/main/kotlin/ai/pickyour/core/preview/`, with its tests in
 `core/src/test/kotlin/ai/pickyour/core/preview/`. Code facts below were
-measured at base commit `c9b87f94651cd79854bf2ea5f6972effcd68a301`; line
+measured at base commit `64a8835d7fde9d5b27fadfb8eefa40040fe3ac6c`; line
 counts and test counts are of the tree with this change.
 
 Seven code files were delivered, plus this record; no existing file was edited:
@@ -16,10 +16,10 @@ Seven code files were delivered, plus this record; no existing file was edited:
 | --- | --- |
 | `core/src/main/kotlin/ai/pickyour/core/preview/ShareRefusal.kt` | 15 |
 | `core/src/main/kotlin/ai/pickyour/core/preview/ShareBuildResolver.kt` | 34 |
-| `core/src/main/kotlin/ai/pickyour/core/preview/ShareEvaluationBinding.kt` | 68 |
+| `core/src/main/kotlin/ai/pickyour/core/preview/ShareEvaluationBinding.kt` | 73 |
 | `core/src/main/kotlin/ai/pickyour/core/preview/ShareResolutionView.kt` | 29 |
 | `core/src/test/kotlin/ai/pickyour/core/preview/ShareBuildResolverTest.kt` | 52 |
-| `core/src/test/kotlin/ai/pickyour/core/preview/ShareEvaluationBindingTest.kt` | 127 |
+| `core/src/test/kotlin/ai/pickyour/core/preview/ShareEvaluationBindingTest.kt` | 134 |
 | `core/src/test/kotlin/ai/pickyour/core/preview/ShareResolutionViewTest.kt` | 82 |
 
 Related reading: the [frozen v1 consumer
@@ -92,8 +92,8 @@ none of those was run. The green counts of record are 5/0 for the resolver
 tests, 17/0 for the evaluation-binding tests, and 24/0 cumulative across the
 three classes — all JVM, with one JUnit XML folder per run. The whole
 `:core:test` suite was run against the base commit and against the base plus
-the delivered files: 8,428 tests with 0 failed on the base (149 classes), and
-8,452 tests with 0 failed with the delivered files (152 classes), so the delta
+the delivered files: 8,480 tests with 0 failed on the base (159 classes), and
+8,504 tests with 0 failed with the delivered files (162 classes), so the delta
 is exactly the three new classes and their 24 tests. Each deliberate break was
 watched red exactly as predicted and then restored. What
 was not run: device or emulator tests, installed-app runs, production runs, and
@@ -147,8 +147,8 @@ A reader wanting the historical report reaches it through that property, not
 through the resolution. The binding tests pin the shape: they read the wrapped
 value at
 `core/src/test/kotlin/ai/pickyour/core/preview/ShareEvaluationBindingTest.kt:44-45`,
-and cast the bound result to `ShareEvaluationResolution.Bound` at `:123` and
-check it is `ShareEvaluation.Historical` at `:124`.
+and cast the bound result to `ShareEvaluationResolution.Bound` at `:130` and
+check it is `ShareEvaluation.Historical` at `:131`.
 
 ## The two limits of the no-write proof
 
