@@ -105,6 +105,7 @@ class LibraryDeleteOutcomeMessageActivityTest {
         val entry = dialog()
         entry.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
         await { dialog() !== entry && dialog().isShowing }
+        finishWork()
         return dialog()
     }
 
