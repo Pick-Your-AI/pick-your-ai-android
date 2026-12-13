@@ -162,6 +162,49 @@ explicit placement decision. This repository note does not relocate that
 record, appoint a reviewer or close #52.
 
 
+## Applying the existing readiness and approval checklist
+
+Core T6 planning stays visible when T3–T5 are disabled. The guest-local slice
+covers bounded API and self-hosted planning, descriptive managed comparison and
+side-by-side hybrid alternatives. Detailed managed assessment and integrated
+hybrid analysis remain conditional. [Android #24 scope record](delivery/android/work-packages/01.02.md)
+
+Use the Research step and readiness IDs to review the selected serving components,
+including the connections in a hybrid plan. Record the acknowledged draft revision,
+the exact offering or runtime and the relevant source and configuration versions.
+For each applicable row, identify the external prerequisite, who supplies its
+evidence and what is still missing. Record a reason for every inapplicable row.
+Keep unresolved applicability, missing measurement and known unsupported
+operations visible. [T6 per-mode checklist](https://github.com/Pick-Your-AI/pick-your-ai-research/blob/17924a4143ac6ca7db0725a04f5f41c4ce1f35ac/research/T6-deployment-operations/deployment.md#checklist-per-mode), [T6 readiness checks](https://github.com/Pick-Your-AI/pick-your-ai-research/blob/17924a4143ac6ca7db0725a04f5f41c4ce1f35ac/research/T6-deployment-operations/deployment.md#readiness-checks-by-source-component)
+
+Record which monitoring signals are available for each component and where
+coverage is missing, including alert delivery and failure of the monitoring
+pipeline. Review access, content capture, retention and destination before the
+first protected use. Name the external credentials needed and the responsible
+role. The authorized operator obtains credentials separately. Keep credential
+values out of the plan and its evidence. The current draft summary withholds
+price coverage and resource estimates. Preserve that limitation when reviewing
+a saved plan.
+[T6 monitoring privacy requirements](https://github.com/Pick-Your-AI/pick-your-ai-research/blob/17924a4143ac6ca7db0725a04f5f41c4ce1f35ac/research/T6-deployment-operations/monitoring.md#privacy-requirements-for-logs), [current draft summary](CURRENT_DRAFT_SUMMARY.md#current-results-and-core-planning)
+
+For a later operational go/no-go, Research check R22 calls for the applicable
+evaluation results and a signed decision. Keep a sanitized reference with the
+operational evidence. An entered `approval_ticket` is a planning reference.
+Provisioning, monitoring activation, spending and release require their
+applicable execution authority.
+
+Detailed export remains conditional under J5. If enabled later, validate the
+accepted version and field projection with synthetic private notes and
+credential-like inputs. Verify that the supported configuration, findings, cost
+coverage and limitations retain their source revision across save, reopen and
+share. Check omission of secrets, visible unsupported operations, preservation
+of the acknowledged draft after cancellation or rejection, and absence of
+execution side effects. The existing private snapshot and guide-navigation
+fixtures cover their own paths. Record the core and any enabled export results
+with their exact source versions and T3–T6 research and Android receiving review
+in the canonical 13.05 record.
+
+
 ## Original hosted navigation-fixture observation
 
 The first guide source-stage execution in #519 used actual prepared commit
