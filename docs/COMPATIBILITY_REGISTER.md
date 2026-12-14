@@ -80,9 +80,11 @@ Source: docs/REPOSITORY_SCOPE.md:163.
 Keep observations at their measured revision separate from decisions. A **proposed**
 version is a candidate, with its source and intended compatibility cells recorded; it
 is not supported or installed merely because it appears here. A **verified** candidate
-has reproducible, dated receipts for the exact candidate and applicable cells, including
-failures and gaps. Verification is evidence, not receiving acceptance or release
-authority. A **superseded** pin remains identifiable with its earlier evidence, the
+has reproducible, dated receipts showing successful checks for the exact candidate and
+all required applicable cells, with no unresolved required cells. Retain failures and
+gaps in the review record; unresolved failures or gaps leave the candidate proposed or
+incomplete. Verification is evidence, not receiving acceptance or release authority.
+A **superseded** pin remains identifiable with its earlier evidence, the
 replacement and reason; supersession does not erase shipped-build provenance or imply
 that old clients or saved records can migrate safely.
 
@@ -103,5 +105,6 @@ fixtures before asserting compatibility.
 | Example contract C.1 | verified | Fictional receipt R1 covers a named test matrix only; it does not establish product support. |
 
 A proposed A.2 becomes verified only after its exact candidate and applicable matrix
-have receipts. Missing migration evidence stays an explicit gap, even if a unit test
-passes. The example does not establish any actual dependency update or shipped build.
+have successful receipts and no unresolved required cells. Missing migration evidence
+stays an explicit gap, even if a unit test passes. The example does not establish any
+actual dependency update or shipped build.

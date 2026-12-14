@@ -66,9 +66,10 @@ Source: docs/PLAY_POLICY_REGISTER.md:78-80.
 ## Candidate review and retention
 
 At each applicable trigger, record the proposed candidate and compare it with the last
-verified configuration in the [compatibility register](COMPATIBILITY_REGISTER.md).
-Follow the [dependency maintenance checklist](DEPENDENCY_MAINTENANCE_CHECKLIST.md)
-for dependency changes. Reproduce the exact candidate, review upstream provenance and
+verified configuration in the [compatibility register](COMPATIBILITY_REGISTER.md), if
+one exists. Otherwise record that no verified baseline is available. Follow the
+[dependency maintenance checklist](DEPENDENCY_MAINTENANCE_CHECKLIST.md) for dependency
+changes. Reproduce the exact candidate, review upstream provenance and
 compatibility, and run applicable conformance, migration and installed-release checks
 against the named matrix. Record commands, revisions, results, failures and untested
 cells. The partial cross-version fixture work in PR #881 does not itself establish
