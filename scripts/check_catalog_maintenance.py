@@ -1,19 +1,13 @@
 #!/usr/bin/env python3
-"""Pin the Android catalog-maintenance runbook's citations to the lines they name in this tree.
+"""Check selected references and required text in the Android catalog-maintenance runbook.
 
-Stdlib only, Python 3.12+. The checker verifies that every file:line citation the runbook
-makes resolves in this tree, that every claimed count is recomputed from the cited source
-line with its label (label-with-value, so a bare number satisfied by another number on the
-same line cannot pass), that every value the runbook states in prose for a pinned label
-matches that label's cited source line, that the runbook cites only approved files, that the
-required sections are present, that the retraction and audit sections state their measured
-absence with the search named, and that each owner question carries at least two options and
-one approved file:line. It prints "rows checked: N" and PASS/FAIL, exiting 0 on pass and 1 on
-any failure.
+Stdlib only, Python 3.12+. The checker uses the local checkout to resolve recognized
+citation starting lines and check selected source rows, numeric limits, required text and
+owner-question markers. It prints "rows checked: N" on pass and returns 1 on a reported
+validation failure.
 
-It reads the tree it runs in and nothing else: it does not consult git, so it cannot tell
-whether the tree is the baseline commit the runbook records, and it does not claim to. Nor is
-it wired into CI; run it by hand (or its suite in scripts/tests).
+Use the runbook's historical search instructions to verify the match counts separately.
+Run this checker and its suite in scripts/tests manually.
 """
 
 from __future__ import annotations
@@ -25,14 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RUNBOOK = ROOT / "docs" / "CATALOG_MAINTENANCE_RUNBOOK.md"
 
-# The baseline commit every citation is measured at.
+# Historical revision recorded in the runbook.
 BASELINE = "c9b87f94651cd79854bf2ea5f6972effcd68a301"
 
-# The runbook carries exactly 26 distinct approved file:line pairs (measured at c9b87f94,
-# enumerated by the checker's own citation scan: no repeats, no skips, nothing outside the
-# approved set). The floor is that exact count, so losing even one citation drops below it
-# and fails; a runbook that lost all its citations would otherwise pass silently because
-# nothing resolves and nothing fails.
+# The scan recognizes 26 distinct file-or-alias and starting-line pairs in the runbook.
 MIN_CITATIONS = 26
 
 # label-with-value rows: (file, line, label, value). The cited source line must contain the
@@ -65,7 +55,7 @@ QUALITATIVE_ROWS = [
     ("docs/ANDROID_PREVIEW.md", 227, "retractions, supersession and change notification"),
     ("docs/CONTRACT_ADOPTION.md", 3, "43-file"),
     ("docs/security/DATA_INVENTORY_AND_THREAT_MODEL.md", 43, "Operational metadata: audit"),
-    ("docs/SECURITY_RESPONSE.md", 62, "audit records"),
+    ("docs/SECURITY_RESPONSE.md", 64, "audit records"),
 ]
 
 # Files the runbook may cite (approved set). A citation to any other file fails.
@@ -187,7 +177,7 @@ def check_qualitative(root: Path, rows=None) -> int:
 
 
 def check_runbook_citations(root: Path, text: str) -> int:
-    """Every file:line the runbook cites must resolve and be in the approved set."""
+    """Resolve recognized citation starting lines in approved files."""
     n = 0
     cited = set()
     for match in CITATION_PATTERN.finditer(text):
@@ -246,7 +236,7 @@ def check_sections(text: str) -> int:
 
 
 def check_counts_recomputed(root: Path, text: str) -> int:
-    """Recompute the runbook's claimed counts from the source lines."""
+    """Compare the two documented numeric limits with their selected source lines."""
     n = 0
     for rel, lineno, label, value in [
         ("core/src/main/kotlin/ai/pickyour/core/preview/PreviewCatalogPinResolver.kt", 88, "MAX_BYTES", "1_048_576"),
@@ -326,9 +316,9 @@ def main() -> int:
         print(f"FAIL: {error}")
         return 1
     print(f"rows checked: {total}")
-    print("PASS: every citation, label, stated value, section, absence statement and owner question"
-          " resolves at the line it names in this tree; the baseline sha the runbook records is not"
-          " verified by this checker, and it is not wired into CI")
+    print("PASS: recognized citation starts, selected source rows, numeric limits, required text"
+          " and owner-question markers checked in this tree.")
+    print("Verify the historical search counts separately using the runbook. Run this checker manually.")
     return 0
 
 

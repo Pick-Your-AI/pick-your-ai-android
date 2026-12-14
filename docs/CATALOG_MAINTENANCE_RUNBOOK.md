@@ -2,10 +2,10 @@
 
 This runbook records the paper procedure for ongoing catalog maintenance: permitted
 rechecks, source-conflict correction, rights changes, stale prices and known-issue
-communication, with the audit trail left to its owners. It is grounded on the code and
-docs that exist at commit c9b87f94651cd79854bf2ea5f6972effcd68a301 of this repository.
-Every file:line below was measured at that commit. No retrieval is performed here, and no
-source, method or freshness value is approved by this document; each is an owner question.
+communication, with the audit trail left to its owners. Reproduce the historical searches
+in a local checkout of commit c9b87f94651cd79854bf2ea5f6972effcd68a301 using the scopes
+below. The file:line citations use the line numbers in the checkout containing this
+runbook. Source rights, retrieval methods and freshness values remain owner decisions.
 
 The work this runbook supports is tracked as the Android catalog-maintenance work item
 (Pick-Your-AI/pick-your-ai-android#55). Its native prerequisite is
@@ -92,7 +92,7 @@ of prerequisite #39's output and is consumed, not built, here.
 
 ## 4. Retraction
 
-Retraction handling is measured absent at this commit. Search run: grep -rniE "retract"
+Retraction handling is measured absent at the historical baseline. Search run: grep -rniE "retract"
 over core/, preview/, docs/ with .kt/.java/.md includes and --exclude-dir=.git, excluding
 CATALOG_MAINTENANCE_RUNBOOK.md, returned three matches, none an implementation: docs/ANDROID_PREVIEW.md:227 and
 docs/EVIDENCE_POLICY.md:50 both describe prerequisite #39's intended output (approved
@@ -128,7 +128,7 @@ steps; it does not run them.
 
 ## 6. Audit
 
-The catalog-change audit trail is measured absent at this commit. Search run: grep -rniE
+The catalog-change audit trail is measured absent at the historical baseline. Search run: grep -rniE
 "audit" with .kt/.java/.md/.py/.toml includes and --exclude-dir=.git over core/, preview/,
 docs/, scripts/, tests/, contracts/, excluding CATALOG_MAINTENANCE_RUNBOOK.md,
 check_catalog_maintenance.py and test_check_catalog_maintenance.py, returned 89
@@ -136,7 +136,7 @@ matching lines in 33 files, none a
 catalog-maintenance audit trail. The matches fall into three unrelated groups: guardrail
 enforcement modes, engineering and security audits (for example
 docs/security/DATA_INVENTORY_AND_THREAT_MODEL.md:43, which records operational audit
-metadata for a service, and docs/SECURITY_RESPONSE.md:62, which assesses prior use through
+metadata for a service, and docs/SECURITY_RESPONSE.md:64, which assesses prior use through
 available audit records), and issue or proposal inventories. No code or doc records a
 catalog-change audit trail for this runbook.
 
@@ -178,8 +178,9 @@ Q4. Who owns the catalog-change audit trail, and where is it recorded? Options: 
 service owner records it under the execution authority the issue names (runtime execution and
 outreach require their applicable execution authority, and issue creation alone does not
 perform them);
-(b) the repository records a paper audit trail, which is measured absent today. file:line:
-docs/security/DATA_INVENTORY_AND_THREAT_MODEL.md:43; docs/SECURITY_RESPONSE.md:62.
+(b) the repository records a paper audit trail, which is measured absent at the historical
+baseline. file:line: docs/security/DATA_INVENTORY_AND_THREAT_MODEL.md:43;
+docs/SECURITY_RESPONSE.md:64.
 
 Record home: the receiving record for this work package lives in the website repository and
 is already asked for in the open incident-runbook review (Pick-Your-AI/pick-your-ai-android#92);

@@ -1,5 +1,7 @@
 # Android vulnerability response
 
+**Branded copies:** [PDF, Word and web page](https://github.com/Pick-Your-AI/Knowledge-Base/tree/main/documents/product-information/android-security-response)
+
 Use this procedure for a reported vulnerability, dependency advisory or suspected
 credential exposure in the Android project. It supplies the response-procedure
 slice of [Android #69](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/69).
