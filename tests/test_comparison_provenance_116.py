@@ -4,7 +4,8 @@ from pathlib import Path
 import sys
 import unittest
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent / "reference" / "comparison_provenance_116"
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "catalog_corrections_39"))
 from catalog_workflow import Catalog
 from comparison import compare

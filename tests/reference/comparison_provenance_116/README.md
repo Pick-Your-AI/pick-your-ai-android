@@ -13,4 +13,4 @@ exercises Android presentation and supplies no compatible Python cost interface.
 Neither prerequisite is accepted by this fixture. This does not duplicate the
 selected-cost admission tests in #838/#856 or complete #116.
 
-Run `python3 -m unittest discover -s tests/reference/comparison_provenance_116 -v`.
+Run `python3 -m unittest discover -s tests -p 'test_comparison_provenance_116.py' -v`.
