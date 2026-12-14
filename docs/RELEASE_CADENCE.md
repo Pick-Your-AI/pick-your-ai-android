@@ -62,3 +62,22 @@ Source: docs/PLAY_POLICY_REGISTER.md:78-80.
 - It does not replace the canonical policy register, the acceptance record or the ledger.
 - It does not claim any run, device result, store result or production verification that
   was not performed.
+
+## Candidate review and retention
+
+At each applicable trigger, record the proposed candidate and compare it with the last
+verified configuration in the [compatibility register](COMPATIBILITY_REGISTER.md).
+Follow the [dependency maintenance checklist](DEPENDENCY_MAINTENANCE_CHECKLIST.md)
+for dependency changes. Reproduce the exact candidate, review upstream provenance and
+compatibility, and run applicable conformance, migration and installed-release checks
+against the named matrix. Record commands, revisions, results, failures and untested
+cells. The partial cross-version fixture work in PR #881 does not itself establish
+migration or cross-client acceptance. A missing prerequisite or receipt remains a gap;
+never promote a proposal on the strength of a synthetic example.
+
+Before an affected release, recheck official platform and store requirements and retain
+the source, access date and applicable clause. Record the decision and approved
+product/support communication route for deprecation, including affected clients and
+saved records. Preserve old artifact, source, mapping and incident references so a
+reported defect can be reproduced or its evidence gap identified. Review is triggered
+by events above; this document sets no new calendar, CI gate or release policy.
