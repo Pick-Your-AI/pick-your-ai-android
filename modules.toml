@@ -16,7 +16,7 @@
 # - core package depends_on lists actual cross-package Kotlin imports, aggregated
 #   recursively to the first segment below ai.pickyour.core, excluding self-imports.
 #   Names resolve to module.core.<name> or leaf_packages.core.packages.
-# - Containment is separate: core.submodules names its eight registered packages;
+# - Containment is separate: core.submodules names its nine registered packages;
 #   evidence.submodules names nested folders, not additional Gradle modules or edges.
 # - Named source references in owns use .kt file names relative to the entry's path.
 # - The 15-package inventory counts immediate packages below ai.pickyour.core;
@@ -67,7 +67,7 @@ does_not_own = [
   "Shared contract schema definitions (JSON/OpenAPI) — belongs to contracts/v1 (frozen, research #40)",
 ]
 depends_on = []
-submodules = ["contracts", "evidence", "evaluation", "drafts", "pricing", "comparison", "importing", "preview"]
+submodules = ["contracts", "evidence", "evaluation", "drafts", "pricing", "comparison", "importing", "authority", "preview"]
 invariants = [
   "SDK-independent: core code must not import the Android SDK or any UI framework",
   "Canonical semantics live here; UI does not own compatibility or revision policy",
@@ -245,6 +245,34 @@ invariants = [
   "The bounded reader rejects malformed input and preserves unknown values; it never fabricates fields",
 ]
 
+# Client-side authority: model, verifier, ownership decision and idempotency binding.
+# DISABLED by default and wired to nothing; the types are provisional pending #36 and #51.
+[module.core.authority]
+path = "core/src/main/kotlin/ai/pickyour/core/authority"
+status = "active"
+frozen = false
+depends_on = []
+line_cap_soft = 200
+line_cap_hard = 300
+description = "Client-side authority model, verifier, ownership decision and idempotency binding. DISABLED by default and wired to nothing; the types are provisional and replaceable pending #36 and #51, not an approved service or wire contract."
+owns = [
+  "AuthorityModel.kt",
+  "AuthorityPolicy.kt",
+  "AuthorityVerifier.kt",
+  "IdempotencyBinding.kt",
+  "OwnershipDecision.kt",
+]
+does_not_own = [
+  "Service-boundary enforcement — belongs to the service layer (waits on #36 and #51)",
+  "Capability issuance — waits on #36 and #51",
+  "Revocation source — waits on #36 and #51",
+  "Account lifecycle — waits on #36 and #51",
+]
+invariants = [
+  "DISABLED denies every operation, including public read",
+  "A missing object and another caller's object give the same denial",
+]
+
 # ---------------------------------------------------------------------------
 # :core LEAF PACKAGES (not separately registered modules)
 # ---------------------------------------------------------------------------
@@ -252,7 +280,7 @@ invariants = [
 # They can expose public declarations and be dependency targets without separate modules.
 [leaf_packages.core]
 description = "Unregistered single-file leaf packages inside core (no module of their own)."
-packages = ["analysis", "authority", "cache", "configuration", "invalidation", "navigation", "resources"]
+packages = ["analysis", "cache", "configuration", "invalidation", "navigation", "resources"]
 
 # core.preview — the preview-logic helpers that live INSIDE :core (43 files).
 # NOTE the naming hazard: this package (ai.pickyour.core.preview) shares the word "preview"
