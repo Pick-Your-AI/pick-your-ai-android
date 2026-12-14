@@ -67,6 +67,8 @@ class DraftAlternativeUnknownReasonTest {
     private fun workloadRule(i: Inputs, assertion: String = """{"op":"eq","left":{"ref":{"scope":"catalog","kind":"workload","role":"primary","pointer":"/spec/concurrency"}},"right":{"literal":2}}""") {
         val rule = i.rules["rules"][0].deepCopy<ObjectNode>().put("id", "rule.fixture.workload")
         rule.putArray("affected_kinds").add("workload")
+        rule.put("message", "Cannot compare: candidate concurrency is missing")
+        rule.put("remediation", "Provide candidate concurrency before comparing")
         rule.set<JsonNode>("applies_when", mapper.readTree("""{"op":"exists","value":{"ref":{"scope":"selection","kind":"workload","role":"primary","pointer":"/id"}}}"""))
         rule.set<JsonNode>("assert", mapper.readTree(assertion))
         (i.rules["rules"] as ArrayNode).add(rule)
@@ -95,6 +97,8 @@ class DraftAlternativeUnknownReasonTest {
         val row = observations(request).observations.single { it.ruleId == "rule.fixture.workload" }
         val reason = requireNotNull(row.candidateReason)
         assertEquals(original.baselineOutcome, reason.baselineOutcome)
+        assertEquals("Cannot compare: candidate concurrency is missing", reason.finding.message)
+        assertEquals("Provide candidate concurrency before comparing", reason.finding.remediation)
         assertEquals(values(original.finding), values(reason.finding))
         assertEquals(values(original.finding), values(row.candidate))
         assertEquals("skipped", row.slotEmpty.outcome)
