@@ -48,6 +48,7 @@ DATA_SOURCE_MINUTES_LABEL = "Refresh interval (minutes)"
 DATA_SOURCE_ENABLED_LABEL = "Data-source setting: enabled"
 DATA_SOURCE_OPTIONAL_HINT = "Optional; supply explicitly"
 COMPONENT_COMMIT = "Commit local revision"
+DATA_SOURCE_COMMIT_TEXTS = (COMPONENT_COMMIT, "COMMIT LOCAL REVISION")
 COMPONENT_ACKNOWLEDGMENT = "Local selection revision saved. Compatibility, cost and readiness remain unestablished."
 DATA_SOURCE_DRAFT_PATTERN = r"draft-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 DATA_SOURCE_SELECTION_PATTERN = r"data_source · primary · (selection_[0-9a-f]{32})"
@@ -401,7 +402,36 @@ def data_source_form_present(root: ET.Element, selection_label: str) -> bool:
     return (single_match(root, lambda node: node.get("class") == TEXT_VIEW
                          and node.get("text") == selection_label) is not None
             and single_match(root, lambda node: node.get("class") == BUTTON
-                             and node.get("text") == COMPONENT_COMMIT) is not None)
+                             and node.get("text") in DATA_SOURCE_COMMIT_TEXTS
+                             and (node.get("text") == COMPONENT_COMMIT
+                                  or node.get("resource-id") == "android:id/button1")) is not None)
+
+
+def data_source_clipped_optional_prefix(root: ET.Element, field_label: ET.Element, tail: list) -> bool:
+    """Defer the observed lower-edge label/unchecked-Supply prefix, never accept a value."""
+    if len(tail) != 2:
+        return False
+    supply = tail[1]
+    if (supply.get("class") != CHECKBOX or supply.get("text") != "Supply " + field_label.get("text")
+            or not visible(supply) or supply.get("enabled") != "true"
+            or supply.get("checkable") != "true" or supply.get("checked") != "false"):
+        return False
+    viewport = single_match(root, lambda item: item.get("class") == "android.widget.ScrollView"
+                            and item.get("enabled") == "true"
+                            and item.get("resource-id") != "android:id/buttonPanel")
+    if viewport is None or not all(any(item is control for item in viewport.iter("node"))
+                                   for control in (field_label, supply)):
+        return False
+    # The original dump ends immediately after a five-pixel Supply prefix at
+    # the content edge. A missing editor elsewhere is still a malformed row.
+    left, top, right, bottom = bounds(viewport)
+    a, b, c, d = bounds(field_label)
+    e, f, g, h = bounds(supply)
+    if not (a == e == left and c == g == right and top <= b < d == f < h == bottom
+            and h - f < d - b):
+        return False
+    return single_match(root, lambda item: item.get("class") == CHECKBOX
+                        and item.get("text") == supply.get("text")) is supply
 
 
 def data_source_optional_controls(root: ET.Element, label: str):
@@ -416,6 +446,8 @@ def data_source_optional_controls(root: ET.Element, label: str):
         if field_label not in children:
             continue
         index = children.index(field_label)
+        if index + 2 >= len(children) and data_source_clipped_optional_prefix(root, field_label, children[index:]):
+            return None  # The bounded caller must obtain a fresh complete row before input or evidence.
         require(index + 2 < len(children), "Incomplete DataSource Supply/editor row")
         supply, editor = children[index + 1:index + 3]
         require(supply.get("class") == CHECKBOX and supply.get("text") == "Supply " + label
@@ -492,7 +524,7 @@ def data_source_boolean_choice(root: ET.Element):
 
 def data_source_commit_ack(root: ET.Element, form_title: str):
     # The acknowledgment can already exist behind the next form. Its text alone is insufficient.
-    if any(visible(node) and ((node.get("class") == BUTTON and node.get("text") == COMPONENT_COMMIT)
+    if any(visible(node) and ((node.get("class") == BUTTON and node.get("text") in DATA_SOURCE_COMMIT_TEXTS)
                              or (node.get("class") == TEXT_VIEW and node.get("text") == form_title))
            for node in root.iter("node")):
         return None
