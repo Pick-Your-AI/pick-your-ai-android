@@ -75,7 +75,11 @@ class FrozenSelectionTest {
             FrozenBuildSnapshotDecoder().decode(build.toString().byteInputStream()))
         assertEquals(FrozenSelectionDecoding.UnsupportedVersion,
             decoder.decode(selection.toString().byteInputStream(), "2.0.0"))
-        assertEquals("2.0.0", selection["catalog_item_version"].textValue())
+        selection.put("catalog_item_version", "1.0.0")
+        assertEquals(FrozenBuildDecoding.UnsupportedVersion,
+            FrozenBuildSnapshotDecoder().decode(build.toString().byteInputStream()))
+        assertEquals(FrozenSelectionDecoding.UnsupportedVersion,
+            decoder.decode(selection.toString().byteInputStream(), "2.0.0"))
     }
 
     @TestFactory fun `missing required Selection fields reject without a fabricated envelope`(): List<DynamicTest> =
