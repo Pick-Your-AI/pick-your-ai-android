@@ -12,6 +12,7 @@ import ai.pickyour.core.preview.PreviewCatalogComparison
 import ai.pickyour.core.preview.PreviewCatalogComparisonGroup
 import ai.pickyour.core.preview.PreviewCatalogComparisonMatch
 import ai.pickyour.core.preview.PreviewCatalogComparisonRow
+import ai.pickyour.core.preview.PreviewCatalogDetails
 import ai.pickyour.core.preview.PreviewCatalogField
 import ai.pickyour.core.preview.PreviewCatalogValueState
 import ai.pickyour.core.pricing.RecordedPricebook
@@ -81,10 +82,7 @@ internal class CatalogComparisonBrowser(
             details.forEachIndexed { index, detail ->
                 text(identity(index), heading = true)
                 text(CatalogDetailText.describe(activity, detail, pricebook, includeSpecifications = false))
-                val conditions = detail.specs.filter { it.name in CONDITION_FIELDS }
-                if (conditions.isNotEmpty()) text(activity.getString(R.string.catalog_compare_recorded_conditions,
-                    conditions.joinToString("\n") { field -> activity.getString(R.string.catalog_detail_field,
-                        field.name, field.type, CatalogDetailText.fieldValue(activity, field)) }))
+                recordedConditions(detail)?.let { text(it) }
             }
             text(activity.getString(R.string.catalog_compare_values), heading = true)
             val rows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }.also(content::addView)
@@ -118,6 +116,14 @@ internal class CatalogComparisonBrowser(
         }
     }
 
+    private fun recordedConditions(detail: PreviewCatalogDetails): String? {
+        val conditions = detail.specs.filter { it.name in CONDITION_FIELDS }
+        if (conditions.isEmpty()) return null
+        return activity.getString(R.string.catalog_compare_recorded_conditions,
+            conditions.joinToString("\n") { field -> activity.getString(R.string.catalog_detail_field,
+                field.name, field.type, CatalogDetailText.fieldValue(activity, field)) })
+    }
+
     private fun showValue(index: Int, side: Int, part: Int, comparisonScroll: Int) {
         if (!current() || side !in details.indices) return
         val row = comparison.rows.getOrNull(index) ?: return
@@ -134,6 +140,8 @@ internal class CatalogComparisonBrowser(
             val detail = details[side]
             text(activity.getString(R.string.catalog_detail_snapshot, literal(detail.snapshotId),
                 detail.snapshotRevision.toString(), detail.snapshotHash))
+            text(CatalogDetailText.describe(activity, detail, pricebook, includeSpecifications = false))
+            recordedConditions(detail)?.let { text(it) }
             text(matchText(row))
             text(fieldState(field))
             if (field != null) text(activity.getString(R.string.catalog_detail_browser_json, field.type))
