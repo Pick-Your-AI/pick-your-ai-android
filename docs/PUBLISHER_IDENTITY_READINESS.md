@@ -1,6 +1,6 @@
 # Publisher and app identity readiness fixture
 
-This is a preparation aid for [Android #53](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/53), not publisher acceptance or permission to release. The acceptance record remains `Pick-Your-AI/pickyour.ai/docs/delivery/android/work-packages/16.01.md`. Do not put credentials, identity documents, private account details or recovery secrets in this repository.
+This is a preparation aid for [Android #53](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/53), not publisher acceptance or permission to release. The intended acceptance-record path is `Pick-Your-AI/pickyour.ai/docs/delivery/android/work-packages/16.01.md`; its designation does not establish that the record exists. Do not put credentials, identity documents, private account details or recovery secrets in this repository.
 
 ## Repository observation
 
