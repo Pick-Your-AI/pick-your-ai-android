@@ -64,7 +64,7 @@ so only the five shared fields can be lock-compared. A `null` report yields
 same closed refusal list (`FrozenEvaluationReport.kt:76-81`). `requested`
 returns `ShareEvaluation.Requested`, a distinct type carrying no
 `FrozenEvaluationReport` at all, so a reevaluation can never hold a historical
-result's evidence. Sixteen tests cover this case, including seven
+result's evidence. Seventeen tests cover this case, including seven
 per-field mismatch cases, each pinned by its own test.
 
 ### View without writing
@@ -112,14 +112,24 @@ service.
 
 ## The shared lock list vs #123
 
-There is no lock-list definition outside `FrozenBuildLocks`
-(`core/src/main/kotlin/ai/pickyour/core/contracts/FrozenBuildSnapshot.kt:48-57`),
-and `BuildFork` has zero hits tree-wide — the fork work in PR #799 is unmerged
-(see the [issue snapshot](proposals/issues-snapshot.md) for
-[#123](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/123)). This
-slice reuses `FrozenBuildLocks` rather than declaring a second list, so if
-#123's fork work needs the same list it is the same type. The merge of the two
-is left for after review.
+`FrozenBuildLocks`
+(`core/src/main/kotlin/ai/pickyour/core/contracts/FrozenBuildSnapshot.kt:48-57`)
+is the one declaration of a frozen build's pins that this slice reads. The
+fork work in PR #799 is merged: `BuildForkLock`
+(`core/src/main/kotlin/ai/pickyour/core/drafts/BuildFork.kt:25-32`) names the
+six lock declarations by their `locks.*` paths and fills each from the same
+`FrozenBuildLocks` fields (`BuildFork.kt:242-248`), so the two do not keep
+competing copies of the data (see the [issue
+snapshot](proposals/issues-snapshot.md) for
+[#123](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/123)). They
+differ in purpose: the fork's six-lock set is a policy input for what a fork
+keeps, while this slice's binding compares the five fields a frozen evaluation
+report also carries (catalog snapshot id, ruleset id, ruleset version,
+dependency graph id and dependency graph revision); the report has no
+pricebook id
+(`core/src/main/kotlin/ai/pickyour/core/contracts/FrozenEvaluationReport.kt:54-70`).
+Whether the two sets should reference each other is left to the owner of #123
+and the maintainers; this slice changes neither.
 
 ## Four provisional items
 
@@ -142,7 +152,7 @@ Four items are provisional, each shaped by one owner question (Q1–Q4):
 
 The bound result wraps its evaluation rather than exposing it bare:
 `Bound(val evaluation: ShareEvaluation.Historical)`
-(`core/src/main/kotlin/ai/pickyour/core/preview/ShareEvaluationBinding.kt:32`).
+(`core/src/main/kotlin/ai/pickyour/core/preview/ShareEvaluationBinding.kt:33`).
 A reader wanting the historical report reaches it through that property, not
 through the resolution. The binding tests pin the shape: they read the wrapped
 value at
