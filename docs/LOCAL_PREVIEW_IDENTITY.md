@@ -53,7 +53,7 @@ Help also displays the compiled application ID, existing app version/code and
 Android API level, the current **synthetic local preview** mode and **Remote
 API: not configured**. When the admitted profile is the synthetic local
 preview, Help also displays the admitted environment name, configuration
-version, contract version and catalog schema version; those lines carry only
+version, contract version and configured catalog schema version; those lines carry only
 values from the admitted profile. Android API is the
 operating-system SDK level, not a remote service version. No selected
 staging/production endpoint or remote capability profile exists in this
