@@ -163,10 +163,12 @@ class PreviewWindowDensityInsetsActivityTest {
                 val action = Rect()
                 assertTrue(save.getGlobalVisibleRect(action))
                 assertTrue("At density " + density + " with font scale " + fontScale +
-                        " the save button is not reachable by scrolling; inset " + insets +
+                        " the save button should be fully visible after scrolling; inset " + insets +
+                        ", button size " + save.width + " by " + save.height +
                         ", button visible rect " + action + ", content visible rect " + visible +
                         ", window " + width + " by " + height + ", viewport height " +
                         viewport.height + ", scrolled to " + viewport.scrollY,
+                        action.width() == save.width && action.height() == save.height &&
                         action.left >= visible.left && action.top >= visible.top &&
                         action.right <= visible.right && action.bottom <= visible.bottom)
             }
