@@ -111,6 +111,12 @@ class ConfigConsumerCheckTest(unittest.TestCase):
             timeout=120,
         )
 
+    def test_multi_qualifier_values_directory_is_allowed(self) -> None:
+        root = self.make_config(COLORS_GOOD)
+        self.write(root / "config/src/main/res/values-night-v27/colors.xml", COLORS_GOOD)
+        result = self.run_checker(root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_value_without_consumer_comment_fails(self) -> None:
         r = self.run_checker(self.make_config(COLORS_NO_COMMENT))
         self.assertNotEqual(r.returncode, 0, "a value with no consumer comment must be red")

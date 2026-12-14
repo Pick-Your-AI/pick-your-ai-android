@@ -32,16 +32,16 @@ module is deliberately not part of this slice.
 ### The consumer rule
 
 Every value carries a `<!-- consumer: path#anchor -->` comment on the line before it,
-naming the code that reads the value: the path of the consuming file relative to the
+naming a prospective consumer site: the path of the file relative to the
 tree, and an anchor that occurs in that file's text. `scripts/check_config_consumers.py`
 enforces the rule at build time with two rules: RULE 1, every value names a consumer,
 the consumer path exists inside the tree and the anchor occurs in it; RULE 2, the
 module holds one-level `values*/` XML only, so no code, scripts, tests, or values at a
 deeper path can be smuggled in. The checker runs in the plain Python unit test tier
-(`scripts/tests/test_android_config_consumers.py`, 13 tests) and in CI's
-`test_android*.py` pattern, so the rule holds with no Gradle wiring at all. A value
-with no consumer is red on the spot, so no value can sit in the tree without code that
-reads it. The checker does not compare values with the website; that mapping is the
+(`scripts/tests/test_android_config_consumers.py`) and in CI's
+`test_android*.py` pattern, so the rule holds with no Gradle wiring at all. A value without a valid anchor is rejected. The checker verifies only the path and
+substring, not that the code reads the resource. The module is not wired yet; actual
+resource consumption must be verified when wiring it. The checker does not compare values with the website; that mapping is the
 table below, checked at review.
 
 ### The colours (12)

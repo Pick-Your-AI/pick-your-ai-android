@@ -30,7 +30,7 @@ src/main/AndroidManifest.xml and src/main/res/values*/*.xml (font/ gets its own
 allowed dir when it arrives). A drawable or a raw XML with a colour is a value and
 belongs in values/ with a consumer comment.
 
-Also enforced, so a consumer claim cannot be forged or borrowed: a consumer path
+Also enforced: a consumer path
 must resolve INSIDE the tree; a line carries at most one value; a consumer comment
 must be on a line BEFORE its value; and no consumer comment may dangle with no value.
 
@@ -49,7 +49,7 @@ from xml.parsers import expat
 DEFAULT_TREE = Path(__file__).resolve().parents[1]
 MODULE_RES = "config/src/main/res"
 CONSUMER_RE = re.compile(r"\s*consumer:\s*(\S+)#(\S+)\s*")
-VALUE_DIR_RE = re.compile(r"^values(-[a-zA-Z0-9]+)?$")
+VALUE_DIR_RE = re.compile(r"^values(-[a-zA-Z0-9]+)*$")
 ALLOWED_OUTSIDE_RES = {
     "build.gradle.kts",
     "gradle.properties",
@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     if found:
         print(f"FAIL config consumer check: {len(found)} failure(s)")
         return 1
-    print("OK config consumer check: every value names a consumer; :config holds res/ only")
+    print("OK config consumer check: every value names an existing anchor; :config holds res/ only")
     return 0
 
 
