@@ -206,6 +206,9 @@ class CatalogDetailProvenanceActivityTest {
         inspectField("catalog_item.provenance[0].checked_at")
         assertEquals("2025-02-03T00:00:00Z", completeValue())
         click(AlertDialog.BUTTON_NEGATIVE)
+        val currentFields = dialog()
+        click(AlertDialog.BUTTON_NEGATIVE, currentFields)
+        assertFalse(currentFields.isShowing)
 
         val retained = openPin(expected = R.string.catalog_pin_retained)
         button(R.string.catalog_detail_browser_open, retained.window!!.decorView).performClick(); idle()
