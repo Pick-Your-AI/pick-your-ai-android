@@ -37,10 +37,11 @@ class UnavailableDraftPinTest {
         val cache = VerifiedArtifactCache(Files.createDirectory(root.resolve("cache")), PreviewCatalogPinResolver.MAX_BYTES)
         assertEquals(CacheInstall.Activated(hash(currentBytes)), cache.install(hash(currentBytes), currentBytes.inputStream()))
         val browser = requireNotNull(PreviewCatalogBrowser.read(currentBytes))
-        val pin = PreviewCatalogPin(fields.selectedId!!, fields.selectedVersion!!, fields.catalogHash!!)
+        val reopened = (draft().load() as PreviewDraftLoad.Available).record
+        val retained = reopened.fields
+        val pin = PreviewCatalogPin(retained.selectedId!!, retained.selectedVersion!!, retained.catalogHash!!)
         val resolver = PreviewCatalogPinResolver(cache::pinned)
         assertEquals(PreviewCatalogPinResolution.Unavailable(PreviewCatalogPinProblem.SNAPSHOT_MISSING), resolver.resolve(pin, browser))
-        val reopened = (draft().load() as PreviewDraftLoad.Available).record
         assertEquals(fields, reopened.fields)
         assertEquals("fictional objective", reopened.contextInput.objective)
         assertEquals(before, reopened.baselineIdentity)
