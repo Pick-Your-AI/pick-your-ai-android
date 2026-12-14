@@ -122,6 +122,32 @@ def _read_line(root: Path, rel: str, lineno: int) -> str:
     return lines[lineno - 1]
 
 
+def _is_gradle_code_line(path: Path, lineno: int) -> bool:
+    """Check whether the cited line starts outside a Gradle comment or raw string."""
+    prefix = "\n".join(path.read_text(encoding="utf-8").splitlines()[:lineno - 1])
+    code_tokens = re.compile(
+        r'/\*|//[^\n]*|"""|"(?:\\.|[^"\\\n])*"'
+        r"|'(?:\\.|[^'\\\n])*'"
+    )
+    comment_delimiters = re.compile(r"/\*|\*/")
+    depth = 0
+    offset = 0
+    # Inside a block comment, only its opening and closing delimiters have meaning.
+    while token := (comment_delimiters if depth else code_tokens).search(prefix, offset):
+        offset = token.end()
+        marker = token.group()
+        if marker == "/*":
+            depth += 1
+        elif marker == "*/":
+            depth -= 1
+        elif marker == '"""':
+            end = prefix.find('"""', offset)
+            if end == -1:
+                return False
+            offset = end + 3
+    return depth == 0
+
+
 def check_label_value(root: Path, rows=None) -> int:
     """Each label-with-value row: the cited line must bind label to value.
 
@@ -134,12 +160,15 @@ def check_label_value(root: Path, rows=None) -> int:
         line = _read_line(root, rel, lineno)
         # label\s*=\s*value with a boundary so the value is not a prefix of a longer one
         pattern = r"\b" + re.escape(label) + r"\s*=\s*" + re.escape(value) + r"(?![0-9_])"
-        if label in ("minSdk", "targetSdk"):
+        sdk_literal = label in ("minSdk", "targetSdk")
+        if sdk_literal:
             # These are literal Gradle assignments. A comment or expression is not evidence.
             pattern = rf"^\s*{label}\s*=\s*{value}\s*(?://.*)?$"
         if not re.search(pattern, line):
             raise RunbookCheckFailure(
                 f"label-with-value not bound at {rel}:{lineno}: expected {label}={value}, line is {line.strip()!r}")
+        if sdk_literal and not _is_gradle_code_line(root / rel, lineno):
+            raise RunbookCheckFailure(f"{label} is inside a comment or raw string at {rel}:{lineno}")
         n += 1
     return n
 
@@ -163,14 +192,20 @@ def check_qualitative(root: Path, rows=None) -> int:
 
 def check_runbook_citations(root: Path, text: str) -> int:
     """Resolve both ends of each span. Backtick shorthand stays within its list item."""
-    pattern = re.compile(r"([A-Za-z0-9_./-]+|(?<=`)):(\d[\d-]*)")
+    pattern = re.compile(
+        r"`(?P<quoted_path>[A-Za-z0-9_./-]*):(?P<quoted_span>\d[^`]*)`"
+        r"|(?P<bare_path>[A-Za-z0-9_./-]+):(?P<bare_span>\d[\w-]*)"
+    )
     cited = set()
     resolved = None
     for line in text.splitlines():
-        if not line.strip() or re.match(r"^\s*(?:[-*]|\d+\.)\s", line):
+        if not line.strip() or re.match(r"^\s*(?:[-+*]|\d+[.)])(?:\s|$)", line):
             resolved = None
         for match in pattern.finditer(line):
-            rel, span = match.groups()
+            if match["quoted_span"] is not None:
+                rel, span = match["quoted_path"], match["quoted_span"]
+            else:
+                rel, span = match["bare_path"], match["bare_span"]
             if rel:
                 resolved = SHORT_NAME_MAP.get(rel, rel)
                 if not resolved.startswith(("core/", "preview/", "docs/", "scripts/", "contracts/")):
