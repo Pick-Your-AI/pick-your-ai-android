@@ -2,7 +2,7 @@
 
 `scripts/compare_performance_samples.py` compares nearest-rank p95 values for
 one declared workload and environment. It requires at least 30 nonnegative,
-finite samples in each group and rejects mismatched journey, dataset, device,
+finite samples in each group, bounded to 1e12 and six decimal places, and rejects mismatched journey, dataset, device,
 OS build, configuration, mode or unit. The caller supplies the allowed absolute
 p95 increase in the same unit; equality passes. Exit codes are 0 for within the
 supplied threshold, 1 for a regression and 2 for invalid input.

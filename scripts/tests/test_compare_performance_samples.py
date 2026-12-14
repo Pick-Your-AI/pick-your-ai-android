@@ -28,7 +28,7 @@ class ComparisonTests(unittest.TestCase):
                 compare(p)
 
     def test_invalid_samples_and_threshold(self):
-        for value in (True, -1, float('nan'), float('inf'), '1'):
+        for value in (True, -1, float('nan'), float('inf'), '1', 1e13, 0.0000001):
             p = packet()
             p['candidate']['samples'][0] = value
             with self.subTest(value=value), self.assertRaises(ValueError):
