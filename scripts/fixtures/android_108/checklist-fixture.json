@@ -1,0 +1,106 @@
+{
+  "issue": "Pick-Your-AI/pick-your-ai-android#108",
+  "classification": "fictional",
+  "scope": {
+    "track": "closed",
+    "approval_ref": "fictional:approved-closed-track",
+    "access_plan_ref": "fictional:tester-access-plan",
+    "device_policy_ref": "fictional:supported-device-policy"
+  },
+  "account": {
+    "type": "personal",
+    "created_on": "2023-11-14",
+    "identity_ref": "fictional:publisher-and-application-identity"
+  },
+  "policy": {
+    "review_ref": "fictional:account-policy-applicability-review",
+    "baseline_applies": true
+  },
+  "artifact": {
+    "handoff_91_ref": "fictional:signed-artifact-handoff-from-91",
+    "id": "fictional:candidate-42",
+    "package": "com.example.playfixture",
+    "version_code": 42,
+    "play_signing_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "delivery": {
+    "install": {
+      "track": "closed",
+      "method": "play_track",
+      "package": "com.example.playfixture",
+      "version_code": 42,
+      "play_signing_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "result": "passed",
+      "receipt": "fictional:track-install-observation"
+    },
+    "update": {
+      "track": "closed",
+      "method": "play_track",
+      "package": "com.example.playfixture",
+      "version_code": 42,
+      "play_signing_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "result": "passed",
+      "receipt": "fictional:track-update-observation"
+    }
+  },
+  "scenarios": {
+    "artifact_id": "fictional:candidate-42",
+    "required": ["smoke-launch", "update-retains-state"],
+    "results": {
+      "smoke-launch": {"result": "passed", "receipt": "fictional:scenario-smoke"},
+      "update-retains-state": {"result": "passed", "receipt": "fictional:scenario-update"}
+    }
+  },
+  "quality": {
+    "artifact_id": "fictional:candidate-42",
+    "evidence": {
+      "prelaunch": "fictional:prelaunch-report",
+      "crash": "fictional:crash-review",
+      "anr": "fictional:anr-review",
+      "tester_feedback": "fictional:tester-feedback-review"
+    },
+    "findings": [
+      {
+        "source": "prelaunch",
+        "blocking": true,
+        "disposition": "resolved",
+        "disposition_ref": "fictional:failed-scenario-and-passing-retest"
+      },
+      {
+        "source": "tester_feedback",
+        "blocking": false,
+        "disposition": "open"
+      }
+    ]
+  },
+  "participation": {
+    "receipt": "fictional:continuous-cohort-console-evidence",
+    "window_start": "2026-11-20",
+    "window_end": "2026-12-04",
+    "verified_intervals": [
+      ["fixture-01", "2026-11-20", "2026-12-04"],
+      ["fixture-02", "2026-11-20", "2026-12-04"],
+      ["fixture-03", "2026-11-20", "2026-12-04"],
+      ["fixture-04", "2026-11-20", "2026-12-04"],
+      ["fixture-05", "2026-11-20", "2026-12-04"],
+      ["fixture-06", "2026-11-20", "2026-12-04"],
+      ["fixture-07", "2026-11-20", "2026-12-04"],
+      ["fixture-08", "2026-11-20", "2026-12-04"],
+      ["fixture-09", "2026-11-20", "2026-12-04"],
+      ["fixture-10", "2026-11-20", "2026-12-04"],
+      ["fixture-11", "2026-11-20", "2026-12-04"],
+      ["fixture-12", "2026-11-20", "2026-12-04"]
+    ]
+  },
+  "production_access": {
+    "application_ref": "fictional:submitted-application",
+    "decision": "approved",
+    "decision_ref": "fictional:explicit-production-access-decision"
+  },
+  "receiving": {
+    "artifact_id": "fictional:candidate-42",
+    "publisher_release": "fictional:publisher-release-signoff",
+    "quality": "fictional:quality-security-signoff",
+    "security": "fictional:quality-security-signoff"
+  }
+}
