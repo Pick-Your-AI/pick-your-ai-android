@@ -39,4 +39,5 @@ class OwnerAuthorizationDecisionTest(unittest.TestCase):
         self.assertTrue(owner_action_allowed(build, OwnerAction.READ, read))
         self.assertTrue(owner_action_allowed(build, OwnerAction.UPDATE, update))
         self.assertFalse(owner_action_allowed(build, OwnerAction.UPDATE, read))
+        self.assertFalse(owner_action_allowed(MockBuild("sample-plan-b"), OwnerAction.UPDATE, update))
         self.assertFalse(owner_action_allowed(build, OwnerAction.READ, None))
