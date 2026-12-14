@@ -2464,7 +2464,185 @@ def data_source_form_fixture(*, configured=False, selection_label=None):
     return root, viewport
 
 
+def data_source_lower_edge_fixture():
+    """Synthetic fixed-text shape of the retained failed frame, not device execution."""
+    title = "data_source \u00b7 primary \u00b7 selection_" + "a" * 32
+    root = ET.Element("hierarchy", rotation="0")
+    heading = node(title, box="[88,102][631,183]")
+    heading.set("resource-id", "android:id/alertTitle")
+    viewport = node(kind="android.widget.ScrollView", box="[46,183][673,1059]", scrollable="true")
+    layout = node(kind="android.widget.LinearLayout", box="[46,183][673,1059]")
+    row = node(kind="android.widget.LinearLayout", box="[46,899][673,1059]")
+    label = node("Connector secret reference", box="[46,1020][673,1054]")
+    supply = node("Supply Connector secret reference", "android.widget.CheckBox", box="[46,1054][673,1059]")
+    supply.attrib.update(checkable="true", checked="false")
+    row.extend([label, supply])
+    layout.append(row)
+    viewport.append(layout)
+    panel = node(kind="android.widget.ScrollView", box="[46,1066][673,1161]", scrollable="false")
+    panel.set("resource-id", "android:id/buttonPanel")
+    commit = node("COMMIT LOCAL REVISION", "android.widget.Button", box="[312,1066][652,1161]")
+    commit.set("resource-id", "android:id/button1")
+    panel.append(commit)
+    root.extend([heading, viewport, panel])
+    return root, viewport, row, label, supply, commit
+
+
 class DataSourceInstalledGuardTest(unittest.TestCase):
+    def test_data_source_observed_uppercase_commit_identifies_the_current_form(self):
+        root, _, _, _, _, commit = data_source_lower_edge_fixture()
+        title = root[0].get("text")
+        self.assertTrue(smoke.data_source_form_present(root, title))
+        for text in ("Commit local revision", "COMMIT LOCAL REVISION"):
+            commit.set("text", text)
+            self.assertTrue(smoke.data_source_form_present(root, title))
+        for text in ("commit local revision", "Commit Local Revision", "COMMIT LOCAL REVISION ",
+                     "COMMIT LOCAL REVISION\n", "COMMIT LOCAL REVISION now"):
+            commit.set("text", text)
+            with self.subTest(text=text):
+                self.assertFalse(smoke.data_source_form_present(root, title))
+
+    def test_data_source_uppercase_commit_keeps_uniqueness_and_owned_control_requirements(self):
+        for alteration in ("duplicate_uppercase", "duplicate_mixedcase", "foreign", "wrong_class", "wrong_id",
+                           "hidden", "wrong_title", "duplicate_title"):
+            root, _, _, _, _, commit = data_source_lower_edge_fixture()
+            title = root[0].get("text")
+            if alteration.startswith("duplicate_") and alteration != "duplicate_title":
+                duplicate = copy.deepcopy(commit)
+                if alteration == "duplicate_mixedcase":
+                    duplicate.set("text", "Commit local revision")
+                root.append(duplicate)
+            elif alteration == "foreign":
+                commit.set("package", "another.application")
+            elif alteration == "wrong_class":
+                commit.set("class", smoke.TEXT_VIEW)
+            elif alteration == "wrong_id":
+                commit.set("resource-id", "android:id/button2")
+            elif alteration == "hidden":
+                commit.set("bounds", "[0,0][0,0]")
+            elif alteration == "wrong_title":
+                root[0].set("text", title + "other")
+            else:
+                root.append(copy.deepcopy(root[0]))
+            with self.subTest(alteration=alteration):
+                if alteration.startswith("duplicate_"):
+                    with self.assertRaisesRegex(smoke.SmokeFailure, "Ambiguous"):
+                        smoke.data_source_form_present(root, title)
+                else:
+                    self.assertFalse(smoke.data_source_form_present(root, title))
+
+    def test_data_source_uppercase_commit_must_retire_before_acknowledgment(self):
+        title = "data_source \u00b7 primary \u00b7 selection_" + "a" * 32
+        for enabled in ("true", "false"):
+            root = ET.Element("hierarchy")
+            acknowledgment = node(smoke.COMPONENT_ACKNOWLEDGMENT)
+            commit = node("COMMIT LOCAL REVISION", smoke.BUTTON)
+            commit.set("enabled", enabled)
+            root.extend([acknowledgment, commit])
+            with self.subTest(enabled=enabled):
+                self.assertIsNone(smoke.data_source_commit_ack(root, title))
+                root.remove(commit)
+                root.append(node(title))
+                self.assertIsNone(smoke.data_source_commit_ack(root, title))
+                root.remove(root[-1])
+                self.assertIs(acknowledgment, smoke.data_source_commit_ack(root, title))
+
+    def test_data_source_observed_lower_edge_supply_prefix_waits_for_complete_controls(self):
+        root, _, _, _, _, _ = data_source_lower_edge_fixture()
+        self.assertIsNone(smoke.data_source_optional_controls(root, smoke.DATA_SOURCE_REFERENCE_LABEL))
+
+    def test_data_source_lower_edge_deferral_requires_the_exact_owned_clipped_prefix(self):
+        for alteration in ("no_editor_inside_viewport", "supply_above_edge", "supply_tall", "label_gap",
+                           "wrong_supply", "wrong_class", "foreign", "not_checkable", "disabled",
+                           "checked", "missing_checked", "label_only", "interposed", "duplicate_supply",
+                           "duplicate_label", "disabled_viewport", "no_viewport", "duplicate_viewport",
+                           "button_panel_viewport", "outside_viewport", "overlapping_sibling"):
+            root, viewport, row, label, supply, _ = data_source_lower_edge_fixture()
+            if alteration == "no_editor_inside_viewport":
+                viewport.set("bounds", "[46,183][673,1200]")
+            elif alteration == "supply_above_edge":
+                supply.set("bounds", "[46,1054][673,1058]")
+            elif alteration == "supply_tall":
+                label.set("bounds", "[46,990][673,1020]")
+                supply.set("bounds", "[46,1020][673,1059]")
+            elif alteration == "label_gap":
+                label.set("bounds", "[46,1020][673,1050]")
+            elif alteration == "wrong_supply":
+                supply.set("text", "Supply Refresh interval (minutes)")
+            elif alteration == "wrong_class":
+                supply.set("class", smoke.TEXT_VIEW)
+            elif alteration == "foreign":
+                supply.set("package", "another.application")
+            elif alteration == "not_checkable":
+                supply.set("checkable", "false")
+            elif alteration == "disabled":
+                supply.set("enabled", "false")
+            elif alteration == "checked":
+                supply.set("checked", "true")
+            elif alteration == "missing_checked":
+                del supply.attrib["checked"]
+            elif alteration == "label_only":
+                row.remove(supply)
+            elif alteration == "interposed":
+                row.insert(1, node("Unrelated control"))
+            elif alteration == "duplicate_supply":
+                root.append(copy.deepcopy(supply))
+            elif alteration == "duplicate_label":
+                root.append(copy.deepcopy(label))
+            elif alteration == "disabled_viewport":
+                viewport.set("enabled", "false")
+            elif alteration == "no_viewport":
+                viewport.set("class", "android.widget.LinearLayout")
+            elif alteration == "duplicate_viewport":
+                root.append(node(kind="android.widget.ScrollView", box="[46,183][673,1059]"))
+            elif alteration == "button_panel_viewport":
+                viewport.set("resource-id", "android:id/buttonPanel")
+            elif alteration == "outside_viewport":
+                viewport[0].remove(row)
+                root.append(row)
+            else:
+                viewport[0].remove(row)
+                root[-1].append(row)  # Matching coordinates do not establish descendant ownership.
+            with self.subTest(alteration=alteration), self.assertRaises(smoke.SmokeFailure):
+                smoke.data_source_optional_controls(root, smoke.DATA_SOURCE_REFERENCE_LABEL)
+
+    def test_data_source_lower_edge_observation_requires_a_fresh_complete_frame(self):
+        prefix, _, _, _, _, _ = data_source_lower_edge_fixture()
+        title = prefix[0].get("text")
+        complete, _ = data_source_form_fixture(selection_label=title)
+        complete[-1].set("text", "COMMIT LOCAL REVISION")
+        complete[-1].set("resource-id", "android:id/button1")
+        identity = {"draft_id": "draft-" + "a" * 8 + "-" + "a" * 4 + "-" + "a" * 4 + "-" + "a" * 4 + "-" + "a" * 12,
+                    "selection_id": "selection_" + "a" * 32, "selection_label": title,
+                    "selection_enabled": False}
+        with tempfile.TemporaryDirectory() as temporary:
+            ui = smoke.Ui(Mock(spec=smoke.Device), Path(temporary), {})
+            ui.snapshot = Mock(side_effect=[prefix, complete])
+            ui.scroll = Mock(return_value=True)
+            observed = smoke.observe_data_source(ui, identity, "initial")
+            self.assertFalse(observed["connector_supplied"])
+            self.assertFalse(observed["refresh_supplied"])
+            self.assertIsNone(observed["enabled"])
+            self.assertEqual(2, ui.observations["data_source_observations"]["initial"]["snapshots"])
+            self.assertEqual(1, ui.scroll.call_count)
+            for frame in observed["frames"].values():
+                self.assertEqual(ET.tostring(complete, encoding="utf-8", xml_declaration=True),
+                                 (Path(temporary) / frame["path"]).read_bytes())
+
+    def test_data_source_persistent_clipped_prefix_never_produces_observed_values_or_frames(self):
+        root, _, _, _, _, _ = data_source_lower_edge_fixture()
+        with tempfile.TemporaryDirectory() as temporary:
+            ui = smoke.Ui(Mock(spec=smoke.Device), Path(temporary), {})
+            ui.snapshot = Mock(return_value=root)
+            ui.scroll = Mock(return_value=True)
+            with self.assertRaisesRegex(smoke.SmokeFailure, "did not observe all three exact controls"):
+                smoke.observe_data_source(ui, {"selection_label": root[0].get("text")}, "initial")
+            self.assertEqual([], list(Path(temporary).iterdir()))
+            trace = ui.observations["data_source_observations"]["initial"]
+            self.assertEqual([], trace["observed_fields"])
+            self.assertEqual("searching", trace["status"])
+            self.assertEqual(1, ui.scroll.call_count)
+
     def test_fifth_case_keeps_all_four_original_case_identities_and_order(self):
         self.assertEqual((
             "installed_synthetic_launch",
