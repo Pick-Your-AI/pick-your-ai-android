@@ -22,9 +22,9 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 
 /**
- * Whole-screen sweep of the primary screen at the default font scale, left to right.
- * It covers EditText and CompoundButton controls only; Buttons are covered by the
- * existing Button size test in PreviewActivityTest.
+ * Primary-screen sweep at the default font scale. The ten named editors and their
+ * linked captions must be shown. The sweep measures shown EditText and CompoundButton
+ * controls. PreviewActivityTest checks plain Buttons at large text scale.
  * Simulation on the JVM (Robolectric): it makes no claim about any installed device.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -45,7 +45,6 @@ class AccessibilitySweepActivityTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun everyEditTextAndCompoundButtonHasAnAccessibleNameAtDefaultScale() {
         val screen = openPrimaryScreenAtDefaultScale()
-        assertTrue("The sweep inspected at least one EditText", screen.any { it.control is EditText })
         val violations = screen.filter { it.caption == null }
             .map { "${it.control.javaClass.simpleName} ${it.entry} ${it.caption ?: "-"}" }
         assertTrue("Controls without an accessible name (class entry-name caption-or-dash): " +
@@ -57,7 +56,6 @@ class AccessibilitySweepActivityTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun everyEditTextAndCompoundButtonKeepsA48dpHeightAtDefaultScale() {
         val screen = openPrimaryScreenAtDefaultScale()
-        assertTrue("The sweep inspected at least one EditText", screen.any { it.control is EditText })
         val threshold = kotlin.math.ceil(48f * activity.resources.displayMetrics.density).toInt()
         val violations = screen.filter { it.control.height < threshold }
             .map { "${it.control.javaClass.simpleName} ${it.entry} ${it.caption ?: "-"} " +
@@ -74,12 +72,33 @@ class AccessibilitySweepActivityTest {
         val root = activity.window.decorView
         measureAndLayout(root)
         val all = views(root)
-        val captions = all.filterIsInstance<TextView>()
+        val captions = all.filterIsInstance<TextView>().filter { it.isShown }
         val controls = all.filter { (it is EditText || it is CompoundButton) && it.isShown }
-        return controls.map { control ->
+        val screen = controls.map { control ->
             val caption = if (control is EditText) captionOf(control, captions) else compoundName(control)
             Swept(control, entryOf(control, controls), caption)
         }
+        assertNamedEditorsAreShown(screen)
+        return screen
+    }
+
+    private fun assertNamedEditorsAreShown(screen: List<Swept>) {
+        val expected = listOf(
+            R.string.draft_title,
+            R.string.workload_region,
+            R.string.workload_currency,
+            R.string.workload_budget,
+            R.string.workload_requests,
+            R.string.workload_input_tokens,
+            R.string.workload_output_tokens,
+            R.string.workload_concurrency,
+            R.string.workload_latency,
+            R.string.catalog_search,
+        ).groupingBy { activity.getString(it) }.eachCount()
+        val shown = screen.filter { it.control is EditText }.mapNotNull { it.caption }
+            .groupingBy { it }.eachCount()
+        val missing = expected.filter { (caption, count) -> (shown[caption] ?: 0) < count }.keys
+        assertTrue("Missing shown EditText controls with shown captions: ${missing.joinToString()}", missing.isEmpty())
     }
 
     private fun views(root: View): List<View> = buildList {
