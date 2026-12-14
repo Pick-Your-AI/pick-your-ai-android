@@ -21,6 +21,8 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowAlertDialog
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption.WRITE
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 
 /** Actual canonical file writes under simulated Android lifecycle/clock, never installed-device evidence. */
 @RunWith(RobolectricTestRunner::class)
@@ -68,9 +70,16 @@ class PreviewAutosaveFailureActivityTest {
         button(R.string.save_draft).performClick()
         await { hasText(R.string.draft_saved) && !button(R.string.save_draft).isEnabled }
     }
+    private fun finishWork() {
+        val worker = PreviewActivity::class.java.getDeclaredField("worker")
+            .apply { isAccessible = true }.get(activity) as ExecutorService
+        repeat(2) { AutosaveUiClock.idle(); worker.submit {}.get(15, TimeUnit.SECONDS); AutosaveUiClock.idle() }
+    }
+
     private fun seed(): PreviewStoredDraft {
         field(R.string.draft_title).setText("acknowledged")
         saveNow()
+        finishWork()
         return loaded()
     }
     private fun recreate(state: Bundle = Bundle()) {
