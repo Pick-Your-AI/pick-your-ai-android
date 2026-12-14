@@ -536,12 +536,11 @@ class EmulatorSmokeGuardTest(unittest.TestCase):
         device.adb.assert_not_called()
 
     def test_hvf_workflow_artifact_id_download_reaches_the_harness_apk_path(self):
-        # v4.3.0 src/download-artifact.ts treats only a name lookup as a single
-        # artifact download. An ID list needs merge-multiple even with one ID.
-        # Exercise that pinned dependency's extraction rule with the workflow
-        # inputs, including the previously broken default as a negative case.
+        # v8.0.2 src/download-artifact.ts keeps merge-multiple: true extracting directly
+        # into path alongside artifact-ids. Exercise that pinned dependency's
+        # extraction rule with the workflow inputs, including the broken non-merged case.
         workflow = (ROOT / ".github/workflows/core.yml").read_text()
-        action = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093"
+        action = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
         matches = re.findall(r"(?m)^      - uses: " + re.escape(action) + r"[^\n]*\n((?:        [^\n]*\n)+)", workflow)
         self.assertEqual(1, len(matches))
         inputs = dict(line.strip().split(":", 1) for line in matches[0].splitlines() if line.startswith("          "))
