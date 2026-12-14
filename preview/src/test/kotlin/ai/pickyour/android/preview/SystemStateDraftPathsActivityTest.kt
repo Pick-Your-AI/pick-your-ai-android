@@ -29,9 +29,13 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.Shadows.shadowOf
+import android.os.Looper
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.nio.file.StandardOpenOption.WRITE
 import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
@@ -90,10 +94,14 @@ class SystemStateDraftPathsActivityTest {
     @Test fun repeatedReopenTapsWhileBusyMakeNoWrite() {
         FileChannel.open(draftRoot.resolve("transaction.lock"), WRITE).use { channel ->
             channel.lock().use {
-                val before = retainedBytes()
+                val before = markUntouched(root)
+                val beforeBytes = retainedBytes()
                 reopen()
                 reopen()
-                assertEquals(before, retainedBytes())
+                settle()
+                val after = fingerprint(root)
+                assertEquals(before, after)
+                assertEquals(beforeBytes, retainedBytes())
                 assertPendingFields()
             }
         }
@@ -104,12 +112,16 @@ class SystemStateDraftPathsActivityTest {
             channel.lock().use {
                 reopen()
                 assertFalse(button(R.string.save_draft).isEnabled)
-                val before = retainedBytes()
+                val before = markUntouched(root)
+                val beforeBytes = retainedBytes()
                 repeat(2) {
                     button(R.string.save_draft).performClick()
                     settleWorker()
                 }
-                assertEquals(before, retainedBytes())
+                settle()
+                val after = fingerprint(root)
+                assertEquals(before, after)
+                assertEquals(beforeBytes, retainedBytes())
                 assertFalse(button(R.string.save_draft).isEnabled)
             }
         }
@@ -132,8 +144,49 @@ class SystemStateDraftPathsActivityTest {
     @Test fun repeatedReopenOfCorruptDraftNeverRewritesBytes() {
         val seeded = stopChangeAndRecreate { path -> damageRetainedDraftWithSeededMarker(path) }
         assertEquals(seeded, retainedBytes())
+        val before = markUntouched(root)
+        val beforeBytes = retainedBytes()
         repeat(2) { reopen() }
-        assertEquals(seeded, retainedBytes())
+        settle()
+        val after = fingerprint(root)
+        assertEquals(before, after)
+        assertEquals(beforeBytes, retainedBytes())
+    }
+
+    @Test fun detectorSeesASameContentRewrite() {
+        val before = markUntouched(root)
+        val beforeBytes = retainedBytes()
+        val revisions = draftRoot.resolve("revisions")
+        val active = String(Files.readAllBytes(revisions.resolve("active")), Charsets.US_ASCII)
+        val target = revisions.resolve("$active.bin")
+        Files.write(target, Files.readAllBytes(target))
+        settle()
+        val after = fingerprint(root)
+        assertNotEquals("fingerprint must differ after same-content rewrite", before, after)
+        assertEquals("byte map must stay equal", beforeBytes, retainedBytes())
+    }
+
+    /** Control: atomic replace with same bytes must change mtime/fileKey. */
+    @Test fun detectorSeesAnAtomicReplace() {
+        val before = markUntouched(root)
+        val revisions = draftRoot.resolve("revisions")
+        val active = String(Files.readAllBytes(revisions.resolve("active")), Charsets.US_ASCII)
+        val target = revisions.resolve("$active.bin")
+        val bytes = Files.readAllBytes(target)
+        val temp = Files.createTempFile(revisions, "atomic-", ".tmp")
+        Files.write(temp, bytes)
+        Files.move(temp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        settle()
+        val after = fingerprint(root)
+        assertNotEquals("fingerprint must differ after atomic replace", before, after)
+    }
+
+    /** Control: when nothing writes, fingerprint must stay equal. */
+    @Test fun detectorSeesNothingWhenNothingWrites() {
+        val before = markUntouched(root)
+        settle()
+        val after = fingerprint(root)
+        assertEquals("fingerprint must stay equal when nothing writes", before, after)
     }
 
     /** Stop the activity, change the retained draft files, recreate, settle. Returns the bytes seeded before recreate. */
@@ -223,6 +276,46 @@ class SystemStateDraftPathsActivityTest {
     private fun retainedBytes(directory: Path = root): Map<String, String> = Files.walk(directory).use { paths ->
         paths.filter { Files.isRegularFile(it) }.toList().associate { directory.relativize(it).toString() to digest(Files.readAllBytes(it)) }
     }
+
+    /** Fingerprint of every entry under [directory]: path, isRegularFile, size, SHA-256, mtime nanos, fileKey. */
+    private fun fingerprint(directory: Path): List<FingerprintEntry> = Files.walk(directory).use { paths ->
+        paths.map { path ->
+            val rel = directory.relativize(path).toString()
+            val attrs = Files.readAttributes(path, BasicFileAttributes::class.java)
+            val hash = if (attrs.isRegularFile) digest(Files.readAllBytes(path)) else ""
+            FingerprintEntry(rel, attrs.isRegularFile, attrs.size(), hash, attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS), attrs.fileKey())
+        }.toList().sortedBy { it.path }
+    }
+
+    /** Sets every file's AND directory's lastModifiedTime to a fixed old instant, then returns the fingerprint. */
+    private fun markUntouched(directory: Path): List<FingerprintEntry> {
+        val oldTime = FileTime.fromMillis(1_000_000_000_000L)
+        Files.walk(directory).use { paths ->
+            paths.forEach { path ->
+                Files.setAttribute(path, "lastModifiedTime", oldTime, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            }
+        }
+        return fingerprint(directory)
+    }
+
+    /** Lets background workers finish, then idles the main looper twice. */
+    private fun settle() {
+        settleWorker()
+        shadowOf(Looper.getMainLooper()).idle()
+        await { button(R.string.reopen_draft).isEnabled || button(R.string.save_draft).isEnabled }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** One fingerprint entry. */
+    private data class FingerprintEntry(
+        val path: String,
+        val isRegularFile: Boolean,
+        val size: Long,
+        val sha256: String,
+        val mtimeNanos: Long,
+        val fileKey: Any?
+    )
+
     private fun hasText(text: String) = views().filterIsInstance<TextView>().any { it.text.toString() == text }
     private fun views(root: View = activity.window.decorView): List<View> = buildList {
         add(root)
