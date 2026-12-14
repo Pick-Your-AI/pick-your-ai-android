@@ -48,7 +48,7 @@ class CatalogComparisonEvidenceSwitchTest {
         fun click(label: String) { views(root()).filterIsInstance<Button>().single { it.text.toString() == label }.performClick(); idle() }
         try {
             viewer.show(); idle()
-            click(activity.getString(R.string.catalog_compare_inspect_value, 1, "region"))
+            click(activity.getString(R.string.catalog_compare_inspect_value, 1, "cpu_cores"))
             assertTrue(text().contains("fictional evidence one")); assertTrue(text().contains("fictional-region-one"))
             assertFalse(text().contains("fictional evidence two")); assertFalse(text().contains("fictional-region-two"))
             click(activity.getString(R.string.catalog_compare_other_value, 2))
