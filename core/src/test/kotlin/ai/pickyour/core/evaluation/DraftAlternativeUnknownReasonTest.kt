@@ -20,10 +20,10 @@ class DraftAlternativeUnknownReasonTest {
     private var serial = 0
     private class Inputs(val build: ObjectNode, val catalog: ObjectNode, val rules: ObjectNode)
     private fun fixture(name: String) = mapper.readTree(javaClass.getResourceAsStream("/contracts/v1/examples/$name.json")) as ObjectNode
-    private fun inputs(allRules: Boolean = false): Inputs {
+    private fun inputs(): Inputs {
         val b = fixture("build"); val c = fixture("catalog")
         val r = mapper.readTree(javaClass.getResourceAsStream("/contracts/v1/baseline/core-ruleset.json")) as ObjectNode
-        if (!allRules) {
+        run {
             val selected = r["rules"].filter { it["id"].asText() in
                 setOf("rule.required.foundation", "rule.model.provider.match", "rule.api.model.access") }
             r.putArray("rules").addAll(selected)
@@ -51,8 +51,7 @@ class DraftAlternativeUnknownReasonTest {
             .map { LocalSelectionLink.fromJson(it as ObjectNode) }
         return DraftContent(components = DraftSelections(selections, links))
     }
-    private val workloadSlot = CompatibleOptionSlot("workload", "primary", "sel_workload", false)
-    private val modelSlot = CompatibleOptionSlot("model", "primary", "sel_model", true)
+    private val workloadSlot = CompatibleOptionSlot("workload", "primary", "sel_workload", true)
     private fun parent(i: Inputs, source: StoredDraft, slot: CompatibleOptionSlot = workloadSlot,
         candidates: List<ObjectNode> = listOf(selection(i))): DraftCompatibleOptionsRequest =
         (DraftCompatibleOptionsRequest.prepare(source, pin(i.catalog), pin(i.rules, true), slot, candidates.map(::bytes))
@@ -86,11 +85,12 @@ class DraftAlternativeUnknownReasonTest {
     @Test fun unknownCandidateRetainsItsExactReasonAcrossAlternativeInspection() {
         val i = inputs(); workloadRule(i)
         val candidate = workloadVariant(i, "cat.workload.synthetic.missing", null)
-        val (_, source) = saved(); val before = files()
+        val (_, source) = saved(content(i)); val before = files()
         val p = parent(i, source, candidates = listOf(candidate)); val result = options(p)
         val option = result.options.single()
         assertEquals(CompatibleOptionVerdict.UNKNOWN, option.verdict)
-        val original = option.reasons.single { it.finding.ruleId == "rule.fixture.workload" }
+        val original = option.reasons.single()
+        assertEquals("rule.fixture.workload", original.finding.ruleId)
         assertEquals("skipped", original.baselineOutcome)
         assertEquals("unknown", original.finding.outcome)
         val request = capture(p, result, option)
@@ -101,6 +101,7 @@ class DraftAlternativeUnknownReasonTest {
         assertEquals("Provide candidate concurrency before comparing", reason.finding.remediation)
         assertEquals(values(original.finding), values(reason.finding))
         assertEquals(values(original.finding), values(row.candidate))
+        assertEquals("pass", row.current.outcome)
         assertEquals("skipped", row.slotEmpty.outcome)
         assertEquals(CompatibleOptionVerdict.UNKNOWN, request.verdict)
         assertEquals(before, files())
