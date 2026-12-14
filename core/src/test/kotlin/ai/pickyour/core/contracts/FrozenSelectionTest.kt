@@ -57,6 +57,27 @@ class FrozenSelectionTest {
         }
     }
 
+    @Test fun `enclosing contract version is independent of the selection catalog version`() {
+        val build = parse(resource("/contracts/v1/examples/build.json"))
+        val selection = build["selections"][0] as ObjectNode
+        selection.put("catalog_item_version", "2.0.0")
+        val bytes = build.toString().toByteArray()
+        val decoded = (FrozenBuildSnapshotDecoder().decode(bytes.inputStream()) as FrozenBuildDecoding.Decoded).build
+        val retained = decoded.selections.first()
+        assertEquals("1.0.0", decoded.schemaVersion)
+        assertEquals("2.0.0", retained.catalogItemVersion)
+        assertEquals(selection, retained.toJson())
+        assertEquals(selection, (decoder.decode(retained.toJson().toString().byteInputStream(), decoded.schemaVersion)
+            as FrozenSelectionDecoding.Decoded).selection.toJson())
+
+        build.put("schema_version", "2.0.0")
+        assertEquals(FrozenBuildDecoding.UnsupportedVersion,
+            FrozenBuildSnapshotDecoder().decode(build.toString().byteInputStream()))
+        assertEquals(FrozenSelectionDecoding.UnsupportedVersion,
+            decoder.decode(selection.toString().byteInputStream(), "2.0.0"))
+        assertEquals("2.0.0", selection["catalog_item_version"].textValue())
+    }
+
     @TestFactory fun `missing required Selection fields reject without a fabricated envelope`(): List<DynamicTest> =
         listOf("id", "kind", "catalog_item_id", "catalog_item_version", "role", "enabled", "settings").map { field ->
             DynamicTest.dynamicTest(field) {
