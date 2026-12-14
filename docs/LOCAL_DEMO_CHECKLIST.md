@@ -242,12 +242,34 @@ not replace the hosted installed receipt or any criterion below.
 
 | Gate | Owning lane | What remains |
 | --- | --- | --- |
-| Installed-emulator receipt on the exact head | [#59](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/59), [EMULATOR_SMOKE.md](EMULATOR_SMOKE.md) | A passing **Installed synthetic Android preview (hosted KVM)** receipt with `source_commit` matching the head SHA. A pull-request run can check out a merge commit, so use the SHA in the receipt |
+| Hosted installed-emulator receipt for the tested source | [#59](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/59), [EMULATOR_SMOKE.md](EMULATOR_SMOKE.md) | A passing **Installed synthetic Android preview (hosted KVM)** job with its installed and restored KVM ACL receipts. For a PR merge checkout, verify the [source binding](#bind-a-hosted-pr-receipt-to-the-tested-merge) |
 | TalkBack, Switch Access and keyboard traversal | [#101](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/101) and its open prerequisite drafts | Source-built TalkBack prerequisite, an enabled service and manual assistive transcripts. Labelled controls are not a TalkBack result |
 | Physical-device witness | [#47 baseline](ACCEPTANCE_BASELINE.md) | Installed runs on the selected P1/P2 devices, with exact OS builds recorded. No physical-device evidence exists for this preview |
 | Signing, publisher identity and Play delivery | [Repository scope](REPOSITORY_SCOPE.md), [Play policy register](PLAY_POLICY_REGISTER.md) | Unregistered experimental ID. Release variants are disabled, and only disposable test keys exist. No upload key, Play registration, submission or approval |
 | Shared service and network data | [#35](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/35), [#58](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/58), [SERVICE_BASELINE.md](SERVICE_BASELINE.md) | The preview has no network, account or real-data mode. Synthetic fixtures are not product evidence |
 | Contract adoption boundaries | [#21](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/21) criterion 1, [#30](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/30) | API and import boundary validation waits on native import/export and network integration |
+
+### Bind a hosted PR receipt to the tested merge
+
+For the workflow's `pull_request` merge checkout, record the PR head and base
+SHAs from that run and the merge SHA actually checked out. Retain the run ID,
+attempt, and the artifact identity from the passing installed job.
+
+With the tested merge and its parents available locally, set `tested_merge` to
+the checkout SHA. Read the commit, tree, and parents with
+`git --no-replace-objects show -s --format='%H%n%T%n%P' "$tested_merge"`.
+The merge must have exactly two parents in order, the run's base SHA first and its
+PR head SHA second.
+
+Read the installed receipt from that run's artifact. Its `source_commit` and
+`workflow_commit` must both match the tested merge SHA, and its `source_tree`
+must match the merge tree. Its `event`, `run_id`, and `run_attempt` must match the
+original `pull_request` run. Missing or conflicting evidence leaves the source
+binding unverified.
+
+Keep this source binding separate from the Core result, the owner's draft
+decision, independent receiving review, the manual walkthrough including catalog
+validation, physical-device testing, and accessibility evidence.
 
 ## Observed local run (2026-12-03)
 
