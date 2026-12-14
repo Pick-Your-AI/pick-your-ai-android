@@ -160,6 +160,8 @@ class SummaryInspectorReachabilityActivityTest {
             insets: Rect, density: Float, what: String) {
         val rect = Rect()
         assertTrue(view.getGlobalVisibleRect(rect))
+        assertEquals("$what must be fully visible horizontally", view.width, rect.width())
+        assertEquals("$what must be fully visible vertically", view.height, rect.height())
         assertTrue("$what is not reachable by scrolling at density $density with font scale $fontScale; " +
             "inset $insets, view rect $rect, clipped viewport rect $clipped, view top ${view.top}, " +
             "view height ${view.height}, viewport height ${viewport.height}, " +

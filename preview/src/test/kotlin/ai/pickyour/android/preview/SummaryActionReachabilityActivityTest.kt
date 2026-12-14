@@ -161,11 +161,15 @@ class SummaryActionReachabilityActivityTest {
                 assertFullyInside(clipped, viewport, inputs, fontScale, insets, density,
                     "The required-input action")
                 inputs.performClick()
-                assertTrue(region.hasFocus())
-                viewport.scrollTo(0, topWithinContent(region, content))
                 idle()
-                assertFullyInside(clipped, viewport, region, fontScale, insets, density,
-                    "The workload region field")
+                assertTrue(region.hasFocus())
+                val visibleRegion = Rect()
+                assertTrue("The required-input click must reveal the workload region field",
+                    region.getGlobalVisibleRect(visibleRegion))
+                assertTrue("The workload region field must be inside the inset-clipped viewport",
+                    clipped.contains(visibleRegion))
+                assertEquals(region.width, visibleRegion.width())
+                assertEquals(region.height, visibleRegion.height())
 
                 viewport.scrollTo(0, topWithinContent(components, content))
                 idle()
@@ -186,11 +190,15 @@ class SummaryActionReachabilityActivityTest {
                 assertFullyInside(clipped, viewport, planning, fontScale, insets, density,
                     "The planning action")
                 planning.performClick()
-                assertTrue(guidance.hasFocus())
-                viewport.scrollTo(0, topWithinContent(guidance, content))
                 idle()
-                assertFullyInside(clipped, viewport, guidance, fontScale, insets, density,
-                    "The planning heading")
+                assertTrue(guidance.hasFocus())
+                val visibleGuidance = Rect()
+                assertTrue("The planning click must reveal the planning heading",
+                    guidance.getGlobalVisibleRect(visibleGuidance))
+                assertTrue("The planning heading must be inside the inset-clipped viewport",
+                    clipped.contains(visibleGuidance))
+                assertEquals(guidance.width, visibleGuidance.width())
+                assertEquals(guidance.height, visibleGuidance.height())
 
                 if (delayed) {
                     assertEquals("The held evaluation must still be in flight in the summary " +
@@ -240,6 +248,8 @@ class SummaryActionReachabilityActivityTest {
             insets: Rect, density: Float, what: String) {
         val rect = Rect()
         assertTrue(view.getGlobalVisibleRect(rect))
+        assertEquals("$what must be fully visible horizontally", view.width, rect.width())
+        assertEquals("$what must be fully visible vertically", view.height, rect.height())
         assertTrue("$what is not reachable by scrolling at density $density with font scale $fontScale; " +
             "inset $insets, view rect $rect, clipped viewport rect $clipped, view top ${view.top}, " +
             "view height ${view.height}, viewport height ${viewport.height}, " +
