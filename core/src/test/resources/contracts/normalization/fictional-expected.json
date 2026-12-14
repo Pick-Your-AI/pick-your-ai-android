@@ -1,0 +1,159 @@
+{
+  "catalog_snapshot": {
+    "schema_version": "1.0.0",
+    "id": "catalog.d18.fixture",
+    "revision": 2,
+    "captured_at": "2026-12-01T00:00:00Z",
+    "items": [
+      {
+        "schema_version": "1.0.0",
+        "id": "cat.d18.compute",
+        "kind": "compute_profile",
+        "tier": "T2",
+        "name": "Synthetic Plover Compute",
+        "version": "fixture-r1",
+        "status": "active",
+        "billing_class": "metered",
+        "description": "",
+        "spec": {"hosting_ref": "cat.d18.host", "cpu_cores": 4, "ram_gb": 64.0000000000000001250, "region": "fixture-region"},
+        "provenance": [{"checked_at": "2026-11-03T00:00:00Z", "verification_status": "unverified"}],
+        "updated_at": "2026-11-03T00:00:00Z"
+      },
+      {
+        "schema_version": "1.0.0",
+        "id": "cat.d18.host",
+        "kind": "hosting_platform",
+        "tier": "T2",
+        "name": "Synthetic Plover Host",
+        "version": "fixture-r1",
+        "status": "active",
+        "billing_class": "unknown",
+        "spec": {"hosting_type": "edge"},
+        "provenance": [{"checked_at": "2026-10-01T00:00:00Z", "verification_status": "unverified"}],
+        "updated_at": "2026-10-01T00:00:00Z"
+      },
+      {
+        "schema_version": "1.0.0",
+        "id": "cat.d18.model",
+        "kind": "model",
+        "tier": "T1",
+        "name": "Synthetic Alder Model",
+        "version": "fixture-r2",
+        "status": "active",
+        "billing_class": "unknown",
+        "spec": {
+          "provider_ref": "cat.d18.provider",
+          "model_type": "generative",
+          "modalities_in": ["text"],
+          "modalities_out": ["text"],
+          "context_window_tokens": 12288,
+          "max_output_tokens": 2048,
+          "supports_json_schema": false,
+          "access_modes": ["api"],
+          "model_formats": ["api_only"]
+        },
+        "provenance": [{"source_uri": "urn:fixture:android28:model:r2", "checked_at": "2026-11-03T00:00:00Z", "verification_status": "unverified"}],
+        "updated_at": "2026-11-03T00:00:00Z",
+        "extensions": {"x_d18_probe": {"detail": null, "state": "unknown"}}
+      },
+      {
+        "schema_version": "1.0.0",
+        "id": "cat.d18.provider",
+        "kind": "model_provider",
+        "tier": "T1",
+        "name": "Synthetic Alder Provider",
+        "version": "fixture-r1",
+        "status": "active",
+        "billing_class": "unknown",
+        "spec": {},
+        "provenance": [{"checked_at": "2026-10-01T00:00:00Z", "verification_status": "unverified"}],
+        "updated_at": "2026-10-01T00:00:00Z"
+      }
+    ]
+  },
+  "pricebook": {
+    "schema_version": "1.0.0",
+    "id": "pricebook.d18.fixture",
+    "revision": 2,
+    "captured_at": "2026-12-01T00:00:00Z",
+    "rates": [
+      {
+        "id": "rate.d18.compute",
+        "catalog_item_id": "cat.d18.compute",
+        "catalog_item_version": "fixture-r1",
+        "meter": "gpu_hour",
+        "unit_price": {"amount": "9007199254740993.123456789010", "currency": "USD"},
+        "valid_from": "2026-11-04T00:00:00Z",
+        "conditions": [],
+        "price_type": "estimate",
+        "provenance": {"checked_at": "2026-11-03T12:00:00Z", "verification_status": "estimated"}
+      },
+      {
+        "id": "rate.d18.model",
+        "catalog_item_id": "cat.d18.model",
+        "catalog_item_version": "fixture-r2",
+        "meter": "input_tokens_1m",
+        "unit_price": {"amount": "0.123456780", "currency": "USD"},
+        "region": "fixture-region",
+        "valid_from": "2026-11-03T12:34:56Z",
+        "valid_until": "2027-01-01T00:00:00Z",
+        "conditions": ["plan=fixture-alpha", "term=fixture-month"],
+        "price_type": "estimate",
+        "provenance": {"source_uri": "urn:fixture:android28:rate:model", "checked_at": "2026-11-03T12:00:00Z", "verification_status": "estimated"}
+      }
+    ]
+  },
+  "retained_history": [
+    {
+      "schema_version": "1.0.0",
+      "id": "cat.d18.model",
+      "kind": "model",
+      "tier": "T1",
+      "name": "Synthetic Alder Model",
+      "version": "fixture-r1",
+      "status": "retired",
+      "billing_class": "unknown",
+      "spec": {
+        "provider_ref": "cat.d18.provider",
+        "model_type": "generative",
+        "modalities_in": ["text"],
+        "modalities_out": ["text"],
+        "context_window_tokens": 8192,
+        "max_output_tokens": 2048,
+        "access_modes": ["api"],
+        "model_formats": ["api_only"]
+      },
+      "license": {},
+      "provenance": [{"source_uri": "urn:fixture:android28:model:r1", "checked_at": "2026-10-02T00:00:00Z", "verification_status": "unverified"}],
+      "updated_at": "2026-10-02T00:00:00Z"
+    }
+  ],
+  "trace": {
+    "/catalog_snapshot": "/snapshot",
+    "/catalog_snapshot/items/0": ["/catalog_claims/compute"],
+    "/catalog_snapshot/items/1": ["/catalog_claims/host"],
+    "/catalog_snapshot/items/2": ["/catalog_claims/model-original", "/catalog_claims/model-repeat"],
+    "/catalog_snapshot/items/3": ["/catalog_claims/provider"],
+    "/retained_history/0": ["/catalog_claims/model-prior"],
+    "/pricebook": "/pricebook",
+    "/pricebook/rates/0": {
+      "copy": ["/rate_claims/compute-quote/record"],
+      "source_unit": "USD/gpu-hour",
+      "derived": {"/meter": ["/rate_claims/compute-quote/source_unit"]}
+    },
+    "/pricebook/rates/1": {
+      "copy": ["/rate_claims/model-quote/record", "/rate_claims/model-quote-repeat/record"],
+      "source_unit": "USD/1000-input-tokens",
+      "derived": {
+        "/meter": ["/rate_claims/model-quote/source_unit", "/rate_claims/model-quote-repeat/source_unit"],
+        "/unit_price/amount": {
+          "multiply_by": "1000",
+          "inputs": [
+            "/rate_claims/model-quote/record/unit_price/amount",
+            "/rate_claims/model-quote-repeat/record/unit_price/amount"
+          ]
+        }
+      }
+    }
+  }
+}
