@@ -2,32 +2,29 @@ package ai.pickyour.core.preview
 
 import java.util.Locale
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
 
-/** Offline checks of literal catalog lookup only; this is not market or device qualification. */
+/** Offline contract-format checks; not market, translation, or device qualification. */
+@ResourceLock("default-locale")
 class PreviewLocaleReadinessTest {
-    @Test fun `lookup retains literal results across available default locales`() {
-        data class Case(val query: String, val id: String, val name: String, val expected: Boolean)
-        val cases = listOf(
-            Case("fixture.i", "FIXTURE.I", "Sample", true),
-            Case("1.25", "sample", "Value 1.25", true),
-            Case("1,25", "sample", "Value 1.25", false),
-            Case("énergie", "sample", "ÉNERGIE", true),
-            Case("missing", "sample", "Sample", false),
-        )
-        val available = Locale.getAvailableLocales().map { it.toLanguageTag() }.toSet()
+    @Test fun `workload preserves canonical values and rejects localized numeric input`() {
         val original = Locale.getDefault()
         try {
-            // ROOT is always exercised. Requested locales absent on this runtime remain unverified.
-            val locales = listOf(Locale.ROOT) + listOf("tr-TR", "fr-FR", "ar-EG")
-                .filter { it in available }.map(Locale::forLanguageTag)
-            for (locale in locales) {
-                Locale.setDefault(locale)
-                for (case in cases) {
-                    assertEquals(case.expected, PreviewCatalogQuery(case.query)
-                        .matches(case.id, case.name, "model", "1.0"),
-                        "locale=${locale.toLanguageTag()}, query=${case.query}")
-                }
+            for (tag in listOf("tr-TR", "fr-FR", "ar-EG")) {
+                Locale.setDefault(Locale.forLanguageTag(tag))
+                val input = PreviewWorkloadInputs(region = "fictional-region", currency = "EUR", budget = "1.2500", requests = "12")
+                val parsed = input.parsed()
+                assertNotNull(parsed, tag)
+                assertEquals("fictional-region", parsed!!.region, tag)
+                assertEquals("EUR", parsed.currency, tag)
+                assertEquals("1.2500", parsed.monthlyBudgetAmount!!.encoded, tag)
+                assertEquals(input, PreviewWorkloadInputs.from(parsed), tag)
+                assertNull(input.copy(budget = "1,25").parsed(), tag)
+                assertNull(input.copy(budget = "١٫٢٥").parsed(), tag)
+                assertNull(input.copy(requests = "١٢").parsed(), tag)
             }
         } finally {
             Locale.setDefault(original)
