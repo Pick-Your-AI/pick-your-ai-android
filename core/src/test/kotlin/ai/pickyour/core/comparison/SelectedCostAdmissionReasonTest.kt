@@ -39,19 +39,32 @@ class SelectedCostAdmissionReasonTest {
         assertInstanceOf(HistoricalCostInput.Available::class.java, load(selected, estimate))
     private class TrackedInput(bytes: ByteArray) : ByteArrayInputStream(bytes) {
         var closed = false
+        var reads = 0
+        override fun read(): Int {
+            reads++
+            return super.read()
+        }
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            reads++
+            return super.read(buffer, offset, length)
+        }
         override fun close() { closed = true }
     }
 
     @Test fun `blank requested estimate identity is refused before matching`() {
         val selected = snapshot(fixture("build"))
         val estimate = fixture("cost-estimate")
-        val input = TrackedInput(estimate.toString().toByteArray())
         for (requested in listOf("", "   ")) {
-            assertThrows(IllegalArgumentException::class.java) {
+            val input = TrackedInput(estimate.toString().toByteArray())
+            assertThrowsExactly(IllegalArgumentException::class.java) {
+                SelectedCostEstimate.read(selected, requested, null)
+            }
+            assertThrowsExactly(IllegalArgumentException::class.java) {
                 SelectedCostEstimate.read(selected, requested, input)
             }
+            assertEquals(0, input.reads)
+            assertFalse(input.closed)
         }
-        assertFalse(input.closed)
         assertEquals("estimate.fixture.1", estimate["id"].textValue())
     }
 
@@ -65,6 +78,7 @@ class SelectedCostAdmissionReasonTest {
             selected, duplicate["id"].textValue(), input)
         rejected(HistoricalCostProblem.DUPLICATE_ID, unavailable)
         assertFalse(input.closed)
+        val readsAfterAdmission = input.reads
         val compared = SelectedCostComparator.compare(
             selected, selected, unavailable, admitted(selected))
         assertNull(compared.recorded)
@@ -75,5 +89,7 @@ class SelectedCostAdmissionReasonTest {
         assertNull(reversed.recorded)
         assertSame(unavailable, reversed.afterInput)
         assertEquals(SelectedCostComparisonState.NOT_COMPARED, reversed.state)
+        assertEquals(readsAfterAdmission, input.reads)
+        assertFalse(input.closed)
     }
 }
