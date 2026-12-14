@@ -69,7 +69,7 @@ def continuously_opted_in(intervals, start, end):
         since, until = iso_day(raw_start), iso_day(raw_end)
         if isinstance(tester, str) and tester.strip() and since and until:
             if since <= start and end <= until:
-                qualifying.add(tester)
+                qualifying.add(tester.strip())
     return len(qualifying)
 
 
@@ -311,6 +311,9 @@ def cases(fixture):
         }, "participation.continuous_testers"),
         negative("duplicate tester rows cannot meet the threshold", {
             "participation.verified_intervals": intervals[:-1] + [intervals[0]],
+        }, "participation.continuous_testers"),
+        negative("whitespace variants cannot count as distinct testers", {
+            "participation.verified_intervals": intervals[:-1] + [[intervals[0][0] + " ", *intervals[0][1:]]],
         }, "participation.continuous_testers"),
         negative("rotating opt-ins with 12 each day and only 11 continuous", {
             "participation.verified_intervals": rotated,
