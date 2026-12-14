@@ -10,6 +10,13 @@ import org.junit.jupiter.api.Test
 private class CountingValues(private val delegate: List<String>) : List<String> by delegate {
     var reads: Int = 0
         private set
+    var iterations: Int = 0
+        private set
+
+    override fun iterator(): Iterator<String> {
+        iterations++
+        return delegate.iterator()
+    }
 
     override val size: Int
         get() {
@@ -40,6 +47,7 @@ class OutboundDocumentLimitTest {
         assertEquals(OutboundRefusal.TOO_MANY_BYTES, (decision as OutboundDecision.Refused).reason)
         // The byte budget is decided from the caller's own text: no item was counted or walked.
         assertEquals(0, values.reads)
+        assertEquals(0, values.iterations)
     }
 
     @Test fun `refuses an item breach before it walks a value`() {
@@ -49,6 +57,7 @@ class OutboundDocumentLimitTest {
         assertEquals(OutboundRefusal.TOO_MANY_ITEMS, (decision as OutboundDecision.Refused).reason)
         // Only the count was read; the walk over the values never started.
         assertEquals(1, values.reads)
+        assertEquals(0, values.iterations)
     }
 
     @Test fun `refuses a string breach at the first value over its budget`() {
