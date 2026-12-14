@@ -50,8 +50,15 @@ class CatalogStaleSearchActivityTest {
         val label = views().filterIsInstance<TextView>().single { it.text.toString() == activity.getString(R.string.catalog_search) }
         val search = activity.findViewById<EditText>(label.labelFor)
         search.setText("cat.model.fixture")
-        await { rows().size == 1 }
+        await { rows().size == 1 && rows().single().isEnabled &&
+            views().filterIsInstance<TextView>().none { it.text.toString() == activity.getString(R.string.draft_loading) } }
         val oldRow = rows().single()
+        val beforeControl = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue(oldRow.performClick())
+        val controlDialog = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())
+        assertNotSame(beforeControl, controlDialog)
+        assertTrue(controlDialog.isShowing)
+        controlDialog.dismiss()
         val catalog = views().filterIsInstance<CatalogBrowseSection>().single()
         val document = activity.assets.open("catalog.json").bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
         val items = document.getJSONArray("items")
