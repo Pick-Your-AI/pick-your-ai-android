@@ -40,8 +40,8 @@ def number(value):
         n = Decimal(str(value))
     except InvalidOperation as exc:
         raise ValueError("invalid number") from exc
-    if not n.is_finite() or n < 0:
-        raise ValueError("timings and threshold must be finite and nonnegative")
+    if not n.is_finite() or n < 0 or n > Decimal("1e12") or n.as_tuple().exponent < -6:
+        raise ValueError("numbers must be between 0 and 1e12 with at most six decimal places")
     return n
 
 
