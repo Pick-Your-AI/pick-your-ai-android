@@ -68,6 +68,22 @@ class EvidenceTest(unittest.TestCase):
             with self.subTest(suffix=suffix), self.assertRaises(check.RunbookCheckFailure):
                 check.check_runbook_citations(ROOT, text + suffix)
 
+    def test_relative_citations_stay_in_plus_bullets_and_parenthesized_items(self):
+        text = _runbook_text(ROOT)
+        for first, second in (("+", "+"), ("1)", "2)")):
+            item = f"{text}\n\n{first} Source at `preview/build.gradle.kts:18`."
+            with self.subTest(marker=second):
+                check.check_runbook_citations(ROOT, item + "\n   Same item at `:19`.")
+                with self.assertRaisesRegex(check.RunbookCheckFailure, "relative citation has no source"):
+                    check.check_runbook_citations(ROOT, item + f"\n{second} New item at `:19`.")
+
+    def test_citation_ranges_reject_trailing_text(self):
+        text = _runbook_text(ROOT)
+        for citation in ("`preview/build.gradle.kts:18-19x`", "`preview/build.gradle.kts:18-19.1`"):
+            with self.subTest(citation=citation):
+                with self.assertRaisesRegex(check.RunbookCheckFailure, "invalid line range"):
+                    check.check_runbook_citations(ROOT, f"{text}\n\nSource at {citation}.")
+
     def test_sdk_values_and_their_exact_source_lines_are_required(self):
         text = _runbook_text(ROOT)
         for label, value, line in (("minSdk", 26, 18), ("targetSdk", 35, 19)):
@@ -93,6 +109,24 @@ class EvidenceTest(unittest.TestCase):
                     path.write_text(changed, encoding="utf-8")
                     with self.assertRaisesRegex(check.RunbookCheckFailure, label):
                         check.check_label_value(Path(tmp))
+
+    def test_sdk_values_inside_gradle_block_comments_do_not_count(self):
+        rel = "preview/build.gradle.kts"
+        rows = [(rel, 18, "minSdk", "26"), (rel, 19, "targetSdk", "35")]
+        assignments = "    minSdk = 26\n    targetSdk = 35\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / rel
+            source.parent.mkdir()
+            source.write_text("\n" * 15 + 'val marker = "/*"\n/* Closed note */\n' + assignments,
+                              encoding="utf-8")
+            self.assertEqual(check.check_label_value(root, rows), 2)
+            for comment in ("/* Example", "/* Example with a /* nested note */"):
+                source.write_text("\n" * 16 + comment + "\n" + assignments + "*/\n", encoding="utf-8")
+                for row in rows:
+                    with self.subTest(comment=comment, label=row[2]):
+                        with self.assertRaisesRegex(check.RunbookCheckFailure, row[2]):
+                            check.check_label_value(root, [row])
 
 
 class RedCaseTest(unittest.TestCase):
