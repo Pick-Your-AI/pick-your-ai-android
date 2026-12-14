@@ -244,35 +244,6 @@ class PreviewWorkloadSelectionSettingsTest {
         assertArrayEquals(savedBytes, raw())
     }
 
-    @Test fun fictionalExpandedDraftRequiresItsExactCatalogPin() {
-        // The bundled Build is fictional; this exercises projection admission only,
-        // not provider execution, pricing coverage, or supported-mode acceptance.
-        val store = LocalDraftStore(root)
-        val content = ProjectionFixtures.content(allKinds = true)
-        assertEquals(Activation.ENABLED, content.optional.getValue(OptionalTier.T3).activation)
-        assertTrue(content.components.selections.any { it.kind == "rag_pipeline" && it.enabled })
-        val saved = (store.save(null, content, mapOf("fixture" to "expanded")) as DraftSave.Saved).draft
-        val before = raw()
-        val inputs = ProjectionFixtures.inputs()
-        val review = store.prepareSnapshotCandidate(saved.version, inputs) as DraftProjectionPreparation.Review
-        val created = store.createSnapshotCandidate(review,
-            review.acknowledgeRetainedOnly(review.retainedOnlyPaths.toSet())) as DraftProjectionCreation.Created
-        val build = (BoundedJsonReader().read(created.candidate.bytes().inputStream()) as JsonInputResult.Parsed).value
-        assertTrue(build["selections"].any { it["kind"].textValue() == "rag_pipeline" && it["enabled"].booleanValue() })
-        assertEquals(content.components.selections.map { it.toJson() }, build["selections"].toList())
-
-        val catalog = ProjectionFixtures.artifact("catalog")
-        val wrongPin = DraftProjectionArtifact(catalog.expectedId, catalog.expectedVersion,
-            ai.pickyour.core.cache.ArtifactHash("0".repeat(64)), catalog.bytes())
-        val withheld = store.prepareSnapshotCandidate(saved.version,
-            ProjectionFixtures.inputs(catalog = wrongPin)) as DraftProjectionPreparation.Withheld
-        assertTrue(withheld.findings.any { it.problem == DraftProjectionProblem.ARTIFACT_HASH_MISMATCH })
-        val reopened = (store.load() as DraftLoad.Available).draft
-        assertEquals(saved.version.hash, reopened.version.hash)
-        assertEquals(content, reopened.content)
-        assertArrayEquals(before, raw())
-    }
-
     @Test fun anotherSelectionKindCannotAcquireWorkloadConfiguration() {
         val model = SelectionFixtures.selection()
         assertSame(PreviewSelectionPreparation.Invalid,

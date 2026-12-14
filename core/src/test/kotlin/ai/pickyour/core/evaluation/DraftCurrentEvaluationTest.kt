@@ -139,6 +139,30 @@ class DraftCurrentEvaluationTest {
         assertEquals(Activation.ENABLED, old.content.optional.getValue(OptionalTier.T3).activation)
     }
 
+    @Test fun disablingAndRestoringRagRechecksItsSelectedAgentDependency() {
+        val pins = inputs(graph = graphOnly("dep.agent_framework.rag_pipeline"))
+        val (store, original) = saved(content(rows("rag_pipeline", "agent_framework"), setOf(OptionalTier.T3, OptionalTier.T4)))
+        val disabled = (store.applySelection(DraftSelectionIntent(original.version,
+            SelectionCommand.SetEnabled("sel_rag_pipeline", false))) as DraftSelectionSave.Saved).draft
+        val restored = (store.applySelection(DraftSelectionIntent(disabled.version,
+            SelectionCommand.SetEnabled("sel_rag_pipeline", true))) as DraftSelectionSave.Saved).draft
+
+        for ((before, after) in listOf(original to disabled, disabled to restored)) {
+            val captured = request(after, pins, before)
+            assertEquals(DraftRecheckScope.DIRECT_DEPENDENCIES, captured.recheck.scope)
+            assertEquals(listOf("rag_pipeline"), captured.recheck.changedKinds)
+            assertEquals(listOf("agent_framework"), captured.recheck.affectedKinds)
+            assertEquals(listOf("sel_agent_framework", "sel_rag_pipeline"), captured.recheck.selectionIds)
+            assertEquals(listOf("dep.agent_framework.rag_pipeline"), captured.recheck.edgeIds)
+            val disk = files()
+            completed(captured)
+            assertEquals(disk, files())
+        }
+        assertTrue(original.content.components.selections.single { it.id == "sel_rag_pipeline" }.enabled)
+        assertFalse(disabled.content.components.selections.single { it.id == "sel_rag_pipeline" }.enabled)
+        assertTrue(restored.content.components.selections.single { it.id == "sel_rag_pipeline" }.enabled)
+    }
+
     @Test fun removedAndDisabledSelectionsRemainInTheAcknowledgedTransition() {
         val pins = inputs(); val (store, old) = saved(content(rows("model", "accelerator", "deployment_mode")))
         val disabled = store.applySelection(DraftSelectionIntent(old.version, SelectionCommand.SetEnabled("sel_accelerator", false))) as DraftSelectionSave.Saved
