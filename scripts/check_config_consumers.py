@@ -14,9 +14,8 @@ website's brand tokens is recorded in docs/decisions/0016 and checked at review;
 this script does not check it.
 
 RULE 1 - EVERY VALUE NAMES ITS CONSUMER:
-every <color>, <dimen>, <string>, <style> or <item> item under
-config/src/main/res/**/values*/ carries at least one consumer comment line
-directly above it, written
+every element directly inside <resources> in config/src/main/res/values*/
+carries at least one preceding sibling consumer comment, written
 
     <!-- consumer: <repo-relative path>#<anchor> -->
 
@@ -43,13 +42,13 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections import defaultdict
 from pathlib import Path
+from xml.parsers import expat
 
 DEFAULT_TREE = Path(__file__).resolve().parents[1]
 MODULE_RES = "config/src/main/res"
-CONSUMER_RE = re.compile(r"<!--\s*consumer:\s*(\S+)#(\S+)\s*-->")
-ITEM_RE = re.compile(r"(?:^|<resources>)\s*<(bool|integer|color|dimen|string|style|item)\b")
-ITEM_ANY_RE = re.compile(r"<(bool|integer|color|dimen|string|style|item)\b")  # a value tag anywhere on the line
+CONSUMER_RE = re.compile(r"\s*consumer:\s*(\S+)#(\S+)\s*")
 VALUE_DIR_RE = re.compile(r"^values(-[a-zA-Z0-9]+)?$")
 ALLOWED_OUTSIDE_RES = {
     "build.gradle.kts",
@@ -75,6 +74,41 @@ def is_one_level_values_file(rel: str) -> bool:
     )
 
 
+def read_values(
+    xml: Path,
+) -> tuple[dict[int, list[str]], dict[int, list[tuple[str, str]]]]:
+    """Collect top-level resource names and consumer comments by source line."""
+    parser = expat.ParserCreate()
+    values: dict[int, list[str]] = defaultdict(list)
+    comments: dict[int, list[tuple[str, str]]] = defaultdict(list)
+    depth = 0
+
+    def start_element(tag: str, attributes: dict[str, str]) -> None:
+        nonlocal depth
+        if depth == 0 and tag != "resources":
+            raise ValueError("expected a <resources> root element")
+        if depth == 1:
+            values[parser.CurrentLineNumber].append(attributes.get("name", tag))
+        depth += 1
+
+    def end_element(tag: str) -> None:
+        nonlocal depth
+        depth -= 1
+
+    def read_comment(text: str) -> None:
+        if depth == 1 and (match := CONSUMER_RE.fullmatch(text)):
+            # A multi-line comment must finish before the resource's start line.
+            end_line = parser.CurrentLineNumber + text.count("\n")
+            comments[end_line].append((match[1], match[2]))
+
+    parser.StartElementHandler = start_element
+    parser.EndElementHandler = end_element
+    parser.CommentHandler = read_comment
+    with xml.open("rb") as source:
+        parser.ParseFile(source)
+    return values, comments
+
+
 def failures(tree: Path) -> list[str]:
     out: list[str] = []
     res_root = tree / MODULE_RES
@@ -83,63 +117,62 @@ def failures(tree: Path) -> list[str]:
 
     # RULE 1 over every values*/ file
     for xml in sorted(res_root.glob("values*/*.xml")):
+        relative = xml.relative_to(tree)
+        try:
+            values, comments = read_values(xml)
+        except (expat.ExpatError, ValueError, OSError, LookupError) as error:
+            out.append(f"{relative} invalid values XML: {error} (RULE 1)")
+            continue
+
         pending: list[tuple[str, str]] = []
-        for lineno, line in enumerate(
-            xml.read_text(encoding="utf-8").splitlines(), start=1
-        ):
-            m = CONSUMER_RE.search(line)
-            if m:
-                if ITEM_ANY_RE.search(line):
-                    out.append(
-                        f"{xml.relative_to(tree)}:{lineno} a consumer comment must be "
-                        f"on a line BEFORE the value, not on it (RULE 1)"
-                    )
-                pending.append((m.group(1), m.group(2)))
+        for lineno in sorted(values.keys() | comments.keys()):
+            names = values.get(lineno)
+            comments_here = comments.get(lineno, [])
+            if not names:
+                pending.extend(comments_here)
                 continue
-            if line.lstrip().startswith("<!--"):
-                continue  # an ordinary comment: not a consumer
-            if len(ITEM_ANY_RE.findall(line)) > 1:
+
+            location = f"{relative}:{lineno}"
+            if comments_here:
                 out.append(
-                    f"{xml.relative_to(tree)}:{lineno} more than one value on a line: "
+                    f"{location} a consumer comment must be "
+                    f"on a line BEFORE the value, not on it (RULE 1)"
+                )
+            elif len(names) > 1:
+                out.append(
+                    f"{location} more than one value on a line: "
                     f"each value gets its own line with its own consumer comment "
                     f"(RULE 1)"
                 )
-                continue
-            if ITEM_RE.match(line):
-                if not pending:
-                    name = "?"
-                    nm = re.search(r'name="([^"]+)"', line)
-                    if nm:
-                        name = nm.group(1)
-                    out.append(
-                        f"{xml.relative_to(tree)}:{lineno} value '{name}' has no "
-                        f"<!-- consumer: <path>#<anchor> --> comment (RULE 1)"
-                    )
-                else:
-                    for path, anchor in pending:
-                        consumer = (tree / path).resolve()
-                        try:
-                            consumer.relative_to(tree.resolve())
-                        except ValueError:
-                            out.append(
-                                f"{xml.relative_to(tree)}:{lineno} consumer path "
-                                f"'{path}' resolves outside the tree (RULE 1)"
-                            )
-                            continue
-                        if not consumer.is_file():
-                            out.append(
-                                f"{xml.relative_to(tree)}:{lineno} consumer path "
-                                f"'{path}' does not exist (RULE 1)"
-                            )
-                        elif anchor not in consumer.read_text(encoding="utf-8"):
-                            out.append(
-                                f"{xml.relative_to(tree)}:{lineno} anchor '{anchor}' "
-                                f"not found in {path} (RULE 1)"
-                            )
-                pending = []
+            elif not pending:
+                out.append(
+                    f"{location} value '{names[0]}' has no "
+                    f"<!-- consumer: <path>#<anchor> --> comment (RULE 1)"
+                )
+            else:
+                for path, anchor in pending:
+                    consumer = (tree / path).resolve()
+                    try:
+                        consumer.relative_to(tree.resolve())
+                    except ValueError:
+                        out.append(
+                            f"{location} consumer path "
+                            f"'{path}' resolves outside the tree (RULE 1)"
+                        )
+                        continue
+                    if not consumer.is_file():
+                        out.append(
+                            f"{location} consumer path "
+                            f"'{path}' does not exist (RULE 1)"
+                        )
+                    elif anchor not in consumer.read_text(encoding="utf-8"):
+                        out.append(
+                            f"{location} anchor '{anchor}' not found in {path} (RULE 1)"
+                        )
+            pending.clear()
         if pending:
             out.append(
-                f"{xml.relative_to(tree)} consumer comment with no value after it "
+                f"{relative} consumer comment with no value after it "
                 f"(RULE 1)"
             )
 

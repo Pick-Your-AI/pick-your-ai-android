@@ -116,6 +116,32 @@ class ConfigConsumerCheckTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, "a value with no consumer comment must be red")
         self.assertIn("pyai_color_bg", r.stdout, r.stdout)
 
+    def test_attributed_resources_and_other_values_require_consumers(self) -> None:
+        for value in ('<array name="choices"><item>One</item></array>',
+                      '<plurals name="count"><item quantity="one">One</item></plurals>',
+                      '<fraction name="ratio">50%</fraction>'):
+            with self.subTest(value=value):
+                tree = self.make_config(f'<resources xmlns:tools="http://schemas.android.com/tools">{value}</resources>')
+                result = self.run_checker(tree)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('has no', result.stdout)
+
+    def test_annotated_style_with_nested_item_passes(self) -> None:
+        tree = self.make_config(
+            '<resources>\n'
+            '    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->\n'
+            '    <style name="FixtureStyle"><item name="android:padding">8dp</item></style>\n'
+            '</resources>\n'
+        )
+        result = self.run_checker(tree)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_malformed_values_xml_fails(self) -> None:
+        tree = self.make_config(COLORS_GOOD.replace('</resources>', ''))
+        result = self.run_checker(tree)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('invalid values XML', result.stdout)
+
     def test_consumer_naming_missing_file_fails(self) -> None:
         r = self.run_checker(self.make_config(COLORS_MISSING_FILE))
         self.assertNotEqual(r.returncode, 0, "a consumer naming a missing file must be red")
