@@ -106,7 +106,10 @@ ABSENCE_SECTIONS = ["## 4. Retraction", "## 6. Audit"]
 # Owner questions the runbook must carry, each with at least two options and one approved file:line.
 OWNER_QUESTIONS = ["Q1", "Q2", "Q3", "Q4"]
 
-CITATION_PATTERN = re.compile(r"([A-Za-z0-9_./-]+):(\d+)")
+# The owner questions also use "file:line and :line" across line breaks.
+CITATION_PATTERN = re.compile(
+    r"([A-Za-z0-9_./-]+):(\d+)(?:-(\d+))?(?:\s+and\s+:(\d+)(?:-(\d+))?)?"
+)
 
 
 class RunbookCheckFailure(RuntimeError):
@@ -177,13 +180,10 @@ def check_qualitative(root: Path, rows=None) -> int:
 
 
 def check_runbook_citations(root: Path, text: str) -> int:
-    """Resolve recognized citation starting lines in approved files."""
-    n = 0
+    """Resolve recognized citation spans in approved files."""
     cited = set()
     for match in CITATION_PATTERN.finditer(text):
-        rel, lineno = match.group(1), int(match.group(2))
-        cited.add((rel, lineno))
-    for rel, lineno in sorted(cited):
+        rel, start, end, extra_start, extra_end = match.groups()
         if rel in SHORT_NAME_MAP:
             resolved = SHORT_NAME_MAP[rel]
         elif rel.startswith(("core/", "preview/", "docs/", "scripts/", "contracts/")):
@@ -192,8 +192,18 @@ def check_runbook_citations(root: Path, text: str) -> int:
             continue  # bare reference, not a repo citation
         if resolved not in APPROVED_FILES:
             raise RunbookCheckFailure(f"runbook cites a file outside the approved set: {rel}")
-        _read_line(root, resolved, lineno)  # raises if absent/out of range
-        n += 1
+        # Check every span, even when two citations share a starting line.
+        for first, last in ((start, end), (extra_start, extra_end)):
+            if first is None:
+                continue
+            if last is not None and int(last) < int(first):
+                raise RunbookCheckFailure(f"reversed citation range: {rel}:{first}-{last}")
+            _read_line(root, resolved, int(first))
+            if last is not None:
+                _read_line(root, resolved, int(last))
+        # Keep the floor based on distinct explicit file:line references.
+        cited.add((rel, int(start)))
+    n = len(cited)
     if n < MIN_CITATIONS:
         raise RunbookCheckFailure(
             f"runbook cites {n} approved file:line references; expected at least {MIN_CITATIONS}")
