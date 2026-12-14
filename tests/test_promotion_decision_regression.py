@@ -15,7 +15,7 @@ CHECKER = ROOT / "scripts/check_android_source_use.py"
 
 
 class PromotionDecisionRegression(unittest.TestCase):
-    def test_fictional_material_revision_remains_blocked(self):
+    def test_unknown_fictional_source_remains_blocked_for_each_revision(self):
         register_bytes = REGISTER.read_bytes()
         record = json.loads(FIXTURE.read_text())["records"][0]
         digest = hashlib.sha256(register_bytes).hexdigest()
@@ -51,8 +51,11 @@ class PromotionDecisionRegression(unittest.TestCase):
                     path.write_text(json.dumps(proposal), encoding="utf-8")
                     result = subprocess.run([sys.executable, str(CHECKER), "--proposal", str(path)],
                                             cwd=directory, capture_output=True, text=True, timeout=10)
-                    self.assertNotEqual(0, result.returncode)
-                    self.assertNotIn('"promoted": true', result.stdout)
+                    self.assertEqual(2, result.returncode, result.stderr)
+                    self.assertEqual({"result": "invalid_input", "promoted": False,
+                                      "reason": "invalid_proposal_fields"},
+                                     json.loads(result.stdout))
+        self.assertEqual(register_bytes, REGISTER.read_bytes())
 
 
 if __name__ == "__main__":
