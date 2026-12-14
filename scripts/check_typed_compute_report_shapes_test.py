@@ -106,7 +106,14 @@ class TypedSettingsReportShapesTest(unittest.TestCase):
                     if change == 'duplicate': report.append(copy.deepcopy(case))
                     if change == 'foreign': case.set('classname', 'synthetic.foreign')
                     if change == 'wrong-name': report.set('name', 'synthetic.foreign')
-                    self.assertNotEqual(self.run_guard(name, report).returncode, 0)
+                    if change in ('missing', 'duplicate'):
+                        report.set('tests', str(len(report.findall('testcase'))))
+                    result = self.run_guard(name, report)
+                    self.assertNotEqual(result.returncode, 0)
+                    diagnostic = ('Missing, extra or repeated typed compute regression'
+                                  if change in ('missing', 'duplicate')
+                                  else 'Wrong typed compute regression suite')
+                    self.assertIn(diagnostic, result.stderr)
 
     def test_root_unknown_and_nested_result_shapes_reject(self):
         for name in EXPECTED:
@@ -140,7 +147,10 @@ class TypedSettingsReportShapesTest(unittest.TestCase):
                     if change == 'case-attribute': report.find('testcase').set('status', 'skipped')
                     if change == 'properties-attribute': report.find('properties').set('result', 'failed')
                     if change == 'output-attribute': ET.SubElement(report, 'system-out', result='failed')
-                    self.assertNotEqual(self.run_guard(name, report).returncode, 0)
+                    result = self.run_guard(name, report)
+                    self.assertNotEqual(result.returncode, 0)
+                    if change == 'wrong-total':
+                        self.assertIn('Typed compute totals do not match passing execution', result.stderr)
 
     def test_missing_report_is_not_a_success(self):
         for name in EXPECTED:
