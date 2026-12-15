@@ -94,7 +94,7 @@ skip:
 
 | Suite | Declared methods | Scope |
 | --- | ---: | --- |
-| `PreviewAgentFrameworkSettingsTest` | 17 | Frozen metadata, all eight optional states, exact numbers, independent errors, final Selection budgets, managed state and explicit Build projection |
+| `PreviewAgentFrameworkSettingsTest` | 18 | Frozen metadata, all eight optional states, exact numbers, independent errors, final Selection budgets, managed state and explicit Build projection |
 | `AgentFrameworkSettingsActivityTest` | 17 | Labelled controls, single-field saves, raw Add preservation, Activity/worker/storage saves, cancellation, pause, recovery and stale or retired controls |
 | `AgentFrameworkFormCheckpointTest` | 9 | Actual Parcel round trips, eight presence combinations, closed primitive shape, writer/reader bounds, original identities and separate legacy readers |
 

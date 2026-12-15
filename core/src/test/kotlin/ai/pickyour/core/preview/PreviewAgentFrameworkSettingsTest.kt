@@ -125,6 +125,31 @@ class PreviewAgentFrameworkSettingsTest {
         }
     }
 
+    @Test fun jsonSurroundingWhitespaceIsAcceptedAndNormalizedForEachNumericControl() {
+        val source = selection("""{"agent_count":5.00,"max_iterations":5.00,"timeout_ms":5.00}""")
+        val before = source.toJson()
+        val initial = PreviewAgentFrameworkSettings.initial(source)
+        for (key in numericKeys) {
+            for (raw in listOf(" 5 ", "5\n", "\t\r\n5 \t\r\n")) {
+                val values = mapOf("agent_count" to initial.agentCount,
+                    "max_iterations" to initial.maxIterations, "timeout_ms" to initial.timeoutMs).toMutableMap()
+                values[key] = raw
+                val changed = configured(source, inputFor(values))
+                assertEquals(BigInteger.valueOf(5), changed.settings[key].bigIntegerValue())
+                assertTrue(changed.settings[key].isIntegralNumber)
+                assertEquals("5", changed.settings[key].toString())
+                for (retainedKey in numericKeys.filter { it != key }) {
+                    assertEquals(source.settings[retainedKey], changed.settings[retainedKey])
+                    assertEquals(source.settings[retainedKey].javaClass, changed.settings[retainedKey].javaClass)
+                    assertEquals(BigDecimal("5.00"), changed.settings[retainedKey].decimalValue())
+                }
+                val normalized = PreviewAgentFrameworkSettings.initial(changed)
+                assertEquals(changed, configured(changed, normalized))
+                assertEquals(before, source.toJson())
+            }
+        }
+    }
+
     @Test fun suppliedBlankNumbersNeedCorrectionRatherThanRemoval() {
         for (key in numericKeys) {
             for (raw in listOf("", " ", "\t\r\n")) {
