@@ -134,7 +134,13 @@ class DurableOutbox internal constructor(
             val records = snapshot.records.toMutableList()
             records[index] = updated
             val delivery = Delivery(record.operationId, record.buildId, record.kind, record.expectedServerRevision, record.payload, updated.attempts)
-            when (val written = store.write(loaded.version, OutboxSnapshot(records, snapshot.nextReceiptSeq))) {
+            val next = OutboxSnapshot(records, snapshot.nextReceiptSeq)
+            when (val room = attemptRoom(next)) {
+                is AttemptRoom.Failed -> return Attempt.StorageFailed(room.reason)
+                AttemptRoom.Short -> return Attempt.Refused(NotDeliverable.NO_ROOM_TO_FINISH)
+                AttemptRoom.Enough -> Unit
+            }
+            when (val written = store.write(loaded.version, next)) {
                 is OutboxWrite.Written -> return Attempt.Marked(delivery)
                 OutboxWrite.Conflict -> continue
                 is OutboxWrite.Failed -> return Attempt.StorageFailed(written.reason)
@@ -142,6 +148,31 @@ class DurableOutbox internal constructor(
             }
         }
         return Attempt.StorageFailed(OutboxStorageFailure.BUSY)
+    }
+
+    private sealed interface AttemptRoom {
+        data object Enough : AttemptRoom
+        data object Short : AttemptRoom
+        class Failed(val reason: OutboxStorageFailure) : AttemptRoom
+    }
+
+    /**
+     * An attempt is handed out only if the room left after it still covers every pending record: a resolving
+     * write for each, and a markAttempt for each one not yet attempted. A first attempt always fits, because its
+     * enqueue reserved that room; a retry fits only from room beyond the reserve.
+     */
+    private fun attemptRoom(next: OutboxSnapshot): AttemptRoom {
+        val size = OutboxEnvelope.encode(next, Int.MAX_VALUE).size
+        return when (val capacity = store.capacity()) {
+            OutboxCapacity.Unbounded -> AttemptRoom.Enough
+            is OutboxCapacity.Failed -> AttemptRoom.Failed(capacity.reason)
+            is OutboxCapacity.Free -> {
+                val pending = next.records.filter { it.state == OutboxState.PENDING }
+                val needed = 1L + pending.size + pending.count { it.attemptStatus == AttemptStatus.NOT_ATTEMPTED }
+                if (capacity.writes < needed || capacity.bytes < needed * (size + OutboxLimits.ACK_MARGIN_BYTES)) AttemptRoom.Short
+                else AttemptRoom.Enough
+            }
+        }
     }
 
     /** Classifies a response and stores the result before reporting it. */

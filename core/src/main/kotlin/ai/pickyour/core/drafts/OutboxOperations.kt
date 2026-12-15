@@ -54,7 +54,7 @@ class Delivery internal constructor(
     override fun toString() = "Delivery"
 }
 
-enum class NotDeliverable { UNKNOWN_OPERATION, NOT_AT_HEAD, BLOCKED_BY_CONFLICT, ALREADY_RESOLVED }
+enum class NotDeliverable { UNKNOWN_OPERATION, NOT_AT_HEAD, BLOCKED_BY_CONFLICT, ALREADY_RESOLVED, NO_ROOM_TO_FINISH }
 
 sealed interface NextDelivery {
     class Ready(val record: OutboxRecord) : NextDelivery
