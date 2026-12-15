@@ -210,7 +210,8 @@ def check_runbook_citations(root: Path, text: str) -> int:
             resolved = last
         elif rel in SHORT_NAME_MAP:
             resolved = SHORT_NAME_MAP[rel]
-        elif rel.startswith(("core/", "preview/", "docs/", "scripts/", "contracts/")) or rel.endswith(FILE_SUFFIXES):
+        elif rel.startswith(("core/", "preview/", "docs/", "scripts/", "contracts/")) or rel.endswith(FILE_SUFFIXES) \
+                or "/" in rel or "." in rel or (root / rel).is_file():
             resolved = rel
         else:
             continue  # a word before a colon, not a file citation

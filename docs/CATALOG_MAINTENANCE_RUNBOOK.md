@@ -80,11 +80,12 @@ ordinary install and pinned reads never reclaim old pins
 (VerifiedArtifactCache.kt:103), so a stale pinned artifact is preserved, not reclaimed in
 bounded steps.
 
-When a newer value supersedes an older one, the older callbacks are discarded but their
-possible durable effects are not erased: core/src/main/kotlin/ai/pickyour/core/preview/PreviewDraftAnalysis.kt:106
-records that superseding or closing discards callbacks, not their possible durable effects.
-A supersession procedure must not rewrite the historical evidence; it marks the newer value
-current and leaves the pinned record intact.
+A draft save that is superseded or closed has its callbacks discarded, but their possible
+durable effects are not erased: core/src/main/kotlin/ai/pickyour/core/preview/PreviewDraftAnalysis.kt:106
+records exactly that. That line is about draft saves, not about catalog values; a newer
+catalog value superseding an older one is not implemented at this commit. A catalog
+supersession procedure, once there is one, must not rewrite the historical evidence; it
+would mark the newer value current and leave the pinned record intact.
 
 A published-artifact supersession record (a durable statement that artifact X is superseded
 by artifact Y, across cached clients and shares) does not exist at this commit. It is part
@@ -113,14 +114,13 @@ report is kept and is explicitly stale while it is not the current result
 (PreviewDraftAnalysis.kt:96 holds the stale report as a nullable value). A reader is told
 the report is stale; it is never presented as current.
 
-The stale-price procedure follows the quarantine-and-correction path the issue asks for:
-the issue directs a simulation of a stale price, a changed runtime fact and a withdrawn
-display right, followed by the corresponding quarantine/correction path. When a price is
-stale, the record is marked stale, the stale state is
-surfaced, and the correction path is followed. Because no retrieval is authorized and no
-source is approved, the actual re-verification waits on #39 (freshness and retraction rules)
-and on a service (live retrieval). The paper procedure records the quarantine and correction
-steps; it does not run them.
+A stale price has no procedure at this commit. The issue directs a simulation of a stale
+price, a changed runtime fact and a withdrawn display right, followed by the corresponding
+quarantine/correction path. Nothing in the code marks a price stale today (the freshness
+type has no stale case), so that path cannot be run or simulated yet. It is a future
+procedure: it waits on #39 (freshness and retraction rules) and on a service (live
+retrieval), because no retrieval is authorized and no source is approved. This runbook
+lists no quarantine or correction steps and does not run any.
 
 ## 6. Audit
 
@@ -177,9 +177,9 @@ perform them);
 (b) the repository records a paper audit trail, which is measured absent today. file:line:
 docs/security/DATA_INVENTORY_AND_THREAT_MODEL.md:43; docs/SECURITY_RESPONSE.md:64.
 
-Record home: the receiving record for this work package lives in the website repository and
-is already asked for in the open incident-runbook review (Pick-Your-AI/pick-your-ai-android#92);
-it is not decided here and this runbook does not depend on it.
+Record home: where the receiving record for this work package lives is not decided here, and
+this runbook does not depend on it. The open incident-runbook review
+(Pick-Your-AI/pick-your-ai-android#92) raises the same question for its own record.
 
 ## 8. What this runbook does NOT do
 

@@ -184,6 +184,20 @@ class RedCaseTest(unittest.TestCase):
         with self.assertRaises(check.RunbookCheckFailure):
             check.check_runbook_citations(self.tmp, broken)
 
+    def test_b15_citation_to_an_extensionless_or_unlisted_real_file_is_caught(self):
+        # A real file with no known folder and no listed suffix must reach the approved-set check too.
+        text = _runbook_text(self.tmp)
+        for name in ("LICENSE", "gradlew", "gradle.properties", "requirements-contracts.txt"):
+            (self.tmp / name).write_text("line one\n", encoding="utf-8")
+            broken = text + f"\nSee {name}:1 for details.\n"
+            with self.subTest(name=name), self.assertRaises(check.RunbookCheckFailure):
+                check.check_runbook_citations(self.tmp, broken)
+
+    def test_b15b_a_word_before_a_colon_that_is_no_file_is_not_a_citation(self):
+        text = _runbook_text(self.tmp)
+        self.assertEqual(check.check_runbook_citations(self.tmp, text),
+                         check.check_runbook_citations(self.tmp, text + "\nNote:1 and step:2 are prose.\n"))
+
     def test_b12_range_end_out_of_bounds_is_caught(self):
         # The end of a cited range must resolve, not only its start.
         text = _runbook_text(self.tmp)
