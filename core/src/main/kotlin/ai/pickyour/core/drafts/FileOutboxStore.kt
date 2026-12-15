@@ -30,7 +30,7 @@ import java.nio.file.attribute.BasicFileAttributes
 class FileOutboxStore internal constructor(
     directory: Path,
     private val cacheFactory: (Path) -> VerifiedArtifactCache,
-    private val syncRoot: (Path) -> Unit,
+    private val syncDirectory: (Path) -> Unit,
     private val retention: CacheRetentionLimits,
 ) : OutboxStore {
     constructor(directory: Path) : this(directory, RETENTION)
@@ -54,7 +54,12 @@ class FileOutboxStore internal constructor(
         return guarded({ OutboxRead.Failed(it) }) {
             when (val current = load()) {
                 is Current.Failed -> OutboxRead.Failed(current.reason)
-                is Current.Loaded -> OutboxRead.Loaded(current.snapshot, current.version)
+                is Current.Loaded -> {
+                    // An uncertain install may have renamed the pointer before syncing its directory.
+                    // Confirm it under the transaction lock before exposing the snapshot.
+                    if (current.version != null) syncDirectory(store)
+                    OutboxRead.Loaded(current.snapshot, current.version)
+                }
             }
         }
     }
@@ -72,7 +77,7 @@ class FileOutboxStore internal constructor(
             Files.createDirectories(store)
             // Sync the parent even when the child already exists: an earlier creation may have failed
             // between mkdir and the parent entry becoming durable.
-            syncRoot(root)
+            syncDirectory(root)
             val current = load()
             if (current is Current.Failed) return@guarded OutboxWrite.Failed(current.reason)
             val have = (current as Current.Loaded).version
