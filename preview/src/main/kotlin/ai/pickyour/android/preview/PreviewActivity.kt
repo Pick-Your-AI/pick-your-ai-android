@@ -219,6 +219,7 @@ class PreviewActivity : Activity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setText(savedInstanceState?.getString("title").orEmpty().take(120))
             setHint(R.string.title_hint)
+            minHeight = kotlin.math.ceil(48 * resources.displayMetrics.density.toDouble()).toInt()
         }
         titleLabel.labelFor = title.id
         content.addView(title)
@@ -376,6 +377,7 @@ class PreviewActivity : Activity() {
                 android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setHint(R.string.catalog_search_hint)
             setText(savedInstanceState?.getString("catalogQuery").orEmpty().take(PreviewCatalogQuery.MAX_LENGTH))
+            minHeight = kotlin.math.ceil(48 * resources.displayMetrics.density.toDouble()).toInt()
         }
         searchLabel.labelFor = catalogSearch.id
         content.addView(catalogSearch)
