@@ -25,12 +25,19 @@ internal object OutboxReconciler {
         val index = snapshot.records.indexOfFirst { it.operationId == response.operationId }
         if (index < 0) return Reconcile.Same(Reconciled.Unmatched)
         val record = snapshot.records[index]
+        // A send is stored before it is made. A head record still marked NOT_ATTEMPTED was sent without that, so no
+        // answer for it may resolve it, however well formed the answer is. A successor is OutOfOrder first.
+        val neverSent = record.state == OutboxState.PENDING && record.attemptStatus == AttemptStatus.NOT_ATTEMPTED &&
+            atHead(snapshot, record)
         return when (val outcome = response.outcome) {
             ResponseOutcome.TimedOut, ResponseOutcome.TransportFailure, ResponseOutcome.ServerError ->
                 Reconcile.Same(if (record.state == OutboxState.PENDING) Reconciled.StillPending(record) else Reconciled.DuplicateIgnored)
-            is ResponseOutcome.Acknowledged -> acknowledged(snapshot, index, record, outcome.serverRevision)
-            is ResponseOutcome.Conflict -> conflicted(snapshot, index, record, outcome.currentServerRevision)
-            is ResponseOutcome.Rejected -> rejected(snapshot, index, record)
+            is ResponseOutcome.Acknowledged ->
+                if (neverSent) Reconcile.Same(Reconciled.NeverSent) else acknowledged(snapshot, index, record, outcome.serverRevision)
+            is ResponseOutcome.Conflict ->
+                if (neverSent) Reconcile.Same(Reconciled.NeverSent) else conflicted(snapshot, index, record, outcome.currentServerRevision)
+            is ResponseOutcome.Rejected ->
+                if (neverSent) Reconcile.Same(Reconciled.NeverSent) else rejected(snapshot, index, record)
         }
     }
 

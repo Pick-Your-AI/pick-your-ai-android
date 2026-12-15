@@ -94,6 +94,8 @@ sealed interface Reconciled {
     data object OutOfOrder : Reconciled
     data object RevisionMismatch : Reconciled
     data object ConflictImplausible : Reconciled
+    /** The response names a record whose attempt was never stored: it is not applied and spends no receipt. */
+    data object NeverSent : Reconciled
     /** Not durably recorded; [reason] is null when the write may have become visible. Nothing is evaluated from it. */
     data class Unpersisted(val reason: OutboxStorageFailure?) : Reconciled
     data object Disabled : Reconciled

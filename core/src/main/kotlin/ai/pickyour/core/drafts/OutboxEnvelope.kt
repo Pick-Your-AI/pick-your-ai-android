@@ -112,6 +112,8 @@ internal object OutboxEnvelope {
         if ((r.kind == OutboxOperationKind.CREATE) != (r.expectedServerRevision == 0L)) return false
         if (r.attemptStatus == AttemptStatus.NOT_ATTEMPTED && r.attempts != 0) return false
         if (r.attemptStatus == AttemptStatus.SENT_UNCERTAIN && r.attempts == 0) return false
+        // A resolved record was answered, so its attempt was stored first.
+        if (r.state != OutboxState.PENDING && r.attemptStatus != AttemptStatus.SENT_UNCERTAIN) return false
         return when (r.state) {
             OutboxState.PENDING -> r.serverRevision == null && r.conflictReason == null &&
                 r.conflictServerRevision == null && r.receiptSeq == null
