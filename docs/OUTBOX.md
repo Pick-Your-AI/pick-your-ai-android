@@ -92,6 +92,11 @@ Numbers marked "measured" were printed by a test run in the contributor's pinned
   snapshots with the cache's existing current-value operation, which is not used here) or to choose other
   numbers is the maintainers' decision (open decision 7). This change does not discard anything and does
   not edit the cache.
+- The record cap is also a lifetime cap on builds. Only a synchronized record that is not its build's latest
+  acknowledgement is ever pruned, so once 64 builds each hold their latest acknowledgement, `enqueue` for a
+  new build is refused with `LIMIT_EXCEEDED` until a compaction exists (open decision 7). A build whose head is
+  in conflict accepts nothing new (`BLOCKED_BY_CONFLICT`), and its already queued successors, which can never
+  be sent, are left out of the room reserved for work still to finish.
 
 ## Open decisions (defaults are provisional)
 

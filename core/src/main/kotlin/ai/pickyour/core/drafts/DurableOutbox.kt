@@ -49,6 +49,9 @@ class DurableOutbox internal constructor(
             }
             val snapshot = loaded.snapshot
             snapshot.records.firstOrNull { same(it, request, sha) }?.let { return Enqueue.Existing(it) }
+            if (OutboxReconciler.head(snapshot, request.buildId)?.state == OutboxState.CONFLICT) {
+                return Enqueue.Invalid(EnqueueRefusal.BLOCKED_BY_CONFLICT)
+            }
             val predecessor = snapshot.records.lastOrNull { it.buildId == request.buildId }
             if (predecessor != null) {
                 if (request.expectedServerRevision != predecessor.expectedServerRevision + 1) {
@@ -88,7 +91,7 @@ class DurableOutbox internal constructor(
             is OutboxCapacity.Failed -> Enqueue.StorageFailed(capacity.reason)
             is OutboxCapacity.Free -> {
                 // This write, then one markAttempt and one resolving write for each pending record.
-                val needed = 1L + 2L * next.records.count { it.state == OutboxState.PENDING }
+                val needed = 1L + 2L * unresolved(next.records).size
                 if (capacity.writes < needed || capacity.bytes < needed * (size + OutboxLimits.ACK_MARGIN_BYTES)) {
                     Enqueue.Invalid(EnqueueRefusal.STORE_FULL)
                 } else null
@@ -150,6 +153,12 @@ class DurableOutbox internal constructor(
         return Attempt.StorageFailed(OutboxStorageFailure.BUSY)
     }
 
+    /** Pending records that can still be sent: a record behind its build's conflict never is, so it needs no room. */
+    private fun unresolved(records: List<OutboxRecord>): List<OutboxRecord> {
+        val held = records.filter { it.state == OutboxState.CONFLICT }.map { it.buildId }.toSet()
+        return records.filter { it.state == OutboxState.PENDING && it.buildId !in held }
+    }
+
     private sealed interface AttemptRoom {
         data object Enough : AttemptRoom
         data object Short : AttemptRoom
@@ -167,7 +176,7 @@ class DurableOutbox internal constructor(
             OutboxCapacity.Unbounded -> AttemptRoom.Enough
             is OutboxCapacity.Failed -> AttemptRoom.Failed(capacity.reason)
             is OutboxCapacity.Free -> {
-                val pending = next.records.filter { it.state == OutboxState.PENDING }
+                val pending = unresolved(next.records)
                 val needed = 1L + pending.size + pending.count { it.attemptStatus == AttemptStatus.NOT_ATTEMPTED }
                 if (capacity.writes < needed || capacity.bytes < needed * (size + OutboxLimits.ACK_MARGIN_BYTES)) AttemptRoom.Short
                 else AttemptRoom.Enough

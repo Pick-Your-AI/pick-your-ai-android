@@ -20,6 +20,8 @@ class EnqueueRequest(
 enum class EnqueueRefusal {
     BAD_LOCAL_REVISION, EXPECTED_REVISION, LIMIT_EXCEEDED, BAD_PAYLOAD, IDENTITY_MISMATCH, REVISION_MISMATCH,
     EXPECTED_NOT_CONSECUTIVE, LOCAL_REVISION_NOT_MONOTONIC, KEY_COLLISION, BAD_KEY,
+    /** The build's head is in conflict, so nothing behind it can be sent. */
+    BLOCKED_BY_CONFLICT,
     /** The store has no room for new work while keeping room to finish the work it already holds. Nothing is discarded. */
     STORE_FULL,
 }
