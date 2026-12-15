@@ -152,9 +152,10 @@ class UriFieldRule(
             // the address is read in decimal here. A label of any length is read: leading zeros
             // are stripped first, so 10.0.0.00001 is 10.0.0.1 and 0010.0.0.1 is 10.0.0.1.
             if (refusedLiteral(dotted.map { part -> paddedOctet(part, 10) ?: return true })) return true
-            // A label with a leading zero is also an octal octet to an old resolver, so the same
-            // host is asked the question twice: 012.0.0.1 is decimal 12.0.0.1 and octal 10.0.0.1,
-            // and 010.0.0.1 is decimal private-use and octal 8.0.0.1. Either reading refusing is
+            // A label with a leading zero is also an octal octet to an old resolver, so a host
+            // with one is read a second way, label by label (a label without a leading zero stays
+            // decimal): 012.0.0.1 is decimal 12.0.0.1 and octal 10.0.0.1. A reading that is not a
+            // number, such as an octal 8 or 9, is skipped. Either reading refusing is
             // enough, because a value is refused whenever one reader could reach a destination
             // this client refuses. Nothing accepted today becomes refused by a reading that agrees.
             if (dotted.any { part -> part.length > 1 && part[0] == '0' }) {

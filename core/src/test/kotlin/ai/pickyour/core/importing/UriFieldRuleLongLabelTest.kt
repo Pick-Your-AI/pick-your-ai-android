@@ -28,6 +28,10 @@ class UriFieldRuleLongLabelTest {
             "https://10.0.0.0009/",
             "https://10.0.0.000000000001/",
             "https://10.0.0.00001:8443/",
+            // More than three significant digits is out of range in any reading, so it is refused.
+            "https://1.2.3.0000001234/",
+            // Public in decimal (12.0.0.1); only the octal reading (10.0.0.1) is refused.
+            "https://012.0.0.0001/",
         ).forEach { raw ->
             assertEquals(UriRuleRejection.PROHIBITED_DESTINATION, reason(raw), raw)
         }
