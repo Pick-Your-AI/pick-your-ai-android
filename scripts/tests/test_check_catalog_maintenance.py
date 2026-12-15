@@ -148,7 +148,8 @@ class RedCaseTest(unittest.TestCase):
         # A runbook whose citations are all replaced still resolves nothing and
         # fails nothing; the floor is what turns that silence into a failure.
         text = _runbook_text(self.tmp)
-        broken = re.sub(r"[A-Za-z0-9_./-]+:\d+(?:-\d+)?", "source", text)
+        # Strip named and bare references alike, so no other check fires before the floor.
+        broken = check.REFERENCE_PATTERN.sub("source", text)
         self.assertLess(len(broken), len(text), "break did not apply")
         self._write(broken)
         check.check_runbook_citations(ROOT, text)          # green: the real runbook
@@ -199,6 +200,16 @@ class RedCaseTest(unittest.TestCase):
         self.assertNotEqual(text, broken, "break did not apply")
         self._write(broken)
         with self.assertRaises(check.RunbookCheckFailure):
+            check.check_runbook_citations(self.tmp, broken)
+
+    def test_b14_runbook_one_named_citation_short_of_the_floor_is_caught(self):
+        # Dropping exactly one counted citation (a line number, not the file name) must fall
+        # below MIN_CITATIONS; nothing else in the runbook changes.
+        text = _runbook_text(self.tmp)
+        broken = text.replace("modules.toml:39", "modules.toml", 1)
+        self.assertNotEqual(text, broken, "break did not apply")
+        self._write(broken)
+        with self.assertRaisesRegex(check.RunbookCheckFailure, "expected at least"):
             check.check_runbook_citations(self.tmp, broken)
 
 
