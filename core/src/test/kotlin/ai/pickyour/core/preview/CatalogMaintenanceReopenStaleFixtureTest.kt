@@ -10,10 +10,9 @@ import java.nio.file.Path
 import java.util.concurrent.Executor
 
 /**
- * Stale report, report side. Issue #55 catalog maintenance: once a draft has a successful
- * report and a new analysis is dispatched for changed inputs (for example a newer price
- * snapshot), the last successful report must stay explicitly stale (never silently presented
- * as current). This fixture does not reopen the draft; it holds the dispatch-after-report case. Through PreviewDraftAnalysis.snapshot() the stale
+ * Reopen keeps history, report side. Issue #55 catalog maintenance: when a draft
+ * is reopened and a new analysis is dispatched, the last successful report must stay explicitly
+ * stale (never silently presented as current). Through PreviewDraftAnalysis.snapshot() the stale
  * report is the last successful report while it is not the current result (PreviewDraftAnalysis.kt:95-96).
  * The harness mirrors PreviewDraftAnalysisTest's proven construction. No production code is changed.
  */
@@ -39,7 +38,7 @@ class CatalogMaintenanceReopenStaleFixtureTest {
         val delivery = Queue()
         val calls = mutableListOf<Call>()
         val session = PreviewDraftAnalysis(persistence, worker, delivery, PreviewAnalysisEvaluator<String> { request, complete ->
-            calls.add(Call(request, complete))
+            Call(request, complete).also(calls::add)
             PreviewAnalysisCancellation { }
         })
         fun seed(title: String = "saved"): PreviewStoredDraft =
@@ -68,8 +67,10 @@ class CatalogMaintenanceReopenStaleFixtureTest {
         val staleReport = h.current()
         // While it is the current result, it is not stale.
         assertNull(h.session.snapshot().stale)
-        // A new analysis with changed inputs is dispatched; the previous report is now explicitly stale.
-        h.analyze(binding, inputs.copy(resourceEvidence = "estimator-v1:artifact-a"))
+        // Reopen the same draft: a fresh load of the saved record, then a new analysis with changed inputs.
+        val reopened = h.open()
+        h.analyze(reopened, inputs.copy(resourceEvidence = "estimator-v1:artifact-a"))
         assertSame(staleReport, h.session.snapshot().stale)
+        assertFalse(h.session.snapshot().evaluation is PreviewAnalysisEvaluation.Current, "the old result is no longer current")
     }
 }
