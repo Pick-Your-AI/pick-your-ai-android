@@ -38,8 +38,9 @@ class FileOutboxStore internal constructor(
     internal constructor(directory: Path, retention: CacheRetentionLimits) :
         this(directory, { VerifiedArtifactCache(it, OutboxLimits.MAX_SNAPSHOT_BYTES, retention) },
             { path -> FileChannel.open(path, READ).use { it.force(true) } }, retention)
-    internal constructor(directory: Path, cacheFactory: (Path) -> VerifiedArtifactCache) :
-        this(directory, cacheFactory, { path -> FileChannel.open(path, READ).use { it.force(true) } }, RETENTION)
+    /** The factory is handed the same limits [capacity] counts with, so the two cannot disagree. */
+    internal constructor(directory: Path, retention: CacheRetentionLimits, cacheFactory: (Path, CacheRetentionLimits) -> VerifiedArtifactCache) :
+        this(directory, { cacheFactory(it, retention) }, { path -> FileChannel.open(path, READ).use { it.force(true) } }, retention)
 
     private val root: Path
     private val store: Path
@@ -153,6 +154,7 @@ class FileOutboxStore internal constructor(
                 lock.use { action() }
             }
         } catch (_: IOException) { return failed(OutboxStorageFailure.IO_FAILURE) }
+        catch (_: IllegalArgumentException) { return failed(OutboxStorageFailure.CORRUPT) }
         finally { synchronized(activeRoots) { activeRoots.remove(root) } }
     }
 

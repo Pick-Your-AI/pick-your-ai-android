@@ -29,11 +29,12 @@ class DurableOutbox internal constructor(
     private val keys: () -> String,
     private val snapshotCeiling: Int,
 ) {
-    constructor(
-        store: OutboxStore,
-        mode: RemoteWrites = RemoteWrites.DISABLED,
-        keys: () -> String = { "op-" + UUID.randomUUID() },
-    ) : this(store, mode, keys, OutboxLimits.MAX_SNAPSHOT_BYTES)
+    constructor(store: OutboxStore, mode: RemoteWrites = RemoteWrites.DISABLED) :
+        this(store, mode, { "op-" + UUID.randomUUID() }, OutboxLimits.MAX_SNAPSHOT_BYTES)
+
+    /** A fixed key supplier, for tests only. */
+    internal constructor(store: OutboxStore, mode: RemoteWrites, keys: () -> String) :
+        this(store, mode, keys, OutboxLimits.MAX_SNAPSHOT_BYTES)
 
     private val decoder = FrozenBuildSnapshotDecoder()
 

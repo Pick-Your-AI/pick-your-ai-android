@@ -33,7 +33,7 @@ class FileOutboxStoreTest {
 
     private fun crashAt(point: CacheWritePoint, expectNew: Boolean) {
         var armed = false
-        val faulty = FileOutboxStore(root) { directory ->
+        val faulty = FileOutboxStore(root, FileOutboxStore.RETENTION) { directory, _ ->
             VerifiedArtifactCache(directory, OutboxLimits.MAX_SNAPSHOT_BYTES) {
                 if (armed && it == point) throw IOException("injected $it")
             }

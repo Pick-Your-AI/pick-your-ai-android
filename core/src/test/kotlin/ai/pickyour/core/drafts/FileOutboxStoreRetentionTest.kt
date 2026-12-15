@@ -21,8 +21,8 @@ class FileOutboxStoreRetentionTest {
         val one = snapshot(record(id = "op-1"))
         val two = snapshot(record(id = "op-1"), record(id = "op-2", local = 2, expected = 2))
         val three = snapshot(record(id = "op-1"), record(id = "op-2", local = 2, expected = 2), record(id = "op-3", local = 3, expected = 3))
-        val store = FileOutboxStore(root) { directory ->
-            VerifiedArtifactCache(directory, OutboxLimits.MAX_SNAPSHOT_BYTES, CacheRetentionLimits(maxArtifacts = 2, maxRetainedBytes = 1L shl 20))
+        val store = FileOutboxStore(root, CacheRetentionLimits(maxArtifacts = 2, maxRetainedBytes = 1L shl 20)) { directory, retention ->
+            VerifiedArtifactCache(directory, OutboxLimits.MAX_SNAPSHOT_BYTES, retention)
         }
         val v1 = (store.write(null, one) as OutboxWrite.Written).version
         val v2 = (store.write(v1, two) as OutboxWrite.Written).version

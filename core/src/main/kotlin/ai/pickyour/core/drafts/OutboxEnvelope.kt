@@ -112,7 +112,9 @@ internal object OutboxEnvelope {
 
     private fun record(node: JsonNode): OutboxRecord {
         fields(node, RECORD_KEYS)
-        val payload = try { Base64.getDecoder().decode(text(node["payload"])) } catch (_: IllegalArgumentException) { bad() }
+        val encodedPayload = text(node["payload"])
+        val payload = try { Base64.getDecoder().decode(encodedPayload) } catch (_: IllegalArgumentException) { bad() }
+        if (Base64.getEncoder().encodeToString(payload) != encodedPayload) bad()
         if (payload.size > OutboxLimits.MAX_PAYLOAD_BYTES) throw OutboxEnvelopeFailure(OutboxStorageFailure.LIMIT_EXCEEDED)
         val record = OutboxRecord(
             operationId = text(node["operation_id"]), buildId = text(node["build_id"]),

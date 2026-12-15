@@ -76,7 +76,7 @@ class OutboxCrashBoundaryTest {
     }
 
     private fun applyWithWriteFailure(reply: OutboxResponse, point: CacheWritePoint): Reconciled {
-        val store = FileOutboxStore(root) { directory ->
+        val store = FileOutboxStore(root, FileOutboxStore.RETENTION) { directory, _ ->
             VerifiedArtifactCache(directory, OutboxLimits.MAX_SNAPSHOT_BYTES) {
                 if (it == point) throw IOException("injected $it")
             }
