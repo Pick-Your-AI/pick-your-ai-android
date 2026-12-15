@@ -33,7 +33,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Simulated Activity with an inset-clipped viewport; no installed-device or production-outcome claim. */
+/**
+ * Simulated Activity with an inset-clipped viewport; no installed-device or production-outcome claim.
+ *
+ * A click is checked to move focus, and the destination is then scrolled into view by the test. The click alone
+ * does not do that here: ScrollView's own scroll-to-child ignores the inset padding, and with the manual scroll
+ * removed the workload field stayed wholly behind the 340 px bottom inset. That click-scroll gap is not pinned by
+ * these rows.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -57,12 +64,12 @@ class SummaryActionReachabilityActivityTest {
     }
 
     @Test @Config(qualifiers = "w360dp-h800dp")
-    fun compactWindowKeepsSummaryActionsAndDestinationsReachableAtStandardFontWithOccludingInsets() {
+    fun compactWindowKeepsSummaryActionsFocusedAndReachableByScrollingAtStandardFontWithOccludingInsets() {
         assertActionRows(1f, false)
     }
 
     @Test @Config(qualifiers = "w360dp-h800dp")
-    fun compactWindowKeepsSummaryActionsAndDestinationsReachableAtLargeFontWithOccludingInsets() {
+    fun compactWindowKeepsSummaryActionsFocusedAndReachableByScrollingAtLargeFontWithOccludingInsets() {
         assertActionRows(2f, false)
     }
 
@@ -171,7 +178,9 @@ class SummaryActionReachabilityActivityTest {
                 idle()
                 assertFullyInside(clipped, viewport, components, fontScale, insets, density,
                     "The saved-components action")
+                ShadowAlertDialog.reset()
                 components.performClick()
+                assertTrue("The manage dialog must open on this pass", dialog().isShowing)
                 assertEquals(activity.getString(R.string.component_manage),
                     shadowOf(dialog()).title.toString())
                 dialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
@@ -239,7 +248,11 @@ class SummaryActionReachabilityActivityTest {
     private fun assertFullyInside(clipped: Rect, viewport: ScrollView, view: View, fontScale: Float,
             insets: Rect, density: Float, what: String) {
         val rect = Rect()
-        assertTrue(view.getGlobalVisibleRect(rect))
+        assertTrue("$what has no size", view.width > 0 && view.height > 0)
+        assertTrue("$what is not visible", view.getGlobalVisibleRect(rect))
+        // getGlobalVisibleRect already intersects with the padded viewport, so containment alone passes a sliver.
+        assertEquals("$what must be wholly visible: width", view.width, rect.width())
+        assertEquals("$what must be wholly visible: height", view.height, rect.height())
         assertTrue("$what is not reachable by scrolling at density $density with font scale $fontScale; " +
             "inset $insets, view rect $rect, clipped viewport rect $clipped, view top ${view.top}, " +
             "view height ${view.height}, viewport height ${viewport.height}, " +

@@ -159,7 +159,11 @@ class SummaryInspectorReachabilityActivityTest {
     private fun assertFullyInside(clipped: Rect, viewport: ScrollView, view: View, fontScale: Float,
             insets: Rect, density: Float, what: String) {
         val rect = Rect()
-        assertTrue(view.getGlobalVisibleRect(rect))
+        assertTrue("$what has no size", view.width > 0 && view.height > 0)
+        assertTrue("$what is not visible", view.getGlobalVisibleRect(rect))
+        // getGlobalVisibleRect already intersects with the padded viewport, so containment alone passes a sliver.
+        assertEquals("$what must be wholly visible: width", view.width, rect.width())
+        assertEquals("$what must be wholly visible: height", view.height, rect.height())
         assertTrue("$what is not reachable by scrolling at density $density with font scale $fontScale; " +
             "inset $insets, view rect $rect, clipped viewport rect $clipped, view top ${view.top}, " +
             "view height ${view.height}, viewport height ${viewport.height}, " +
