@@ -43,13 +43,13 @@ class OutboxEnvelopeTest {
 
     @Test fun `every field of a record survives a new store instance`() {
         val records = listOf(
-            record(id = "op-a", local = 7, expected = 3, attempts = 2),
-            record(id = "op-b", local = 9, expected = 1, attempts = 1, state = OutboxState.SYNCHRONIZED, serverRevision = 2, receiptSeq = 1),
-            record(id = "op-c", local = 4, expected = 5, attempts = 1, state = OutboxState.CONFLICT,
+            record(id = "op-a", build = "build-a", local = 7, expected = 3, attempts = 2),
+            record(id = "op-b", build = "build-b", local = 9, expected = 1, attempts = 1, state = OutboxState.SYNCHRONIZED, serverRevision = 2, receiptSeq = 1),
+            record(id = "op-c", build = "build-c", local = 4, expected = 5, attempts = 1, state = OutboxState.CONFLICT,
                 conflictReason = ConflictReason.REVISION_CONFLICT, conflictServerRevision = 8, receiptSeq = 2),
-            record(id = "op-d", local = 2, expected = 2, attempts = 3, state = OutboxState.CONFLICT,
+            record(id = "op-d", build = "build-d", local = 2, expected = 2, attempts = 3, state = OutboxState.CONFLICT,
                 conflictReason = ConflictReason.REJECTED_INVALID, receiptSeq = 3),
-            record(id = "op-e", kind = OutboxOperationKind.CREATE, local = 0, expected = 0, payload = bytes("{\"create\":true}")),
+            record(id = "op-e", build = "build-e", kind = OutboxOperationKind.CREATE, local = 0, expected = 0, payload = bytes("{\"create\":true}")),
         )
         val written = snapshot(*records.toTypedArray(), next = 4)
         val result = FileOutboxStore(root).write(null, written)
@@ -150,16 +150,16 @@ class OutboxEnvelopeTest {
 
     @Test fun `duplicate keys, receipt numbers and too many records are refused`() {
         fun synced(id: String, receipt: Long) =
-            record(id = id, state = OutboxState.SYNCHRONIZED, attempts = 1, serverRevision = 2, receiptSeq = receipt)
+            record(id = id, build = id, state = OutboxState.SYNCHRONIZED, attempts = 1, serverRevision = 2, receiptSeq = receipt)
         fun refused(label: String, snapshot: OutboxSnapshot) =
             assertEquals(OutboxStorageFailure.CORRUPT, reason { OutboxEnvelope.decode(OutboxEnvelope.encode(snapshot)) }, label)
         refused("same operation id twice", OutboxSnapshot(listOf(record(id = "a"), record(id = "a")), 1))
         refused("receipt equal to the next number", OutboxSnapshot(listOf(synced("a", 5)), 5))
         refused("receipt above the next number", OutboxSnapshot(listOf(synced("a", 6)), 5))
         refused("same receipt twice", OutboxSnapshot(listOf(synced("a", 1), synced("b", 1)), 9))
-        val atLimit = (1..OutboxLimits.MAX_RECORDS).map { record(id = "op-$it") }
+        val atLimit = (1..OutboxLimits.MAX_RECORDS).map { record(id = "op-$it", build = "build-$it") }
         assertEquals(OutboxLimits.MAX_RECORDS, OutboxEnvelope.decode(OutboxEnvelope.encode(OutboxSnapshot(atLimit, 1))).records.size)
-        refused("one record past the limit", OutboxSnapshot(atLimit + record(id = "op-over"), 1))
+        refused("one record past the limit", OutboxSnapshot(atLimit + record(id = "op-over", build = "build-over"), 1))
         assertEquals(1, OutboxEnvelope.decode(OutboxEnvelope.encode(OutboxSnapshot(listOf(synced("a", 5)), 6))).records.size)
     }
 }

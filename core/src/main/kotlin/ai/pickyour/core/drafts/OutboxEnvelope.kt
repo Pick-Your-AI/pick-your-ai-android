@@ -80,7 +80,34 @@ internal object OutboxEnvelope {
         if (records.map { it.operationId }.toSet().size != records.size) bad()
         val receipts = records.mapNotNull { it.receiptSeq }
         if (receipts.toSet().size != receipts.size || receipts.any { it >= next }) bad()
+        if (!chainsConsistent(records)) bad()
         return OutboxSnapshot(records, next)
+    }
+
+    /**
+     * Each build's records, in stored order, must be a chain enqueue and apply could have produced: consecutive
+     * expected revisions, increasing local revisions and receipts, SYNCHRONIZED records first, then at most one
+     * CONFLICT, then PENDING ones, and a revision conflict that names a newer revision. Pruning removes only a
+     * prefix of a chain, so none of this depends on the first record's position.
+     */
+    private fun chainsConsistent(records: List<OutboxRecord>): Boolean = records.groupBy { it.buildId }.values.all { chain ->
+        var lastReceipt = 0L
+        chain.indices.all { i ->
+            val r = chain[i]
+            val before = chain.getOrNull(i - 1)
+            val receiptOk = r.receiptSeq == null || r.receiptSeq > lastReceipt
+            r.receiptSeq?.let { lastReceipt = it }
+            val rankOk = before == null || rank(r) >= rank(before) && !(r.state == OutboxState.CONFLICT && before.state == OutboxState.CONFLICT)
+            val stepOk = before == null || (r.expectedServerRevision == before.expectedServerRevision + 1 && r.localRevision > before.localRevision)
+            val conflictOk = r.conflictReason != ConflictReason.REVISION_CONFLICT || r.conflictServerRevision!! > r.expectedServerRevision
+            receiptOk && rankOk && stepOk && conflictOk
+        }
+    }
+
+    private fun rank(r: OutboxRecord) = when (r.state) {
+        OutboxState.SYNCHRONIZED -> 0
+        OutboxState.CONFLICT -> 1
+        OutboxState.PENDING -> 2
     }
 
     private fun record(node: JsonNode): OutboxRecord {
