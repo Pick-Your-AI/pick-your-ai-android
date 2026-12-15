@@ -26,14 +26,14 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNBOOK = ROOT / "docs" / "CATALOG_MAINTENANCE_RUNBOOK.md"
 
 # The baseline commit every citation is measured at.
-BASELINE = "c9b87f94651cd79854bf2ea5f6972effcd68a301"
+BASELINE = "3d04c93056d2a7db6e5ea119f97dc8f26fee01d6"
 
-# The runbook carries exactly 26 distinct approved file:line pairs (measured at c9b87f94,
+# The runbook carries exactly 25 distinct approved file:line pairs (measured at 3d04c930,
 # enumerated by the checker's own citation scan: no repeats, no skips, nothing outside the
 # approved set). The floor is that exact count, so losing even one citation drops below it
 # and fails; a runbook that lost all its citations would otherwise pass silently because
 # nothing resolves and nothing fails.
-MIN_CITATIONS = 26
+MIN_CITATIONS = 25
 
 # label-with-value rows: (file, line, label, value). The cited source line must contain the
 # label bound to the value (label\s*=\s*value with a digit/underscore boundary), so a wrong
@@ -65,7 +65,7 @@ QUALITATIVE_ROWS = [
     ("docs/ANDROID_PREVIEW.md", 227, "retractions, supersession and change notification"),
     ("docs/CONTRACT_ADOPTION.md", 3, "43-file"),
     ("docs/security/DATA_INVENTORY_AND_THREAT_MODEL.md", 43, "Operational metadata: audit"),
-    ("docs/SECURITY_RESPONSE.md", 62, "audit records"),
+    ("docs/SECURITY_RESPONSE.md", 64, "audit records"),
 ]
 
 # Files the runbook may cite (approved set). A citation to any other file fails.
@@ -117,6 +117,14 @@ ABSENCE_SECTIONS = ["## 4. Retraction", "## 6. Audit"]
 OWNER_QUESTIONS = ["Q1", "Q2", "Q3", "Q4"]
 
 CITATION_PATTERN = re.compile(r"([A-Za-z0-9_./-]+):(\d+)")
+
+# Every line reference in the runbook, including the end of a range (file.kt:84-88) and a bare
+# reference that continues the file named just before it (file.kt:62 and :103).
+REFERENCE_PATTERN = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]*):(\d+)(?:-(\d+))?")
+
+# A reference whose name ends in one of these is a file citation and must resolve to the
+# approved set; anything else (a bare word before a colon) is not a citation.
+FILE_SUFFIXES = (".kt", ".kts", ".java", ".md", ".toml", ".py", ".json", ".yml", ".yaml", ".xml", ".gradle")
 
 
 class RunbookCheckFailure(RuntimeError):
@@ -187,23 +195,36 @@ def check_qualitative(root: Path, rows=None) -> int:
 
 
 def check_runbook_citations(root: Path, text: str) -> int:
-    """Every file:line the runbook cites must resolve and be in the approved set."""
-    n = 0
+    """Every file:line the runbook cites must resolve and be in the approved set.
+
+    Both ends of a range are resolved, and a bare ':N' is resolved against the file named just
+    before it. The floor counts distinct named (file, start line) pairs.
+    """
     cited = set()
-    for match in CITATION_PATTERN.finditer(text):
-        rel, lineno = match.group(1), int(match.group(2))
-        cited.add((rel, lineno))
-    for rel, lineno in sorted(cited):
-        if rel in SHORT_NAME_MAP:
+    last = None
+    for match in REFERENCE_PATTERN.finditer(text):
+        rel, start, end = match.group(1), int(match.group(2)), match.group(3)
+        if rel == "":
+            if last is None:
+                raise RunbookCheckFailure(f"bare line reference :{start} names no file before it")
+            resolved = last
+        elif rel in SHORT_NAME_MAP:
             resolved = SHORT_NAME_MAP[rel]
-        elif rel.startswith(("core/", "preview/", "docs/", "scripts/", "contracts/")):
+        elif rel.startswith(("core/", "preview/", "docs/", "scripts/", "contracts/")) or rel.endswith(FILE_SUFFIXES):
             resolved = rel
         else:
-            continue  # bare reference, not a repo citation
+            continue  # a word before a colon, not a file citation
         if resolved not in APPROVED_FILES:
             raise RunbookCheckFailure(f"runbook cites a file outside the approved set: {rel}")
-        _read_line(root, resolved, lineno)  # raises if absent/out of range
-        n += 1
+        _read_line(root, resolved, start)  # raises if absent/out of range
+        if end is not None:
+            if int(end) < start:
+                raise RunbookCheckFailure(f"runbook cites a reversed range: {match.group(0)}")
+            _read_line(root, resolved, int(end))
+        if rel:
+            cited.add((rel, start))
+            last = resolved
+    n = len(cited)
     if n < MIN_CITATIONS:
         raise RunbookCheckFailure(
             f"runbook cites {n} approved file:line references; expected at least {MIN_CITATIONS}")

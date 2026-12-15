@@ -44,7 +44,7 @@ class RealRunbookPassesTest(unittest.TestCase):
         total += check.check_absence_statements(_runbook_text(ROOT))
         total += check.check_owner_questions(_runbook_text(ROOT))
         # Exact count: a check that silently returns 0 cannot pass.
-        self.assertEqual(68, total)
+        self.assertEqual(67, total)
 
 
 class RedCaseTest(unittest.TestCase):
@@ -173,6 +173,33 @@ class RedCaseTest(unittest.TestCase):
         self._write(broken)
         with self.assertRaises(check.RunbookCheckFailure):
             check.check_owner_questions(broken)
+
+    def test_b11_citation_to_unapproved_file_outside_known_folders_is_caught(self):
+        # A file citation outside core/, preview/, docs/, scripts/ and contracts/ must still
+        # be checked against the approved set, not skipped.
+        text = _runbook_text(self.tmp)
+        broken = text + "\nSee README.md:1 for details.\n"
+        self._write(broken)
+        with self.assertRaises(check.RunbookCheckFailure):
+            check.check_runbook_citations(self.tmp, broken)
+
+    def test_b12_range_end_out_of_bounds_is_caught(self):
+        # The end of a cited range must resolve, not only its start.
+        text = _runbook_text(self.tmp)
+        broken = text.replace("EvidencePresentationPolicy.kt:46-51", "EvidencePresentationPolicy.kt:46-99999", 1)
+        self.assertNotEqual(text, broken, "break did not apply")
+        self._write(broken)
+        with self.assertRaises(check.RunbookCheckFailure):
+            check.check_runbook_citations(self.tmp, broken)
+
+    def test_b13_bare_reference_out_of_bounds_is_caught(self):
+        # A bare ':N' continues the file named before it and must resolve there.
+        text = _runbook_text(self.tmp)
+        broken = text.replace("VerifiedArtifactCache.kt:62 and :103", "VerifiedArtifactCache.kt:62 and :99999", 1)
+        self.assertNotEqual(text, broken, "break did not apply")
+        self._write(broken)
+        with self.assertRaises(check.RunbookCheckFailure):
+            check.check_runbook_citations(self.tmp, broken)
 
 
 if __name__ == "__main__":

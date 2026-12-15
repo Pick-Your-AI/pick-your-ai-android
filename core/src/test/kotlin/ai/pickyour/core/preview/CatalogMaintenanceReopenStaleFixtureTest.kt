@@ -10,9 +10,10 @@ import java.nio.file.Path
 import java.util.concurrent.Executor
 
 /**
- * Reopen keeps history, report side. Issue #55 catalog maintenance: when a draft
- * is reopened and a new analysis is dispatched, the last successful report must stay explicitly
- * stale (never silently presented as current). Through PreviewDraftAnalysis.snapshot() the stale
+ * Stale report, report side. Issue #55 catalog maintenance: once a draft has a successful
+ * report and a new analysis is dispatched for changed inputs (for example a newer price
+ * snapshot), the last successful report must stay explicitly stale (never silently presented
+ * as current). This fixture does not reopen the draft; it holds the dispatch-after-report case. Through PreviewDraftAnalysis.snapshot() the stale
  * report is the last successful report while it is not the current result (PreviewDraftAnalysis.kt:95-96).
  * The harness mirrors PreviewDraftAnalysisTest's proven construction. No production code is changed.
  */
@@ -38,7 +39,7 @@ class CatalogMaintenanceReopenStaleFixtureTest {
         val delivery = Queue()
         val calls = mutableListOf<Call>()
         val session = PreviewDraftAnalysis(persistence, worker, delivery, PreviewAnalysisEvaluator<String> { request, complete ->
-            val call = Call(request, complete).also(calls::add)
+            calls.add(Call(request, complete))
             PreviewAnalysisCancellation { }
         })
         fun seed(title: String = "saved"): PreviewStoredDraft =
