@@ -8,7 +8,7 @@ sealed interface IdempotencyOutcome {
     data object InvalidKey : IdempotencyOutcome                    // key or fingerprint blank
 }
 
-/** Identity-scoped idempotency: the key space is (verified subject, key); another subject's entry is never visible. */
+/** Identity-scoped idempotency: the key space is (verified subject, key); another subject's entry is never visible. Provisional and in memory only: produce() runs under one lock shared by every subject, so a producer must not block on another caller or call execute again, and the map has no size or time limit. Before this is wired, use a per-slot lock or in-flight marker and add a limit. */
 class IdempotencyBinding {
     private val results = HashMap<Pair<String, String>, Pair<String, String>>()
 

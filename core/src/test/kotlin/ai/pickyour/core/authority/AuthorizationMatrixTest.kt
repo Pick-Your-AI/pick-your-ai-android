@@ -58,7 +58,7 @@ class AuthorizationMatrixTest {
             is AuthorityVerification.Denied -> "denied ${result.reason}"
             is AuthorityVerification.Verified -> {
                 val authority = result.authority
-                val decisions = OperationClass.values().map { OwnershipDecision.decide(result, it, buildOwner) }
+                val decisions = OperationClass.entries.map { OwnershipDecision.decide(result, it, buildOwner) }
                 "verified ${authority.kind} ${authority.subject} ${authority.handle} " +
                     "${authority.scopes.sortedBy { it.name }} $decisions"
             }
@@ -80,7 +80,7 @@ class AuthorizationMatrixTest {
 
     @Test
     fun `public read is allowed whatever the denial reason of the authority`() {
-        for (reason in AuthorityDenial.values()) {
+        for (reason in AuthorityDenial.entries) {
             assertEquals(
                 AuthorizationDecision.Allowed,
                 decide(AuthorityVerification.Denied(reason), OperationClass.PUBLIC_READ, buildOwner),
@@ -155,7 +155,7 @@ class AuthorizationMatrixTest {
         )
         for (scopes in scopeSets) {
             for (subject in listOf(buildOwner, unrelated)) {
-                for (operation in OperationClass.values()) {
+                for (operation in OperationClass.entries) {
                     val guest = decide(verified(AuthorityKind.GUEST_CAPABILITY, subject, scopes), operation, buildOwner)
                     val account = decide(verified(AuthorityKind.ACCOUNT, subject, scopes), operation, buildOwner)
                     assertEquals(guest, account, "subject $subject scopes $scopes operation $operation")
@@ -228,17 +228,17 @@ class AuthorizationMatrixTest {
                 OperationClass.MUTATION to AuthorityScope.WRITE,
                 OperationClass.SHARE_MUTATION to AuthorityScope.SHARE,
             ),
-            OperationClass.values().map { it to it.requiredScope },
+            OperationClass.entries.map { it to it.requiredScope },
         )
     }
 
     @Test
     fun `only public read has no required scope and each private class needs its own scope`() {
-        assertEquals(4, OperationClass.values().size)
-        assertEquals(1, OperationClass.values().count { it.requiredScope == null })
-        val scopes = OperationClass.values().mapNotNull { it.requiredScope }
+        assertEquals(4, OperationClass.entries.size)
+        assertEquals(1, OperationClass.entries.count { it.requiredScope == null })
+        val scopes = OperationClass.entries.mapNotNull { it.requiredScope }
         assertEquals(scopes.size, scopes.toSet().size)
-        assertEquals(AuthorityPins.SCOPE_COUNT, AuthorityScope.values().size)
+        assertEquals(AuthorityPins.SCOPE_COUNT, AuthorityScope.entries.size)
         assertEquals(AuthorityPins.SCOPE_COUNT, scopes.size)
     }
 
@@ -248,7 +248,7 @@ class AuthorizationMatrixTest {
         val expired = verifier.verify(pa(expiresAt = now), now, emptySet())
         val scenarios = listOf(owner, anonymous(), expired, verified(AuthorityKind.GUEST_CAPABILITY, unrelated, emptySet()))
         for (scenario in scenarios) {
-            for (operation in OperationClass.values()) {
+            for (operation in OperationClass.entries) {
                 assertEquals(denied(AuthorityDenial.DISABLED), AuthorityPolicy.DISABLED.authorize(scenario, operation, buildOwner))
             }
         }
@@ -294,7 +294,7 @@ class AuthorizationMatrixTest {
     @Test
     fun `pin foreign object looks absent`() {
         val intruder = verified(AuthorityKind.GUEST_CAPABILITY, unrelated, setOf(AuthorityScope.READ, AuthorityScope.WRITE, AuthorityScope.SHARE))
-        val behaviour = OperationClass.values().all { operation ->
+        val behaviour = OperationClass.entries.all { operation ->
             decide(intruder, operation, buildOwner) == decide(intruder, operation, null)
         }
         assertEquals(AuthorityPins.FOREIGN_OBJECT_LOOKS_ABSENT, behaviour)
@@ -302,7 +302,7 @@ class AuthorizationMatrixTest {
 
     @Test
     fun `pin scope count`() {
-        val behaviour = AuthorityScope.values().size
+        val behaviour = AuthorityScope.entries.size
         assertEquals(AuthorityPins.SCOPE_COUNT, behaviour)
     }
 

@@ -57,7 +57,7 @@ description = "SDK-independent Kotlin core: contract adapters, domain state, ana
 owns = [
   "Frozen contract value adapters — see submodule contracts",
   "Evidence semantics and normalization: answered / unknown / not-applicable / not-selected, membership, placement, and answer-keyword rules",
-  "Evaluation and compatibility recomputation, drafts and snapshot projection, pricing, comparison, importing, invalidation, navigation, analysis",
+  "Evaluation and compatibility recomputation, drafts and snapshot projection, pricing, comparison, importing, invalidation, navigation, analysis, authority (provisional, disabled and unwired)",
   "JVM filesystem and cache adapters (not portable Swift/Dart implementations)",
 ]
 does_not_own = [
@@ -271,6 +271,8 @@ does_not_own = [
 invariants = [
   "DISABLED denies every operation, including public read",
   "A missing object and another caller's object give the same denial",
+  "No main source outside this package references it, and no main source calls AuthorityPolicy.enabledForTests(); AuthorityUnwiredTest enforces both",
+  "Kotlin internal is not a JVM boundary: internal declarations compile to public bytecode, so the boundary holds for Kotlin callers only",
 ]
 
 # ---------------------------------------------------------------------------

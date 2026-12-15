@@ -1,6 +1,6 @@
 package ai.pickyour.core.authority
 
-/** Decides an operation from verified authority and the stored owner. Seven rules, in order; the declared owner never grants access. */
+/** Decides an operation from verified authority and the stored owner. Seven rules, in order; the declared owner never grants access. Internal, so Kotlin callers outside :core reach it only through AuthorityPolicy; internal is public in JVM bytecode, so this holds for Kotlin callers only. */
 internal object OwnershipDecision {
     fun decide(
         authority: AuthorityVerification,

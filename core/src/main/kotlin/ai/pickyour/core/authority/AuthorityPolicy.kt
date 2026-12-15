@@ -14,6 +14,7 @@ class AuthorityPolicy private constructor(private val enabled: Boolean) {
 
     companion object {
         val DISABLED = AuthorityPolicy(false)
+        /** Test-only. Module-internal, so any :core file could call it; AuthorityUnwiredTest fails if a main source does. */
         internal fun enabledForTests() = AuthorityPolicy(true)
     }
 }

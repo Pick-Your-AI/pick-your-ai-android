@@ -20,7 +20,7 @@ class PresentedAuthority(
     override fun toString(): String = "PresentedAuthority"
 }
 
-/** Result of verification. The constructor is module-internal: that keeps the type out of other Gradle modules, but any file inside :core can still call it, so within the module only the verifier constructs one, by discipline rather than by the compiler. toString redacted. Copies scopes defensively (unmodifiable). */
+/** Result of verification. The constructor is module-internal: that keeps Kotlin callers in other Gradle modules out, but any file inside :core can still call it, and internal compiles to public JVM bytecode, so Java callers are not kept out. Within the module only the verifier constructs one, by discipline rather than by the compiler. Holds no validity window: it does not go stale when the presentation expires or is revoked, so callers re-verify on every request. toString redacted. Copies scopes defensively (unmodifiable). */
 class VerifiedAuthority internal constructor(val kind: AuthorityKind, val subject: String?, val handle: String?, scopes: Set<AuthorityScope>) {
     val scopes: Set<AuthorityScope> = Collections.unmodifiableSet(scopes.toSet())
     override fun toString(): String = "VerifiedAuthority([redacted])"
