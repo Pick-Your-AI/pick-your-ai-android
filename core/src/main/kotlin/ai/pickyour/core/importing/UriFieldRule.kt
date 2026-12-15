@@ -147,19 +147,20 @@ class UriFieldRule(
         // The brackets of a literal are decoration: the text of it decides, wherever it came from.
         val bare = named.lowercase(Locale.ROOT).removeSurrounding("[", "]")
         val dotted = bare.split('.')
-        if (dotted.size == 4 && dotted.all { part ->
-                part.isNotEmpty() && part.length <= 3 && part.all { char -> char in '0'..'9' }
-            }) {
+        if (dotted.size == 4 && dotted.all { part -> part.isNotEmpty() && part.all { char -> char in '0'..'9' } }) {
             // Four all-digit labels is a broken literal address, never a name a person means, and
-            // the address is read in decimal here.
-            if (refusedLiteral(dotted.map { part -> part.toInt() })) return true
+            // the address is read in decimal here. A label of any length is read: leading zeros
+            // are stripped first, so 10.0.0.00001 is 10.0.0.1 and 0010.0.0.1 is 10.0.0.1.
+            if (refusedLiteral(dotted.map { part -> paddedOctet(part, 10) ?: return true })) return true
             // A label with a leading zero is also an octal octet to an old resolver, so the same
             // host is asked the question twice: 012.0.0.1 is decimal 12.0.0.1 and octal 10.0.0.1,
             // and 010.0.0.1 is decimal private-use and octal 8.0.0.1. Either reading refusing is
             // enough, because a value is refused whenever one reader could reach a destination
             // this client refuses. Nothing accepted today becomes refused by a reading that agrees.
             if (dotted.any { part -> part.length > 1 && part[0] == '0' }) {
-                val octal = dotted.map { part -> literalOctet(part) }
+                val octal = dotted.map { part ->
+                    paddedOctet(part, if (part.length > 1 && part[0] == '0') 8 else 10)
+                }
                 if (octal.all { value -> value != null } && refusedLiteral(octal.filterNotNull())) {
                     return true
                 }
@@ -362,6 +363,19 @@ class UriFieldRule(
             else -> return null
         }
         return padded.joinToString(".")
+    }
+
+    /**
+     * The octet one all-digit label spells in [radix] once its leading zeros are stripped, so a
+     * zero-padded label is read as the number it spells. A label that spells more than three
+     * digits is out of range and answers 256, which every caller refuses; a digit the radix does
+     * not have (a 9 in octal) answers null, because that reading is not a number.
+     */
+    private fun paddedOctet(part: String, radix: Int): Int? {
+        val digits = part.trimStart('0')
+        if (digits.isEmpty()) return 0
+        if (digits.length > 3) return 256
+        return digits.toIntOrNull(radix)
     }
 
     /** The octet one dotted label spells in decimal, octal or hexadecimal, or null for a name. */
