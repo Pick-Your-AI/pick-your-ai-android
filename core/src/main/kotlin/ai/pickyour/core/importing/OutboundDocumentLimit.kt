@@ -1,7 +1,5 @@
 package ai.pickyour.core.importing
 
-import java.nio.charset.StandardCharsets
-
 /**
  * Why a document was refused before it was sent. A reason names the budget that was exceeded and
  * never carries the document, so a refusal cannot disclose what the document held.
@@ -58,8 +56,10 @@ class OutboundDocumentLimit(
      */
     fun check(body: String, values: List<String>, depth: Int): OutboundDecision {
         // The byte budget is decided from the caller's own text before any item is counted or any
-        // value is walked, so an oversized document never costs the caller a full item walk.
-        if (body.toByteArray(StandardCharsets.UTF_8).size > maxBytes) return refuse(OutboundRefusal.TOO_MANY_BYTES)
+        // value is walked, so an oversized document never costs the caller a full item walk. The
+        // bytes are counted while the text is walked and the walk stops past the budget, so no
+        // encoded copy of an oversized body is ever allocated.
+        if (utf8SizeExceeds(body, maxBytes)) return refuse(OutboundRefusal.TOO_MANY_BYTES)
         if (values.size > maxItems) return refuse(OutboundRefusal.TOO_MANY_ITEMS)
         for (value in values) {
             if (value.length > maxStringLength) return refuse(OutboundRefusal.TOO_LONG_STRING)
@@ -82,4 +82,32 @@ class OutboundDocumentLimit(
         /** The same nesting budget the repository's bounded reader already applies on the way in. */
         const val MAX_DEPTH = 32
     }
+}
+
+/**
+ * Whether [text] encodes to more than [maxBytes] UTF-8 bytes, decided without encoding it: the walk
+ * adds each character's encoded size and returns at the first byte past the budget. A surrogate
+ * pair is one four-byte character; a lone surrogate counts one byte, because the platform encoder
+ * writes a replacement mark for it, so this count agrees with the encoded size on every string.
+ */
+internal fun utf8SizeExceeds(text: CharSequence, maxBytes: Int): Boolean {
+    var bytes = 0L
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        val size = when {
+            c.code < 0x80 -> 1
+            c.code < 0x800 -> 2
+            Character.isHighSurrogate(c) && i + 1 < text.length && Character.isLowSurrogate(text[i + 1]) -> {
+                i++
+                4
+            }
+            Character.isSurrogate(c) -> 1
+            else -> 3
+        }
+        bytes += size
+        if (bytes > maxBytes) return true
+        i++
+    }
+    return false
 }
