@@ -1,5 +1,7 @@
 # Android help and public reports
 
+**Branded copies:** [PDF, Word and web page](https://github.com/Pick-Your-AI/Knowledge-Base/tree/main/documents/product-information/android-support)
+
 This is a guest-local Android planning preview. The bundled examples are
 synthetic; they do not establish real compatibility, price, capacity or quality.
 The phone is the planning client, and the preview does not run your AI stack.
