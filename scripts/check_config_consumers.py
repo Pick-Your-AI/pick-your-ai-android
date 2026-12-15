@@ -14,9 +14,10 @@ website's brand tokens is recorded in docs/decisions/0016 and checked at review;
 this script does not check it.
 
 RULE 1 - EVERY VALUE NAMES ITS CONSUMER:
-every <color>, <dimen>, <string>, <style> or <item> item under
-config/src/main/res/**/values*/ carries at least one consumer comment line
-directly above it, written
+every <bool>, <integer>, <color>, <dimen>, <string>, <style>, <item>,
+<drawable>, <plurals>, <fraction>, <array>, <string-array> or
+<integer-array> item under config/src/main/res/**/values*/ carries at least
+one consumer comment line directly above it, written
 
     <!-- consumer: <repo-relative path>#<anchor> -->
 
@@ -48,8 +49,7 @@ from pathlib import Path
 DEFAULT_TREE = Path(__file__).resolve().parents[1]
 MODULE_RES = "config/src/main/res"
 CONSUMER_RE = re.compile(r"<!--\s*consumer:\s*(\S+)#(\S+)\s*-->")
-ITEM_RE = re.compile(r"(?:^|<resources>)\s*<(bool|integer|color|dimen|string|style|item)\b")
-ITEM_ANY_RE = re.compile(r"<(bool|integer|color|dimen|string|style|item)\b")  # a value tag anywhere on the line
+ITEM_ANY_RE = re.compile(r"<(bool|integer|color|dimen|string|style|item|drawable|plurals|fraction|array|string-array|integer-array)\b")  # a value tag anywhere on the line
 VALUE_DIR_RE = re.compile(r"^values(-[a-zA-Z0-9]+)?$")
 ALLOWED_OUTSIDE_RES = {
     "build.gradle.kts",
@@ -105,7 +105,7 @@ def failures(tree: Path) -> list[str]:
                     f"(RULE 1)"
                 )
                 continue
-            if ITEM_RE.match(line):
+            if ITEM_ANY_RE.search(line):
                 if not pending:
                     name = "?"
                     nm = re.search(r'name="([^"]+)"', line)

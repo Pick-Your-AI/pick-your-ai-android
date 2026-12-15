@@ -83,6 +83,30 @@ INTEGER_NO_CONSUMER = """<resources>
 </resources>
 """
 
+ATTRIBUTE_OPENING_NO_CONSUMER = """<resources xmlns:tools="http://schemas.android.com/tools"><color name="pyai_color_bg">#f4f8f7</color>
+</resources>
+"""
+
+PROLOG_LINE_NO_CONSUMER = """<?xml version="1.0" encoding="utf-8"?><resources><color name="pyai_color_bg">#f4f8f7</color>
+</resources>
+"""
+
+DRAWABLE_NO_CONSUMER = """<resources>
+    <drawable name="pyai_color_drawable">#ff0000</drawable>
+</resources>
+"""
+
+PLURALS_NO_CONSUMER = """<resources>
+    <plurals name="pyai_plurals_count">
+    </plurals>
+</resources>
+"""
+
+FRACTION_NO_CONSUMER = """<resources>
+    <fraction name="pyai_fraction_ratio">0.5</fraction>
+</resources>
+"""
+
 
 class ConfigConsumerCheckTest(unittest.TestCase):
     def make_config(self, colors: str, extra_files: list[str] | None = None) -> Path:
@@ -279,6 +303,51 @@ class ConfigConsumerCheckTest(unittest.TestCase):
     def test_real_tree_config_module_is_clean(self) -> None:
         r = self.run_checker(REPO_ROOT)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_color_on_attribute_bearing_opening_line_without_consumer_fails(self) -> None:
+        """A color on an attribute-bearing opening line without a consumer must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/colors.xml", ATTRIBUTE_OPENING_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "color on attribute-bearing opening line must be red")
+        self.assertIn("pyai_color_bg", r.stdout, r.stdout)
+
+    def test_color_after_xml_prolog_without_consumer_fails(self) -> None:
+        """A color after an XML prolog on the same line without a consumer must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/colors.xml", PROLOG_LINE_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "color after xml prolog without consumer must be red")
+        self.assertIn("pyai_color_bg", r.stdout, r.stdout)
+
+    def test_drawable_value_without_consumer_fails(self) -> None:
+        """A drawable color value without a consumer comment must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/colors.xml", DRAWABLE_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "drawable color value without consumer must be red")
+        self.assertIn("pyai_color_drawable", r.stdout, r.stdout)
+
+    def test_plurals_value_without_consumer_fails(self) -> None:
+        """A plurals value without a consumer comment must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/plurals.xml", PLURALS_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "plurals value without consumer must be red")
+        self.assertIn("pyai_plurals_count", r.stdout, r.stdout)
+
+    def test_fraction_value_without_consumer_fails(self) -> None:
+        """A fraction value without a consumer comment must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/fractions.xml", FRACTION_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "fraction value without consumer must be red")
+        self.assertIn("pyai_fraction_ratio", r.stdout, r.stdout)
 
 
 if __name__ == "__main__":
