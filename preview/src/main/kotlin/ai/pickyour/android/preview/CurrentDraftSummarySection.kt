@@ -7,6 +7,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import ai.pickyour.core.preview.PreviewCurrentFindingSummary
 import ai.pickyour.core.preview.PreviewObjectiveGuidance
 import ai.pickyour.core.preview.PreviewStoredDraft
 import ai.pickyour.core.preview.PreviewWorkloadInputs
@@ -29,6 +30,14 @@ internal class CurrentDraftSummarySection(
     private val objectives: TextView
     private val actions: LinearLayout
     private val evaluation: TextView
+    private val findings: TextView
+    private class FindingBinding(val token: Any, val record: PreviewStoredDraft?, val enabled: Boolean,
+        val current: () -> Boolean, val review: (String) -> Unit)
+    private var findingBinding: FindingBinding? = null
+    private var findingSlot = 0
+    private var findingButton: Button? = null
+    private var findingRecord: PreviewStoredDraft? = null
+    private var findingSummary: PreviewCurrentFindingSummary? = null
 
     init {
         id = R.id.draft_summary
@@ -55,6 +64,10 @@ internal class CurrentDraftSummarySection(
             id = R.id.draft_summary_evaluation
             setText(R.string.draft_summary_evaluation_unavailable)
         }.also(::addView)
+        findings = TextView(activity).apply {
+            id = R.id.draft_summary_findings
+            visibility = View.GONE
+        }.also(::addView)
         addView(TextView(activity).apply {
             id = R.id.draft_summary_cost
             setText(R.string.draft_summary_cost_unavailable)
@@ -63,6 +76,53 @@ internal class CurrentDraftSummarySection(
     }
 
     fun currentCheckStatus(text: String) { if (!closed) evaluation.text = text }
+
+    /**
+     * The completed current check for [record], or null when none is current. It is shown only while the
+     * summary describes that same acknowledged record with no pending main-form edits.
+     */
+    fun currentFindings(record: PreviewStoredDraft?, summary: PreviewCurrentFindingSummary?) {
+        if (closed) return
+        findingRecord = record?.takeIf { summary != null }
+        findingSummary = summary?.takeIf { record != null }
+        renderFindings()
+    }
+
+    private fun literal(raw: String) = BidiFormatter.getInstance(activity.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+        .unicodeWrap(CatalogDetailText.literal(activity, raw), TextDirectionHeuristics.LTR)
+
+    /** Replaces only the finding-directed control; the other actions and their generation are untouched. */
+    private fun renderFindings() {
+        findingButton?.let { it.isEnabled = false; actions.removeView(it) }
+        findingButton = null
+        val binding = findingBinding
+        val record = binding?.record
+        val summary = findingSummary?.takeIf { record != null && findingRecord === record }
+        if (binding == null || record == null || summary == null) {
+            findings.text = ""
+            findings.visibility = View.GONE
+            return
+        }
+        findings.text = activity.getString(R.string.draft_summary_findings, record.revision.toString(),
+            summary.failed, summary.failedErrors, summary.failedWarnings, summary.failedInfo,
+            summary.unknown, summary.skipped, summary.passed)
+        findings.visibility = View.VISIBLE
+        val target = summary.target ?: return
+        if (generation !== binding.token) return
+        val button = Button(activity).apply {
+            id = R.id.draft_summary_finding_action
+            text = activity.getString(R.string.draft_summary_finding_action, literal(target.selectionId),
+                literal(target.severity), literal(target.ruleId))
+            minimumHeight = (48 * resources.displayMetrics.density + 0.5f).toInt()
+            isEnabled = binding.enabled && active() && binding.current()
+            setOnClickListener {
+                if (isEnabled && generation === binding.token && findingButton === this && active() && binding.current() &&
+                    findingRecord === record && findingSummary === summary) binding.review(target.selectionId)
+            }
+        }
+        actions.addView(button, findingSlot.coerceIn(0, actions.childCount))
+        findingButton = button
+    }
 
     private fun active() = !closed && alive() && !activity.isFinishing && !activity.isDestroyed
 
@@ -76,6 +136,10 @@ internal class CurrentDraftSummarySection(
     fun close() {
         closed = true
         retireActions()
+        findingBinding = null
+        findingButton = null
+        findingRecord = null
+        findingSummary = null
         detailsRecord = null
         detailsExpanded = false
         detailsToggle = null
@@ -101,8 +165,6 @@ internal class CurrentDraftSummarySection(
             isEnabled = active() && current()
         }.also { detailsToggle = it; componentDetails.addView(it) }
         val body = LinearLayout(activity).apply { orientation = VERTICAL }.also(componentDetails::addView)
-        fun literal(raw: String) = BidiFormatter.getInstance(activity.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
-            .unicodeWrap(CatalogDetailText.literal(activity, raw), TextDirectionHeuristics.LTR)
         fun text(value: String) { body.addView(TextView(activity).apply { text = value }) }
         fun render() {
             toggle.setText(if (detailsExpanded) R.string.draft_summary_hide_components else R.string.draft_summary_show_components)
@@ -137,10 +199,12 @@ internal class CurrentDraftSummarySection(
         reviewInputs: () -> Unit,
         reviewComponents: () -> Unit,
         reviewPlanning: () -> Unit,
+        reviewSelection: (String) -> Unit = {},
     ) {
         if (closed || activity.isDestroyed) return
         retireActions()
         actions.removeAllViews()
+        findingButton = null
         val token = Any().also { generation = it }
         val available = state == PlanningDraftState.UNSAVED || state == PlanningDraftState.SAVED ||
             state == PlanningDraftState.PENDING_EDITS
@@ -192,6 +256,11 @@ internal class CurrentDraftSummarySection(
                 R.string.draft_summary_next_input, true, reviewInputs)
             else -> Unit
         }
+        // Ranked after a missing or invalid required input and before the generic component chooser.
+        findingSlot = actions.childCount
+        findingBinding = FindingBinding(token, captured?.takeIf { state == PlanningDraftState.SAVED },
+            canReviewComponents, current, reviewSelection)
+        renderFindings()
         action(R.id.draft_summary_component_action, R.string.draft_summary_review_components,
             canReviewComponents, reviewComponents)
         action(R.id.draft_summary_planning_action, R.string.draft_summary_review_planning,
