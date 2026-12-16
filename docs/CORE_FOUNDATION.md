@@ -286,6 +286,12 @@ field as immutable typed values, with exact subject revisions and explicit optio
 presence. Shared Python/Kotlin cases exercise the unchanged schema. Decoding adds
 no event execution, actor authority, idempotency, synchronization or telemetry.
 
+The [frozen API body admission](FROZEN_API_BOUNDARY.md) maps all fourteen frozen
+OpenAPI operations to their declared request bodies and response statuses. Bodies
+pass the bounded reader, an explicit unsupported-version check and the fixed schema;
+error bodies must be the closed `Error` object, and kind responses must match the
+pinned canonical registry. It adds no transport, header, retry or UI error mapping.
+
 The [conformance fixture preparation](CONFORMANCE_FIXTURES.md) adds a test-only
 consumer for the existing 223-case neutral wire profile and 34 private Android
 history/migration scenarios. Exact original bytes, versions, typed observations
