@@ -59,10 +59,8 @@ internal class CurrentDraftSummarySection(
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }.also(::addView)
         components = TextView(activity).apply { id = R.id.draft_summary_components }.also(::addView)
-        localStorage = TextView(activity).apply {
-            id = R.id.draft_summary_local_storage
-            visibility = View.GONE
-        }.also(::addView)
+        // Attached only while it has something to say, so a hidden line never joins layout or accessibility.
+        localStorage = TextView(activity).apply { id = R.id.draft_summary_local_storage }
         componentDetails = LinearLayout(activity).apply { orientation = VERTICAL }.also(::addView)
         sample = TextView(activity).apply { id = R.id.draft_summary_sample }.also(::addView)
         addView(TextView(activity).apply { setText(R.string.draft_summary_selection_limits) })
@@ -154,8 +152,7 @@ internal class CurrentDraftSummarySection(
         detailsExpanded = false
         detailsToggle = null
         componentDetails.removeAllViews()
-        localStorage.text = ""
-        localStorage.visibility = View.GONE
+        hideLocalStorage()
     }
 
     /** Inspect only this acknowledged record, including while main-form edits remain pending. */
@@ -223,8 +220,7 @@ internal class CurrentDraftSummarySection(
     private fun showLocalStorage(record: PreviewStoredDraft?, storage: PreviewSavedComponentStorage?) {
         val total = record?.components?.selections?.size ?: 0
         if (record == null || storage == null || total == 0) {
-            localStorage.text = ""
-            localStorage.visibility = View.GONE
+            hideLocalStorage()
             return
         }
         localStorage.text = when {
@@ -234,7 +230,12 @@ internal class CurrentDraftSummarySection(
             else -> activity.resources.getQuantityString(R.plurals.draft_summary_local_some_missing,
                 storage.notStored, storage.notStored, total)
         }
-        localStorage.visibility = View.VISIBLE
+        if (localStorage.parent == null) addView(localStorage, indexOfChild(components) + 1)
+    }
+
+    private fun hideLocalStorage() {
+        localStorage.text = ""
+        if (localStorage.parent === this) removeView(localStorage)
     }
 
     fun update(

@@ -98,15 +98,16 @@ class SavedComponentLocalStorageActivityTest {
     }
     private fun expand(value: CurrentDraftSummarySection) = views(value).filterIsInstance<Button>()
         .single { it.text.toString() == string(R.string.draft_summary_show_components) }.performClick()
-    private fun collapsed(value: CurrentDraftSummarySection) =
-        value.findViewById<TextView>(R.id.draft_summary_local_storage)
+    /** The line is attached only while shown; null means no storage claim is displayed. */
+    private fun collapsed(value: CurrentDraftSummarySection): TextView? =
+        value.findViewById(R.id.draft_summary_local_storage)
+    private fun collapsedText(value: CurrentDraftSummarySection) = requireNotNull(collapsed(value)).text.toString()
 
     @Test fun everyBundledReferenceIsStoredAndTheCheckedSnapshotIsNamed() {
         val (record, path) = record()
         val before = files(path)
         val value = summary(record, requireNotNull(PreviewCatalogBrowser.read(bundled())))
-        assertEquals(View.VISIBLE, collapsed(value).visibility)
-        assertEquals(plural(R.plurals.draft_summary_local_all_stored, 2, 2), collapsed(value).text.toString())
+        assertEquals(plural(R.plurals.draft_summary_local_all_stored, 2, 2), collapsedText(value))
         expand(value)
         val shown = lines(value)
         assertTrue(checked("catalog.fixture.1", "1", "2026-10-16T09:00:00Z") in shown)
@@ -120,7 +121,7 @@ class SavedComponentLocalStorageActivityTest {
         val before = files(path)
         val value = summary(record, requireNotNull(PreviewCatalogBrowser.read(bundled())))
         // Visible before any expansion.
-        assertEquals(plural(R.plurals.draft_summary_local_some_missing, 1, 1, 2), collapsed(value).text.toString())
+        assertEquals(plural(R.plurals.draft_summary_local_some_missing, 1, 1, 2), collapsedText(value))
         expand(value)
         val shown = lines(value)
         val order = record.components.selections.map {
@@ -145,7 +146,7 @@ class SavedComponentLocalStorageActivityTest {
         val partial = root.put("items", kept).put("id", "catalog.partial.1").put("revision", 7).toString().toByteArray()
         val (record, _) = record()
         val value = summary(record, requireNotNull(PreviewCatalogBrowser.read(partial)))
-        assertEquals(plural(R.plurals.draft_summary_local_some_missing, 1, 1, 2), collapsed(value).text.toString())
+        assertEquals(plural(R.plurals.draft_summary_local_some_missing, 1, 1, 2), collapsedText(value))
         expand(value)
         assertTrue(checked("catalog.partial.1", "7", "2026-10-16T09:00:00Z") in lines(value))
         assertEquals(1, lines(value).count { it == string(R.string.draft_summary_component_local_not_stored) })
@@ -154,7 +155,7 @@ class SavedComponentLocalStorageActivityTest {
     @Test fun withoutALoadedSnapshotStorageIsUnknownNeverNotStored() {
         val (record, _) = record()
         val value = summary(record, null)
-        assertEquals(string(R.string.draft_summary_local_unknown), collapsed(value).text.toString())
+        assertEquals(string(R.string.draft_summary_local_unknown), collapsedText(value))
         expand(value)
         val shown = lines(value)
         assertEquals(2, shown.count { it == string(R.string.draft_summary_component_local_unknown) })
@@ -177,16 +178,18 @@ class SavedComponentLocalStorageActivityTest {
         val value = summary(record, requireNotNull(PreviewCatalogBrowser.read(bundled())))
         value.update(null, PlanningDraftState.UNSAVED, PreviewWorkloadInputs(), false, false, { true }, {}, {}, {},
             localCatalog = PreviewCatalogBrowser.read(bundled()))
-        assertEquals(View.GONE, collapsed(value).visibility)
+        assertNull(collapsed(value))
         value.update(record, PlanningDraftState.LOADING, PreviewWorkloadInputs(), false, false, { true }, {}, {}, {},
             localCatalog = PreviewCatalogBrowser.read(bundled()))
-        assertEquals(View.GONE, collapsed(value).visibility)
+        assertNull(collapsed(value))
         value.update(record, PlanningDraftState.SAVED, PreviewWorkloadInputs(), false, false, { true }, {}, {}, {},
             localCatalog = PreviewCatalogBrowser.read(bundled()))
-        assertEquals(View.VISIBLE, collapsed(value).visibility)
+        val shown = requireNotNull(collapsed(value))
+        // Directly after the saved counts, before the expandable list.
+        assertEquals(value.indexOfChild(value.findViewById(R.id.draft_summary_components)) + 1, value.indexOfChild(shown))
         value.close()
-        assertEquals(View.GONE, collapsed(value).visibility)
-        assertEquals("", collapsed(value).text.toString())
+        assertNull(collapsed(value))
+        assertEquals("", shown.text.toString())
     }
 
     // ---- The real Activity after the bundled catalog loads ----
@@ -208,8 +211,7 @@ class SavedComponentLocalStorageActivityTest {
         await { button(R.string.save_draft).isEnabled && button(R.string.retry_catalog).isEnabled }
         finishWork()
         val summary = activity.findViewById<CurrentDraftSummarySection>(R.id.draft_summary)
-        val local = summary.findViewById<TextView>(R.id.draft_summary_local_storage)
-        assertEquals(View.GONE, local.visibility)
+        assertNull(summary.findViewById<TextView>(R.id.draft_summary_local_storage))
 
         button(R.string.save_draft).performClick()
         await { !button(R.string.save_draft).isEnabled && all().filterIsInstance<TextView>()
@@ -227,7 +229,7 @@ class SavedComponentLocalStorageActivityTest {
         await { summary.findViewById<TextView>(R.id.draft_summary_source).text.toString() ==
             activity.getString(R.string.draft_summary_saved, next.draft.version.number.toString()) }
         finishWork()
-        assertEquals(View.VISIBLE, local.visibility)
+        val local = requireNotNull(summary.findViewById<TextView>(R.id.draft_summary_local_storage))
         assertEquals(plural(R.plurals.draft_summary_local_some_missing, 1, 1, 2), local.text.toString())
     }
 }
