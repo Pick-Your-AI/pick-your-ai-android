@@ -89,6 +89,18 @@ class PreviewNavigationTest {
         assertEquals(entered.stack, entered.stack.receiveExternal(SharedEntry).moved().stack)
     }
 
+    @Test fun `warm catalog entry or a shared view already below the editor removes the editor`() {
+        val catalog = PreviewBackStack.root.go(Library, Builder(a)).receiveExternal(Catalog).moved()
+        assertEquals(listOf(Catalog), catalog.stack.entries)
+        assertEquals(listOf(Builder(a), Library), catalog.removed)
+        assertTrue(catalog.removesEditor)
+
+        val shared = PreviewBackStack.root.go(SharedEntry, Library, Builder(a)).receiveExternal(SharedEntry).moved()
+        assertEquals(listOf(Catalog, SharedEntry), shared.stack.entries)
+        assertEquals(listOf(Builder(a), Library), shared.removed)
+        assertTrue(shared.removesEditor)
+    }
+
     @Test fun `external entry never opens or replaces a local build`() {
         val editing = PreviewBackStack.root.go(Builder(a))
         listOf(Builder(a), Builder(b), Comparison(a), Library).forEach {
@@ -155,6 +167,18 @@ class PreviewNavigationTest {
 
         val noEditor = PreviewBackStack.root.go(SharedEntry)
         assertEquals(PreviewRouteReconciliation.Unchanged(noEditor), noEditor.reconcile(null) { fail("no storage read") })
+    }
+
+    @Test fun `a resolved guest pointer keeps the recreated guest editor and only null drops it`() {
+        val stack = PreviewBackStack.root.go(Library, Builder(guest))
+        val kept = stack.reconcile(guest) { assertEquals(guest, it); PreviewRouteTarget.AVAILABLE }
+        assertEquals(PreviewRouteReconciliation.Unchanged(stack), kept)
+        assertEquals(Builder(guest), kept.stack.top)
+
+        val unresolved = stack.reconcile(null) { fail("unresolved identity must not read storage") } as PreviewRouteReconciliation.Dropped
+        assertEquals(PreviewRouteDrop.IDENTITY_UNRESOLVED, unresolved.reason)
+        assertEquals(guest, unresolved.draftId)
+        assertEquals(listOf(Catalog, Library), unresolved.stack.entries)
     }
 
     @Test fun `missing deleted unreadable or mismatched targets drop to the library without another build`() {

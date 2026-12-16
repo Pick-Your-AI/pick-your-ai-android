@@ -40,8 +40,12 @@ saved state.
   applies its existing Stay/Leave guard before committing a move whose
   `removesEditor` is true.
 - External entry admits only the catalog and the read-only shared view. A warm
-  entry keeps the editor underneath, so Back returns to it with its pending
-  fields. External Builder, Comparison and Library targets are refused, so an
+  shared entry keeps the editor underneath, so Back returns to it with its
+  pending fields, only when the shared view is not already in history. A warm
+  catalog entry, or a shared view already below the editor, returns to that
+  route and reports `removesEditor = true`, so the caller applies its Stay/Leave
+  guard first. A launcher re-tap keeps the existing local-entry path and must not
+  go through `receiveExternal(Catalog)`. External Builder, Comparison and Library targets are refused, so an
   incoming target can never open or replace a local build. No App Link authority
   or shared-build URI is defined here.
 
@@ -54,6 +58,11 @@ local storage. A route whose build is missing, pending deletion, unreadable, or
 does not match the active draft (or whose identity is unresolved) is dropped with
 everything above it, and the user lands on the library to choose. It is never
 redirected to another build.
+
+The caller resolves an absent active pointer to the legacy `guest-draft` before
+calling `reconcile`, as the preview's cold start already does, so a recreated
+guest editor is kept. Passing `null` means only an identity that truly cannot be
+resolved, and drops the editor as `IDENTITY_UNRESOLVED`.
 
 ## Remaining #76 work
 

@@ -128,8 +128,12 @@ class PreviewBackStack private constructor(entries: List<PreviewRoute>) {
     }
 
     /**
-     * Warm external entry. Only targets that need no local-build authority are admitted; the existing
-     * editor stays underneath, so Back returns to it with its pending fields.
+     * Warm external entry. Only targets that need no local-build authority are admitted. The existing
+     * editor stays underneath only for a [PreviewRoute.SharedEntry] that is not already in history, so
+     * Back returns to it with its pending fields. A warm [PreviewRoute.Catalog] entry, or a shared view
+     * already below the editor, returns to that route and reports `removesEditor = true`, so the caller
+     * applies its Stay/Leave guard first. A launcher re-tap keeps the existing local-entry path and must
+     * not go through `receiveExternal(Catalog)`.
      */
     fun receiveExternal(route: PreviewRoute): PreviewNavigation =
         if (isExternalTarget(route)) navigate(route) else PreviewNavigation.Refused(PreviewNavigationRefusal.UNSUPPORTED_EXTERNAL_TARGET)
@@ -137,6 +141,9 @@ class PreviewBackStack private constructor(entries: List<PreviewRoute>) {
     /**
      * Revalidate the editor route against the durable active-draft pointer and storage. A route can only
      * be dropped, never redirected to another build. [target] is read once, for the editor's own ID.
+     * The caller resolves an absent active pointer to the legacy `guest-draft` before calling, as the
+     * preview's cold start already does; [activeDraftId] is null only for an identity that truly cannot
+     * be resolved, which drops the editor as [PreviewRouteDrop.IDENTITY_UNRESOLVED].
      */
     fun reconcile(activeDraftId: PreviewDraftId?, target: (PreviewDraftId) -> PreviewRouteTarget): PreviewRouteReconciliation {
         val editor = editor ?: return PreviewRouteReconciliation.Unchanged(this)
