@@ -134,8 +134,12 @@ tracked file and fails CI on:
   `openaiKey`, client secret, signing), because those values are compiled into every
   APK. Manifests of every shipped source set are checked (`src/main`, `src/release`,
   `src/staging`, flavors), not only `src/main`; only `test*` and `androidTest*` sets
-  are skipped. Model "tokens" as product words (`token_count`, `tokens_label`,
-  `tokenizer`) are allowed;
+  are skipped. Model "tokens" as product words (`token_count`, `maxTokenCount`,
+  `maxTokensLimit`, `tokens_label`, `tokenizer`) are allowed. A bare plural such as
+  `MAX_TOKENS` or `maxTokens` counts as a secret name, because by name alone it can't
+  be told apart from `GITHUB_TOKENS`; name it `MAX_TOKENS_LIMIT` or `maxTokenCount`
+  instead. camelCase names with more after `Token`, such as `githubTokenValue`, count
+  just as `GITHUB_TOKEN_VALUE` does;
 - a tracked `.properties` key that looks like a secret or a signing setting.
 
 A future signing config reads its values from the CI environment or an untracked file
