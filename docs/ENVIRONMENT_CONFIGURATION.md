@@ -116,6 +116,38 @@ python3 scripts/check_environment_configuration.py --source-only
 python3 scripts/check_environment_configuration.py
 ```
 
+## Signing keys and credentials stay out of source and APK configuration
+
+[The signing-material guard](../scripts/check_signing_material.py) keeps the #57
+subtask "Keep signing keys and privileged credentials outside source and APK
+configuration" true when release or real environments are added later. It reads every
+tracked file and fails CI on:
+
+- a tracked keystore or key file (`.jks`, `.keystore`, `.bks`, `.p12`, `.pfx`, `.pk8`,
+  `.p8`, `key.properties`, `keystore.properties`, `signing.properties`,
+  `local.properties`), or any file that starts with JKS or JCEKS magic bytes;
+- a Gradle script that gives `storePassword`, `keyPassword`, `keyAlias` or `storeFile`
+  a quoted literal, or uses `android.injected.signing.*`;
+- a `buildConfigField`, `resValue`, `manifestPlaceholders` key or main-manifest
+  `<meta-data>` name that looks like a secret (secret, token, password, credential,
+  private key, API, access or auth key, client secret, signing), because those values
+  are compiled into every APK;
+- a tracked `.properties` key that looks like a secret or a signing setting.
+
+A future signing config reads its values from the CI environment or an untracked file
+at build time, for example `storePassword = System.getenv("PYAI_STORE_PASSWORD")`.
+Comments are ignored, and findings name only the file, line and rule, never a value.
+The test [`test_android_signing_material.py`](../scripts/tests/test_android_signing_material.py)
+covers each rule and the real repository, and runs in the existing `test_android*.py`
+CI step. It complements the pinned secret scanner, which looks for secret values in
+history; this guard checks where a secret could be wired into the build. It does not
+inspect CI secrets, third-party libraries, a signed release or a device.
+
+```sh
+python3 scripts/check_signing_material.py
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -p 'test_android_signing_material.py' -v
+```
+
 ## Literal criterion disposition and remaining inputs
 
 | #57 criterion | This source contribution | Still required for whole-work-package acceptance |
