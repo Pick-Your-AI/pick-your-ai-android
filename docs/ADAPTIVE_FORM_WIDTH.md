@@ -77,9 +77,11 @@ window already held at 840 dp, which is never asked again); a long value at 600 
 and at 1200 dp (held at 840 dp); a short value in a tall 1200 by 1600 dp window, where the minimum
 share alone lays it out at 864 dp (held at 840 dp); a 2x density window held at 840 dp, not 840 px;
 the actual catalog detail browser
-at 1600 dp; and a dismissed window, which is not resized. Each held row lays the window out by hand
-twice, as the platform would: first with the whole display offered, where the wide draw must be
-skipped, then at exactly 840 dp, where it is drawn. The core workflow requires all eight names in the
+at 1600 dp; and a dismissed window, which is not resized. Each held row first checks that the
+platform's own pass after showing has held the window, then gives the window back its wrapping width
+and lays it out by hand twice, as the platform would: first with the whole display offered, where the
+window must grow past 840 dp and the wide draw must be skipped, then at exactly 840 dp, where it is
+drawn. The core workflow requires all eight names in the
 suite's report.
 
 ## Left for #80

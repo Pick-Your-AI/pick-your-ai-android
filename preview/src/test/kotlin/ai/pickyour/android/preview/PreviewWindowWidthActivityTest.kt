@@ -132,12 +132,14 @@ class PreviewWindowWidthActivityTest {
             activity.resources.configuration.screenWidthDp)
         val decor = window.window!!.decorView
         val cap = px(840)
+        // The platform's own pass after show() has already held the window.
+        assertEquals(cap, window.window!!.attributes.width)
+        // Give the window back its wrapping width, so the wide pass below runs the hold again.
+        window.window!!.setLayout(ViewGroup.LayoutParams.WRAP_CONTENT, window.window!!.attributes.height)
         // First pass: the platform offers the whole display and the window grows past 840 dp.
         layOut(decor, widthDp, heightDp, View.MeasureSpec.AT_MOST)
-        if (window.window!!.attributes.width != cap) {
-            assertTrue("The window did not grow past 840 dp at $widthDp dp", decor.width > cap)
-            assertTrue("The wide frame must not be drawn", decor.viewTreeObserver.dispatchOnPreDraw())
-        }
+        assertTrue("The window did not grow past 840 dp at $widthDp dp", decor.width > cap)
+        assertTrue("The wide frame must not be drawn", decor.viewTreeObserver.dispatchOnPreDraw())
         assertEquals(cap, window.window!!.attributes.width)
         // Second pass: the window now has exactly 840 dp, and that frame is drawn.
         layOut(decor, 840, heightDp, View.MeasureSpec.EXACTLY)
