@@ -17,13 +17,19 @@ RULE 1 - EVERY VALUE NAMES ITS CONSUMER:
 every <bool>, <integer>, <color>, <dimen>, <string>, <style>, <item>,
 <drawable>, <plurals>, <fraction>, <array>, <string-array>,
 <integer-array> or <macro> item under config/src/main/res/**/values*/ carries at least
-one consumer comment line directly above it, written
+one consumer comment line above it, with no other value between, written
 
     <!-- consumer: <repo-relative path>#<anchor> -->
 
-The named path must exist in the tree and the anchor text must occur in that
-file. A value with no consumer comment, or whose consumer check fails, is a
-failure. values-night/ items are values too and carry their own comments.
+The named path must exist in the tree and the anchor text (at least 3 characters)
+must occur in that file. The consumer must be something a build reads: a .kt,
+.kts, .java or .xml file (lower case), not under docs/ or scripts/, not in a
+hidden folder, not a test (a test/, androidTest/ or testFixtures/ folder, or a
+file named ...Test or ...Tests), and not reached through a symlink; a document,
+a script or this checker that only mentions the anchor cannot stand in for the
+code that reads the value. A value with no consumer comment, or whose consumer
+check fails, is a failure. values-night/ items are values too and carry their
+own comments.
 
 RULE 2 - THE MODULE HOLDS values*/ ONLY:
 no code, scripts or tests inside config/, and no values smuggled in elsewhere:
@@ -33,7 +39,8 @@ allowed dir when it arrives). A drawable or a raw XML with a colour is a value a
 belongs in values/ with a consumer comment.
 
 Also enforced, so a consumer claim cannot be forged or borrowed: a consumer path
-must resolve INSIDE the tree and OUTSIDE config/ itself; a value after a comment on
+must resolve INSIDE the tree and OUTSIDE config/ itself (a ".." that lands in docs/
+or scripts/ is refused on the resolved path); a value after a comment on
 the same line is still a value; a symlink under config/ is refused; a file that is
 not UTF-8 is a failure, not a traceback; a line carries at most one value; a
 consumer comment must be on a line BEFORE its value; and no consumer comment may
@@ -45,6 +52,7 @@ Usage: python3 scripts/check_config_consumers.py [--tree ROOT]
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -54,6 +62,10 @@ MODULE_RES = "config/src/main/res"
 CONSUMER_RE = re.compile(r"<!--\s*consumer:\s*(\S+)#(\S+)\s*-->")
 ITEM_ANY_RE = re.compile(r"<(bool|integer|color|dimen|string|style|item|drawable|plurals|fraction|array|string-array|integer-array|macro)\b")  # a value tag anywhere on the line
 COMMENT_RE = re.compile(r"<!--.*?-->")
+READER_SUFFIXES = {".kt", ".kts", ".java", ".xml"}
+NOT_PRODUCT_DIRS = {"docs", "scripts"}
+TEST_DIRS = {"test", "androidTest", "testFixtures"}
+MIN_ANCHOR = 3
 VALUE_DIR_RE = re.compile(r"^values(-[a-zA-Z0-9]+)?$")
 ALLOWED_OUTSIDE_RES = {
     "build.gradle.kts",
@@ -157,6 +169,26 @@ def failures(tree: Path) -> list[str]:
                                 f"{xml.relative_to(tree)}:{lineno} consumer path "
                                 f"'{path}' is inside :config itself (RULE 1)"
                             )
+                            continue
+                        shown = f"{xml.relative_to(tree)}:{lineno} consumer path '{path}'"
+                        if Path(os.path.normpath(tree.resolve() / path)) != consumer:
+                            out.append(f"{shown} goes through a symlink (RULE 1)")
+                            continue
+                        parts = consumer.relative_to(tree.resolve()).parts
+                        if (
+                            consumer.suffix not in READER_SUFFIXES
+                            or parts[0] in NOT_PRODUCT_DIRS
+                            or any(p.startswith(".") for p in parts)
+                        ):
+                            out.append(
+                                f"{shown} is not code or a resource that reads the value (RULE 1)"
+                            )
+                            continue
+                        if TEST_DIRS.intersection(parts) or consumer.stem.endswith(("Test", "Tests")):
+                            out.append(f"{shown} is a test (RULE 1)")
+                            continue
+                        if len(anchor) < MIN_ANCHOR:
+                            out.append(f"{shown} anchor '{anchor}' is too short (RULE 1)")
                             continue
                         if not consumer.is_file():
                             out.append(

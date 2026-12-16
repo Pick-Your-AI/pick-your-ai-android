@@ -300,6 +300,80 @@ class ConfigConsumerCheckTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, "a colour in a nested values/ folder is a smuggled value")
         self.assertIn("sub", r.stdout, r.stdout)
 
+    def consumer_case(self, path: str, files: dict[str, str], anchor: str = "TokenName") -> subprocess.CompletedProcess:
+        """A tree whose one value cites `path#anchor`; `files` are written first (a value
+        is a file's text, or `->target` makes a symlink)."""
+        tree = self.make_config(
+            "<resources>\n"
+            f"    <!-- consumer: {path}#{anchor} -->\n"
+            '    <color name="pyai_color_a">#ff0000</color>\n'
+            "</resources>\n"
+        )
+        for rel, body in files.items():
+            if body.startswith("->"):
+                link = tree / rel
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(tree / body[2:])
+            else:
+                self.write(tree / rel, body)
+        return self.run_checker(tree)
+
+    def assertRefused(self, r: subprocess.CompletedProcess, why: str) -> None:
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn(why, r.stdout, r.stdout)
+
+    NOT_READER = "is not code or a resource that reads the value (RULE 1)"
+
+    def test_consumer_that_only_mentions_the_anchor_fails(self) -> None:
+        for path in (
+            "docs/decisions/0016-android-config-module-values-only.md",
+            "docs/notes.kt",
+            "scripts/check_config_consumers.py",
+            "scripts/tests/test_android_config_consumers.py",
+            "scripts/helper.kt",
+        ):
+            with self.subTest(path=path):
+                self.assertRefused(self.consumer_case(path, {path: "TokenName\n"}), self.NOT_READER)
+
+    def test_consumer_with_a_suffix_a_build_does_not_read_fails(self) -> None:
+        for path in ("app/src/main/Foo.KT", "app/src/main/Foo.Xml", "app/src/main/Foo.txt", "app/src/main/Foo"):
+            with self.subTest(path=path):
+                self.assertRefused(self.consumer_case(path, {path: "TokenName\n"}), self.NOT_READER)
+
+    def test_consumer_reaching_docs_through_dotdot_fails(self) -> None:
+        r = self.consumer_case("app/../docs/x.md", {"docs/x.md": "TokenName\n"})
+        self.assertRefused(r, self.NOT_READER)
+
+    def test_consumer_in_a_hidden_folder_fails(self) -> None:
+        r = self.consumer_case(".github/workflows/x.xml", {".github/workflows/x.xml": "TokenName\n"})
+        self.assertRefused(r, self.NOT_READER)
+
+    def test_consumer_reached_through_a_symlink_fails(self) -> None:
+        files = {"docs/x.md": "TokenName\n", "app/src/main/Link.kt": "->docs/x.md"}
+        self.assertRefused(self.consumer_case("app/src/main/Link.kt", files), "symlink")
+        files = {"app/src/main/Real.kt": "TokenName\n", "app/src/main/Link.kt": "->app/src/main/Real.kt"}
+        self.assertRefused(self.consumer_case("app/src/main/Link.kt", files), "symlink")
+
+    def test_consumer_that_is_a_test_fails(self) -> None:
+        for path in (
+            "app/src/test/kotlin/Foo.kt",
+            "app/src/androidTest/kotlin/Foo.kt",
+            "app/src/main/kotlin/FooTest.kt",
+            "app/src/main/kotlin/FooTests.kt",
+        ):
+            with self.subTest(path=path):
+                self.assertRefused(self.consumer_case(path, {path: "TokenName\n"}), "is a test (RULE 1)")
+
+    def test_consumer_anchor_too_short_to_mean_anything_fails(self) -> None:
+        path = "app/src/main/Foo.kt"
+        self.assertRefused(self.consumer_case(path, {path: "abc\n"}, anchor="a"), "too short")
+
+    def test_consumer_that_is_real_code_passes(self) -> None:
+        for path in ("app/src/main/kotlin/Foo.kt", "app/Build.kts", "app/src/main/java/Foo.java", "app/src/main/res/values/x.xml"):
+            with self.subTest(path=path):
+                r = self.consumer_case(path, {path: "TokenName\n"})
+                self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_real_tree_config_module_is_clean(self) -> None:
         r = self.run_checker(REPO_ROOT)
         self.assertEqual(r.returncode, 0, r.stdout)
