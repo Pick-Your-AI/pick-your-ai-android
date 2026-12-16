@@ -1024,6 +1024,12 @@ the actual Activity's details/recreation path and the restoration, mismatch,
 loading, lifecycle and input boundaries. Installed navigation, accessibility,
 process-death and canonical receiving evidence remain separate requirements.
 
+[Paged catalog search ordering](CATALOG_PAGED_SEARCH.md) adds a transport-free
+Core holder for multi-page search: stale pages from an old query or snapshot are
+rejected, a failed page retries without duplicate rows, and a snapshot change is
+marked. Its synthetic page source is for development and tests; the Activity does
+not use it yet, and no remote API contract is implied.
+
 ## Recorded resource input inspection
 
 The [resource inspection guide](RECORDED_RESOURCE_INSPECTION.md) describes the explicit
