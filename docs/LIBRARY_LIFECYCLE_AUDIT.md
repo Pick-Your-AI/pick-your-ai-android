@@ -128,6 +128,36 @@ revisions and source state, plus a corrupt record and a storage-full failure amo
 valid records. Injected IO failures and separate-JVM tests support those checks
 but do not establish a device's ENOSPC, filesystem or power-loss result.
 
+### Cross-process library journeys
+
+`PreviewDraftLibraryJourneyTest` runs the issue's two named validation journeys
+against the canonical library, with every reopen and deletion in a new JVM
+(`PreviewLibraryJourneyProbe`), so no in-process object, lock or cache survives.
+
+- **Empty and partial builds:** an empty build and a partial build (objective
+  only, no context) are created; the partial build is renamed by an explicit
+  save, duplicated and selected as current. A fresh process lists all three with
+  their exact IDs, `revision:hash` baselines, titles, partial content, history
+  depth and the duplicate's source ID/revision/hash lineage, plus the persisted
+  current selection. Another process deletes only the duplicate; a third lists the
+  other two unchanged, the selection kept, and the retained file hashes of the
+  source and the empty build identical. The empty build still has no selections
+  or context and accepts an ordinary first save.
+- **Corrupt neighbor and storage-full save:** among three saved builds, one has
+  an unreadable revision pointer, and a save to another fails with an injected
+  `FileSystemException` ("No space left on device") at each pre-activation write
+  point (staged, artifact published, pointer staged). A fresh process lists all
+  three: the corrupt row stays visible as `CORRUPT` with its bytes untouched, and
+  the storage-full build keeps its last acknowledged revision and title. Valid
+  neighbors stay editable, the same token saves once space returns, and only the
+  corrupt row is removed by an explicit cleanup in another process.
+
+These are JVM observations. A separate JVM is not an installed Android process
+death, and the injected exception is not a device ENOSPC, filesystem or
+power-loss result. Installed evidence for these journeys, installed corrupt-row
+presentation and accessibility, and the receiving record remain open as listed
+above.
+
 ### Directory enumeration failures
 
 The library translates `DirectoryIteratorException` from a root or pending-deletion
