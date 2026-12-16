@@ -18,15 +18,18 @@ This guard checks the source before anything is built:
   mode, reach shared or external storage (external files, cache, media or OBB
   directories, the public external storage directories, `MediaStore`), change file
   permissions at all (`setReadable`/`setWritable`/`setExecutable`, POSIX permission sets,
-  `chmod`; private files keep the platform's owner-only mode), or turn an app file into a URI for another app (`FileProvider`,
+  `chmod`, `fchmod`; private files keep the platform's owner-only mode), or turn an app file into a URI for another app (`FileProvider`,
   `getUriForFile`, `Uri.fromFile`). The Storage Access Framework stays allowed: there
   the user picks the destination and no storage permission is needed.
 - XML in every non-test source set of every module is parsed. A manifest is rejected
   when it requests legacy external storage, declares a `sharedUserId`, asks for a
-  storage or media permission, or sets `android:allowBackup` to anything but `false`.
-  A `<paths>` file is rejected when it shares external, cache-external, media or root
-  paths. A `<data-extraction-rules>` or `<full-backup-content>` file is rejected when it
-  has any `<include>`.
+  storage or media permission (one stripped with `tools:node="remove"` is allowed), or
+  sets `android:allowBackup` to anything but `false`. Because the platform default is
+  `true`, a `<module>/src/main` manifest with an `<application>` must set it to `false`
+  itself. A `<paths>` file is rejected when it shares external, cache-external, media or
+  root paths. A `<data-extraction-rules>` or `<full-backup-content>` file is rejected
+  when it has any `<include>`, or when it or one of its backup modes excludes nothing,
+  since such a mode backs up everything it can reach.
 
 Comments and string literals are removed before matching, so prose that names an API is
 allowed; code inside a `${...}` string template is still checked. Findings name only the
@@ -67,6 +70,7 @@ strip_code = _boundary.strip_code
 shipped_xml = _certificates.shipped_xml
 xml_elements = _certificates.xml_elements
 ANDROID = "{http://schemas.android.com/apk/res/android}"
+TOOLS = "{http://schemas.android.com/tools}"
 
 RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("world-accessible-mode", re.compile(
@@ -79,7 +83,7 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"ALARMS|NOTIFICATIONS|AUDIOBOOKS|RECORDINGS|SCREENSHOTS)\b")),
     ("file-permission-change", re.compile(
         r"\bset(?:Readable|Writable|Executable)\s*\(|\bsetPosixFilePermissions\b|"
-        r"\bPosixFilePermissions?\b|\bchmod\b")),
+        r"\bPosixFilePermissions?\b|\b[fl]?chmod(?:at)?\b")),
     ("file-uri-share", re.compile(
         r"\bFileProvider\b|\bgetUriForFile\b|\bUri\s*\.\s*fromFile\b|::\s*fromFile\b")),
 )
@@ -92,6 +96,10 @@ PERMISSION_TAGS = frozenset({"uses-permission", "uses-permission-sdk-23", "uses-
 SHARED_PATHS = frozenset({"external-path", "external-files-path", "external-cache-path",
                           "external-media-path", "root-path"})
 BACKUP_ROOTS = frozenset({"data-extraction-rules", "full-backup-content"})
+# A backup mode that is present with no <exclude> backs up everything it can reach.
+BACKUP_SECTIONS = frozenset({"cloud-backup", "device-transfer", "cross-platform-transfer"})
+# Manifest merger markers that strip an element, the standard way to drop a permission a library asks for.
+REMOVED = frozenset({"remove", "removeAll"})
 
 
 def scan_text(text: str) -> list[tuple[int, str]]:
@@ -101,6 +109,17 @@ def scan_text(text: str) -> list[tuple[int, str]]:
             if pattern.search(line):
                 findings.append((number, rule))
     return findings
+
+
+MAIN_MANIFEST = re.compile(r"[^/]+/src/main/AndroidManifest\.xml")
+
+
+def _has_exclude(elements: list, section) -> bool:
+    """Whether a backup section has an <exclude> child (elements are in document order)."""
+    start = elements.index(section)
+    depth_end = next((i for i in range(start + 1, len(elements))
+                      if elements[i].tag in BACKUP_SECTIONS), len(elements))
+    return any(element.tag == "exclude" for element in elements[start + 1:depth_end])
 
 
 def scan_xml(relative: str, text: str) -> list[str]:
@@ -120,13 +139,17 @@ def scan_xml(relative: str, text: str) -> list[str]:
             if element.get(f"{ANDROID}sharedUserId") is not None:
                 problems.append(f"{relative}:{element.attribute_line(ANDROID + 'sharedUserId')}: "
                                 "manifest-shared-user-id")
-            if element.tag in PERMISSION_TAGS and element.get(f"{ANDROID}name") in STORAGE_PERMISSIONS:
+            if (element.tag in PERMISSION_TAGS and element.get(f"{ANDROID}name") in STORAGE_PERMISSIONS
+                    and element.get(f"{TOOLS}node") not in REMOVED):
                 problems.append(f"{relative}:{element.attribute_line(ANDROID + 'name')}: "
                                 "manifest-storage-permission")
             backup = element.get(f"{ANDROID}allowBackup")
             if element.tag == "application" and backup is not None and backup != "false":
                 problems.append(f"{relative}:{element.attribute_line(ANDROID + 'allowBackup')}: "
                                 "manifest-backup")
+            # The platform default is true, so a main manifest's <application> must say false itself.
+            if element.tag == "application" and backup is None and MAIN_MANIFEST.fullmatch(relative):
+                problems.append(f"{relative}:{element.line}: manifest-backup")
     elif root.tag == "paths":
         for element in elements[1:]:
             if element.tag in SHARED_PATHS:
@@ -135,6 +158,11 @@ def scan_xml(relative: str, text: str) -> list[str]:
         for element in elements[1:]:
             if element.tag == "include":
                 problems.append(f"{relative}:{element.line}: backup-include")
+        sections = [root] if root.tag == "full-backup-content" else [
+            element for element in elements[1:] if element.tag in BACKUP_SECTIONS]
+        for section in sections:
+            if not _has_exclude(elements, section):
+                problems.append(f"{relative}:{section.line}: backup-without-exclude")
     # dict.fromkeys keeps order and drops repeats of one finding on one line.
     return list(dict.fromkeys(problems))
 

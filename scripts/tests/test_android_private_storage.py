@@ -55,6 +55,7 @@ CASES = {
         "Files.setPosixFilePermissions(path, perms)",
         "val perms = PosixFilePermissions.fromString(\"rw-r--r--\")",
         "Os.chmod(path, 420)",
+        "Os.fchmod(fd, 448)",
     ),
     "file-uri-share": (
         "val uri = FileProvider.getUriForFile(context, authority, file)",
@@ -227,6 +228,33 @@ class PrivateStorageTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(f"{MANIFEST}:{line_of(text, needle)}: {rule}", result.stderr)
 
+    def test_a_main_manifest_must_turn_backup_off_itself(self) -> None:
+        # The platform default for android:allowBackup is true, so leaving it out is not enough.
+        omitted = MANIFEST_OK.replace('<application android:allowBackup="false"\n        ', "<application ")
+        self.assertNotIn("allowBackup", omitted)
+        for relative in (MANIFEST, "data/src/main/AndroidManifest.xml"):
+            with self.subTest(relative=relative):
+                self.assert_finding({CORE_FILE: CLEAN, relative: omitted}, f"{relative}:2", "manifest-backup")
+        # A build-type overlay or a manifest with no <application> inherits the main manifest's value.
+        overlay = {CORE_FILE: CLEAN, MANIFEST: MANIFEST_OK, "preview/src/debug/AndroidManifest.xml": omitted,
+                   "config/src/main/AndroidManifest.xml":
+                       '<manifest xmlns:android="http://schemas.android.com/apk/res/android" />\n'}
+        self.assertEqual(run(self.tree(overlay)).returncode, 0)
+
+    def test_a_permission_removed_by_the_manifest_merger_is_allowed(self) -> None:
+        tools = 'xmlns:tools="http://schemas.android.com/tools"'
+        base = MANIFEST_OK.replace('apk/res/android">', f'apk/res/android"\n    {tools}>')
+        for node, fails in (("remove", False), ("removeAll", False), ("merge", True), ("replace", True)):
+            text = base.replace("    <application",
+                                '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"\n'
+                                f'        tools:node="{node}" />\n    <application')
+            with self.subTest(node=node):
+                result = run(self.tree({CORE_FILE: CLEAN, MANIFEST: text}))
+                self.assertEqual(result.returncode, 1 if fails else 0, result.stderr)
+                if fails:
+                    self.assertIn(f"{MANIFEST}:{line_of(text, 'WRITE_EXTERNAL_STORAGE')}: "
+                                  "manifest-storage-permission", result.stderr)
+
     def test_manifests_in_other_modules_and_build_types_are_checked(self) -> None:
         bad = MANIFEST_OK.replace('allowBackup="false"', 'allowBackup="true"')
         for relative in ("preview/src/debug/AndroidManifest.xml", "data/src/main/AndroidManifest.xml",
@@ -245,6 +273,22 @@ class PrivateStorageTest(unittest.TestCase):
                   '    <include domain="sharedpref" path="." />\n</full-backup-content>\n')
         relative = "preview/src/debug/res/xml/legacy_backup.xml"
         self.assert_finding({CORE_FILE: CLEAN, relative: legacy}, f"{relative}:4", "backup-include")
+
+    def test_every_backup_mode_must_exclude_something(self) -> None:
+        # A present mode with no <exclude> backs up everything it can reach.
+        empty = BACKUP_OK.replace('    <device-transfer>\n        <exclude domain="root" path="." />\n',
+                                  "    <device-transfer>\n")
+        self.assert_finding({CORE_FILE: CLEAN, BACKUP: empty}, f"{BACKUP}:{line_of(empty, '<device-transfer')}",
+                            "backup-without-exclude")
+        cross = BACKUP_OK.replace("</data-extraction-rules>",
+                                  "    <cross-platform-transfer platform=\"ios\" />\n</data-extraction-rules>")
+        self.assert_finding({CORE_FILE: CLEAN, BACKUP: cross},
+                            f"{BACKUP}:{line_of(cross, '<cross-platform-transfer')}", "backup-without-exclude")
+        relative = "preview/src/main/res/xml/legacy_backup.xml"
+        self.assert_finding({CORE_FILE: CLEAN, relative: "<full-backup-content />\n"}, f"{relative}:1",
+                            "backup-without-exclude")
+        ok = "<full-backup-content>\n    <exclude domain=\"root\" path=\".\" />\n</full-backup-content>\n"
+        self.assertEqual(run(self.tree({CORE_FILE: CLEAN, relative: ok})).returncode, 0)
 
     def test_file_provider_paths_may_not_share_external_or_root_storage(self) -> None:
         self.assertEqual(run(self.tree({CORE_FILE: CLEAN, PATHS: PATHS_OK})).returncode, 0)

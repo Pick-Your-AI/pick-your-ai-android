@@ -233,7 +233,7 @@ APK inspection above proves that for the packaged preview only. `scripts/check_p
 | --- | --- |
 | `world-accessible-mode` | `MODE_WORLD_READABLE`, `MODE_WORLD_WRITEABLE` and `MODE_MULTI_PROCESS` |
 | `shared-storage` | External files, cache, media and OBB directories, `Environment` external and public directories, `MediaStore` and the public `DIRECTORY_*` names |
-| `file-permission-change` | `setReadable`, `setWritable`, `setExecutable`, POSIX permission sets and `chmod`; private files keep the platform's owner-only mode |
+| `file-permission-change` | `setReadable`, `setWritable`, `setExecutable`, POSIX permission sets, `chmod` and `fchmod`; private files keep the platform's owner-only mode |
 | `file-uri-share` | `FileProvider`, `getUriForFile` and `Uri.fromFile`, which hand an app file to another app |
 
 `filesDir`, `noBackupFilesDir`, `cacheDir`, `MODE_PRIVATE` and the Storage Access
@@ -242,10 +242,15 @@ destination and no storage permission is needed) stay allowed. XML in every non-
 source set of every module is parsed too: a manifest fails when it requests or preserves
 legacy external storage (`manifest-legacy-storage`), declares a `sharedUserId`
 (`manifest-shared-user-id`), asks for a storage or media permission
-(`manifest-storage-permission`) or sets `android:allowBackup` to anything but literal
-`false` (`manifest-backup`); a FileProvider `<paths>` file fails when it shares external,
-media or root paths (`shared-file-provider-path`); and a `<data-extraction-rules>` or
-`<full-backup-content>` file fails on any `<include>` (`backup-include`).
+(`manifest-storage-permission`; one stripped with `tools:node="remove"` is allowed) or
+sets `android:allowBackup` to anything but literal `false` (`manifest-backup`). The
+platform default is `true`, so a `<module>/src/main` manifest with an `<application>`
+must also set it to `false` itself; build-type overlays inherit it. A FileProvider
+`<paths>` file fails when it shares external, media or root paths
+(`shared-file-provider-path`); a `<data-extraction-rules>` or `<full-backup-content>` file
+fails on any `<include>` (`backup-include`), and when it, or one of its cloud-backup,
+device-transfer or cross-platform-transfer modes, excludes nothing
+(`backup-without-exclude`), since such a mode backs up everything it can reach.
 
 Comments, string literals, test source sets and failure handling work as for the
 certificate guard, which this guard reuses for shipped XML and line numbers.
