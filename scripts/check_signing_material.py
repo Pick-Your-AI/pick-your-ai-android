@@ -22,8 +22,12 @@ environments arrive, by rejecting:
   private key, API/access/auth key, client secret, signing). Anything placed there is
   compiled into every APK and readable by anyone who has the file. Names ending in a
   `key` word (`OPENAI_KEY`, `openai.key`, `openaiKey`) and `bearer` count too. Model
-  "tokens" as product words (`token_count`, `max_token_limit`, `tokens_label`,
-  `tokenizer`) are not treated as secrets.
+  "tokens" as product words (`token_count`, `max_token_limit`, `maxTokensLimit`,
+  `tokens_label`, `tokenizer`) are not treated as secrets. A bare plural such as
+  `MAX_TOKENS` or `maxTokens` does count, because it can't be told apart from
+  `GITHUB_TOKENS` by name; add a word such as `_LIMIT` or `Count`. camelCase names with
+  more after `Token` (`githubTokenValue`, `authTokenProd`) count as their snake_case
+  forms do.
 - secret-property: a tracked `.properties` file with a key that looks like a secret or
   a signing setting (store file/password, key alias/password).
 - secret-manifest-meta-data: a `<meta-data>` whose name looks like a secret in the
@@ -55,7 +59,13 @@ KEYSTORE_MAGIC = (b"\xfe\xed\xfe\xed", b"\xce\xce\xce\xce")
 SKIPPED_DIRECTORIES = {".git", ".gradle", "build", ".idea", "__pycache__", ".kotlin"}
 
 SECRET_NAME = re.compile(
-    r"secret|bearer|tokens?(?![a-z]|[_.\-]?(?:count|limit|budget|label))|passw(?:or)?d|passphrase|"
+    r"secret|bearer|"
+    # A token name counts unless it is a product word: token_count, maxTokensLimit,
+    # tokens_label, tokenizer. A bare plural (MAX_TOKENS, maxTokens) counts, since it
+    # can't be told apart from GITHUB_TOKENS, and so does camelCase such as
+    # githubTokenValue, as GITHUB_TOKEN_VALUE already does.
+    r"token(?:s(?![_.\-]?(?:count|limit|budget|label))|(?!s|iz|[_.\-]?(?:count|limit|budget|label)))|"
+    r"passw(?:or)?d|passphrase|"
     r"credential|private[_.\-]?key|api[_.\-]?key|access[_.\-]?key|auth[_.\-]?key|signing|"
     r"(?:^|[_.\-])key$|(?-i:[a-z0-9]Key$)",
     re.IGNORECASE)

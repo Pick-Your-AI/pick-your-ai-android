@@ -78,6 +78,13 @@ class GradleRulesTest(unittest.TestCase):
             'buildConfigField("String", "GITHUB_TOKENS", "\\"abc\\"")',
             'resValue("string", "bearer", "abc")',
             'manifestPlaceholders["ANTHROPIC_KEY"] = "abc"',
+            # camelCase with more after Token counts as GITHUB_TOKEN_VALUE does.
+            'buildConfigField("String", "githubTokenValue", "\\"abc\\"")',
+            'resValue("string", "authTokenProd", "abc")',
+            'manifestPlaceholders["sentryTokenString"] = "abc"',
+            # A bare plural can't be told apart from GITHUB_TOKENS, so it fails closed.
+            'buildConfigField("int", "MAX_TOKENS", "4096")',
+            'resValue("integer", "maxTokens", "4096")',
         ]
         for source in cases:
             with self.subTest(source=source):
@@ -101,6 +108,12 @@ class GradleRulesTest(unittest.TestCase):
             'resValue("string", "workload_input_tokens_label", "Input")',
             'resValue("integer", "max_token_count", "4096")',
             'resValue("string", "tokenizer_name", "synthetic")',
+            'resValue("integer", "maxTokenCount", "4096")',
+            'resValue("integer", "maxTokensLimit", "4096")',
+            'resValue("integer", "MAX_TOKENS_LIMIT", "4096")',
+            'resValue("integer", "tokenBudget", "4096")',
+            'resValue("string", "outputTokensLabel", "Output")',
+            'resValue("string", "TokenizerName", "synthetic")',
             'resValue("string", "keyAlias", "Alias")',
             'resValue("string", "monkey", "banana")',
             'buildConfigField("String", "SORT_KEY_ORDER", "\\"asc\\"")',
