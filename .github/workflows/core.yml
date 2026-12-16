@@ -26,7 +26,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install reference validator dependencies
-        run: python -m pip install -r requirements-contracts.txt
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: --force-reinstall -r requirements-contracts.lock
+      - name: Verify Python dependency hash enforcement
+        run: python -m unittest discover -s scripts/tests -p 'test_python_dependency_lock.py' -v
       - name: Verify frozen import and reference conformance
         run: python scripts/check_contracts.py
       - name: Verify versioned synthetic scenario data
@@ -225,6 +228,15 @@ jobs:
                   'differentStoreWithIdenticalBytesGetsItsOwnAttemptAndNoPredecessor()',
                   'artifactAbaAndLifecycleRetirementKeepFreshTokensAndHistoricalBytes()',
               },
+              'ai.pickyour.core.preview.PreviewCurrentFindingSummaryTest': {
+                  'outcomesAndFailedSeverityStaySeparate()',
+                  'unknownSkippedAndPassedObservationsNeverBecomeTargets()',
+                  'severityRanksBeforeRecordOrderAndRuleId()',
+                  'equalSeverityUsesEarliestRecordedSelectionThenRuleId()',
+                  'rankingDoesNotDependOnFindingOrder()',
+                  'unrecordedSelectionIdsAreNeverOfferedAsDestinations()',
+                  'anEmptyCompletedCheckIsCountedAsEmptyNotAsReadiness()',
+              },
           }
           for name, expected in required.items():
               path = pathlib.Path('core/build/test-results/test') / ("TEST-" + name + ".xml")
@@ -241,6 +253,36 @@ jobs:
                   raise SystemExit("Current-draft regression did not execute successfully")
               print(f"Verified {len(cases)} source-named current-draft cases in {name}; no installed-device claim")
           PYCURRENT
+      - name: Require producer-bound Current unknown-phase regressions
+        run: |
+          python - <<'PYCURRENTPHASE'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          name = 'ai.pickyour.core.evaluation.DraftCurrentUnknownPhaseTest'
+          expected = {
+              'unknownApplicabilityDoesNotEvaluateUnsupportedAssertion()',
+              'unknownAssertionRequiresConfirmedApplicability()',
+              'skippedPassAndFailFindingsHaveNoUnknownPhase()',
+              'absentFabricatedAndForeignTracesCannotSupplyPhase()',
+              'sameInputReissuedRequestCannotBorrowAnOldTrace()',
+              'partialWorkOrUnsupportedFailureDiscardsEveryPhase()',
+              'traceAndCompletedCopiesAreImmutableAndPreserveStoredBytes()',
+              'currentTraceDoesNotChangeFrozenReportsOrLegacyFindingBytes()',
+          }
+          path = pathlib.Path('core/build/test-results/test') / ('TEST-' + name + '.xml')
+          suite = ET.parse(path).getroot()
+          cases = suite.findall('testcase')
+          names = [case.attrib.get('name') for case in cases]
+          if suite.tag != 'testsuite' or suite.attrib.get('name') != name or any(case.attrib.get('classname') != name for case in cases):
+              raise SystemExit('Foreign Current unknown-phase regression report')
+          if len(cases) != len(suite.findall('.//testcase')) or set(names) != expected or len(names) != len(expected):
+              raise SystemExit('Missing, blank, nested, extra or repeated Current unknown-phase regression')
+          if int(suite.attrib.get('tests', '-1')) != len(cases) or any(int(suite.attrib.get(key, '-1')) != 0 for key in ('failures', 'errors', 'skipped')):
+              raise SystemExit('Current unknown-phase totals did not pass')
+          if any(suite.find('.//' + tag) is not None for tag in ('failure', 'error', 'skipped')):
+              raise SystemExit('Current unknown-phase regression did not execute successfully')
+          print(f"Verified {len(cases)} exact producer-bound Current unknown-phase cases; no cause or feasible-action claim")
+          PYCURRENTPHASE
       - name: Require selected historical cost admission regressions
         run: |
           python - <<'PYTEST'
@@ -401,6 +443,12 @@ jobs:
               "workLimitsCancellationAndInconsistentOriginalOutputNeverReturnPartialRows()",
               "realSavedObjectiveChangeRetiresOldAuthorityAndOnlyAFreshExplicitCommandCanWrite()",
               "unchangedFailOutcomesStillExposeChangedSelectionAssociationsAndLiteralDetails()",
+              "everyOutcomeTripleHasOneAttributionAndInheritedFailuresAreNeverIntroduced()",
+              "modelProviderConflictIsAttributedAsIntroducedAndItsRepairAsResolved()",
+              "partialFoundationFailureStaysInheritedForEveryCandidateVerdict()",
+              "capacityUnknownAlternativeKeepsItsUnknownVisibleAndNeverResolved()",
+              "unchangedAlwaysFailingRuleIsInheritedAndTradeoffCountsAreImmutable()",
+              "differencesListEveryRowNotUnchangedIncludingRetainedFailuresAndOtherOutcomeChanges()",
           }
           report = pathlib.Path("core/build/test-results/test") / f"TEST-ai.pickyour.core.evaluation.DraftAlternativeInspectionTest.xml"
           suite = ET.parse(report).getroot()
@@ -1393,7 +1441,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install pinned schema validator dependencies
-        run: python -m pip install -r requirements-contracts.txt
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: --force-reinstall -r requirements-contracts.lock
       - name: Ensure experimental SDK inputs
         shell: bash
         run: |
@@ -1440,6 +1489,38 @@ jobs:
               raise SystemExit('Legacy Back regression failed, skipped or has an unexpected result')
           print(f'Verified {len(cases)} SDK 28 legacy Back cases; API 31+ behavior and installed evidence remain separate')
           PYLEGACYBACK
+      - name: Require adaptive form width regressions
+        run: |
+          python - <<'PYFORMWIDTH'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          qualified = 'ai.pickyour.android.preview.PreviewFormWidthActivityTest'
+          expected = {
+              'compactWindowAt320DpFillsTheViewport',
+              'mediumWindowAt600DpFillsTheViewport',
+              'mediumWindowAt839DpFillsTheViewport',
+              'expandedWindowAt840DpReachesTheWidestForm',
+              'expandedWindowAt1200DpCentresTheWidestForm',
+              'extraLargeWindowAt1600DpCentresTheWidestForm',
+              'sideInsetNarrowerThanTheWidestFormFillsTheProtectedViewport',
+              'sideInsetAtExtraLargeWidthCentresInsideTheProtectedViewport',
+              'rightToLeftLayoutCentresTheWidestFormSymmetrically',
+              'doubleDensityStopsTheFormAt840DpNot840Px',
+              'resizingBetweenMediumAndExpandedKeepsPendingInputAndAdaptsTheForm',
+              'widthSpecClampsOnlyOffersWiderThanTheWidestForm',
+          }
+          path = pathlib.Path('preview/build/test-results/testDebugUnitTest') / ('TEST-' + qualified + '.xml')
+          suite = ET.parse(path).getroot()
+          cases = suite.findall('testcase')
+          names = [case.attrib['name'] for case in cases]
+          if suite.attrib.get('name') != qualified or set(names) != expected or len(names) != len(expected):
+              raise SystemExit('Missing, foreign or duplicate adaptive form width regression')
+          if int(suite.attrib['tests']) != len(cases) or any(int(suite.attrib.get(k, '0')) for k in ('failures', 'errors', 'skipped')):
+              raise SystemExit('Adaptive form width regressions did not execute cleanly')
+          if any(case.attrib.get('classname') != qualified or list(case) for case in cases):
+              raise SystemExit('Adaptive form width regression failed, skipped or has an unexpected result')
+          print(f'Verified {len(cases)} simulated SDK 28 form width cases; live resize, emulator and device evidence remain separate')
+          PYFORMWIDTH
       - name: Require configuration bootstrap and lifecycle regressions
         run: |
           python - <<'PYENVIRONMENT'
@@ -3434,6 +3515,33 @@ jobs:
               raise SystemExit("Saved component summary totals contradict executed cases")
           print(f"Verified {len(cases)} simulated saved component summary tests; no catalog resolution or installed-device claim")
           PYTEST
+      - name: Require summary finding-directed action regressions to execute
+        run: |
+          python - <<'PYTEST'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          qualified = "ai.pickyour.android.preview.SummaryFindingActionActivityTest"
+          report = pathlib.Path(f"preview/build/test-results/testDebugUnitTest/TEST-{qualified}.xml")
+          suite = ET.parse(report).getroot()
+          expected = {
+              "completedCheckCountsStaySeparateAndNoDestinationIsInventedWithoutARecordedSelection",
+              "failedObservationOpensItsAffectedRecordedComponentWithoutWriting",
+              "pendingEditsRetireTheFindingActionAndItsCounts",
+              "pauseRetiresTheActionAndResumeOffersOnlyAFreshCurrentDestination",
+              "replacingTheDraftCannotReplayAnOldFindingAction",
+          }
+          cases = suite.findall("testcase")
+          names = [case.attrib.get("name") for case in cases]
+          if suite.attrib.get("name") != qualified or any(case.attrib.get("classname") != qualified for case in cases):
+              raise SystemExit("Foreign summary finding-action results")
+          if set(names) != expected or len(names) != len(set(names)):
+              raise SystemExit("Missing, unexpected or repeated summary finding-action regression")
+          if any(case.findall("failure") or case.findall("error") or case.findall("skipped") for case in cases):
+              raise SystemExit("Summary finding-action regression did not pass")
+          if int(suite.attrib["tests"]) != len(cases) or any(int(suite.attrib[key]) != 0 for key in ("failures", "errors", "skipped")):
+              raise SystemExit("Summary finding-action totals contradict executed cases")
+          print(f"Verified {len(cases)} simulated summary finding-action tests; no remedy, readiness or installed-device claim")
+          PYTEST
       - name: Require local help and public-report consent regressions to execute
         run: |
           python - <<'PYTEST'
@@ -3775,6 +3883,7 @@ jobs:
               "inheritedFindingsAndChoiceConfirmationsMutuallyRetireAlternativeWindows",
               "unsupportedCurrentContextNeverFallsBackToSuccessfulSlotEmptyRows",
               "narrowLargeTextRtlBrowserKeepsEveryLineAndPartControlReachable",
+              "tradeoffSummaryAndDifferencesKeepInheritedFailuresOutOfTheAlternativeWithoutWriting",
           }
           report = pathlib.Path("preview/build/test-results/testDebugUnitTest") / f"TEST-ai.pickyour.android.preview.AlternativeInspectionActivityTest.xml"
           suite = ET.parse(report).getroot()

@@ -10,10 +10,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import ai.pickyour.core.evaluation.DraftCurrentInputs
 import ai.pickyour.core.evaluation.DraftCurrentUnavailable
+import ai.pickyour.core.evaluation.DraftCurrentUnknownPhase
 import ai.pickyour.core.evaluation.DraftCurrentRecheck
 import ai.pickyour.core.evaluation.ProvisionalFindingGuidance
 import ai.pickyour.core.preview.PreviewCurrentDraftAnalysis
 import ai.pickyour.core.preview.PreviewCurrentDraftState
+import ai.pickyour.core.preview.PreviewCurrentFindingSummary
 import ai.pickyour.core.preview.PreviewCurrentUnavailable
 import ai.pickyour.core.preview.PreviewDraftLoad
 import ai.pickyour.core.preview.PreviewStoredDraft
@@ -28,6 +30,8 @@ internal class CurrentDraftCheckSection(
     private val alive: () -> Boolean,
     private val statusChanged: (String) -> Unit,
     private val beforeInspect: () -> Unit,
+    /** Receives a summary only for a completed check bound to that exact acknowledged record; otherwise nulls. */
+    private val findingsChanged: (PreviewStoredDraft?, PreviewCurrentFindingSummary?) -> Unit = { _, _ -> },
 ) : LinearLayout(activity) {
     private class Source(val record: PreviewStoredDraft, val inputs: DraftCurrentInputs, val authority: Any,
         val current: () -> Boolean, val readCurrent: () -> PreviewDraftLoad)
@@ -36,6 +40,8 @@ internal class CurrentDraftCheckSection(
     private var closed = false
     private var dialog: AlertDialog? = null
     private var presented: PreviewCurrentDraftState? = null
+    private var reportedState: PreviewCurrentDraftState? = null
+    private var reportedRecord: PreviewStoredDraft? = null
     private val status = TextView(activity)
     private val affected = TextView(activity)
     private val retry = Button(activity)
@@ -165,6 +171,20 @@ internal class CurrentDraftCheckSection(
         retry.isEnabled = usable && state !is PreviewCurrentDraftState.Rechecking
         inspect.isEnabled = usable && state is PreviewCurrentDraftState.Current
         statusChanged(status.text.toString())
+        reportFindings(state)
+    }
+
+    /** Only a completed outcome whose binding names the captured record's revision and hash is summarized. */
+    private fun reportFindings(state: PreviewCurrentDraftState) {
+        val record = source?.record
+        if (reportedState === state && reportedRecord === record) return
+        reportedState = state
+        reportedRecord = record
+        val current = state as? PreviewCurrentDraftState.Current
+        val bound = record?.takeIf { current != null && current.request.binding.sourceRevision == it.revision &&
+            current.request.binding.sourceHash.hex == it.baselineIdentity.substringAfter(':') }
+        if (current == null || bound == null) { findingsChanged(null, null); return }
+        findingsChanged(bound, PreviewCurrentFindingSummary.of(bound.components.selections.map { it.id }, current.outcome.findings))
     }
 
     private fun showFindings(captured: Source, state: PreviewCurrentDraftState.Current, offset: Int) {
@@ -199,6 +219,10 @@ internal class CurrentDraftCheckSection(
                 "unknown" -> "\n\n" + activity.getString(R.string.current_finding_unknown_meaning)
                 "skipped" -> "\n\n" + activity.getString(R.string.current_finding_skipped_meaning)
                 else -> ""
+            } + when (state.outcome.unknownPhase(row.ruleId)) {
+                DraftCurrentUnknownPhase.APPLICABILITY -> "\n\n" + activity.getString(R.string.current_finding_unknown_applicability)
+                DraftCurrentUnknownPhase.ASSERTION -> "\n\n" + activity.getString(R.string.current_finding_unknown_assertion)
+                null -> ""
             } + when (state.outcome.provisionalGuidance(row.ruleId)) {
                 ProvisionalFindingGuidance.INCOMPLETE -> "\n\n" + activity.getString(R.string.findings_guidance_incomplete)
                 ProvisionalFindingGuidance.REPORTED_INCOMPATIBILITY -> "\n\n" + activity.getString(R.string.findings_guidance_incompatible)

@@ -41,7 +41,7 @@ Install a full JDK 21 (a JRE alone is insufficient), Python 3.12 and dependencie
 
 ```sh
 python -m venv .venv
-.venv/bin/python -m pip install -r requirements-contracts.txt
+.venv/bin/python -m pip install --require-hashes --only-binary=:all: --force-reinstall -r requirements-contracts.lock
 .venv/bin/python scripts/check_contracts.py
 sha256sum --check gradle/wrapper/wrapper.sha256
 ./gradlew --no-daemon :core:check :core:assemble
@@ -63,6 +63,10 @@ trust-store overrides or credentials. The cloud test environment uses its existi
 trusted proxy and a workspace-local JDK; normal checkout commands need no such
 paths. Dependency download requires network on the first run; subsequent cached
 `--offline` runs do not.
+
+The [Python dependency lock](PYTHON_DEPENDENCIES.md) verifies official wheel
+bytes for the existing pinned reference dependencies and rejects unpinned source
+builds. Its offline pip controls remain separate from Android runtime evidence.
 
 ## Boundaries and behavior
 
@@ -240,7 +244,8 @@ Remaining #87 criteria: OS background scheduling/battery/network constraints,
 complete manifest authentication and atomic multi-artifact snapshot policy,
 rights/freshness acceptance, configured total retention and UI degraded states.
 Remaining #104 criteria: integrated browse/edit/save behavior, reconciliation and
-current-versus-cached display. This primitive does not supply network transport,
+current-versus-cached display. The browse section now discloses the exact
+[on-device snapshot identity and local coverage](LOCAL_SNAPSHOT_DISCLOSURE.md). This primitive does not supply network transport,
 authenticity, rights, catalog semantics or a production retention policy. Retained
 total bytes can grow with the original constructors. Explicit optional
 [artifact retention budgets](CACHE_RETENTION_LIMITS.md) now refuse new payloads
