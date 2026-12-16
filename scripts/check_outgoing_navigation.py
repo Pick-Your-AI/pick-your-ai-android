@@ -26,7 +26,10 @@ keeps the three adapters the only exits:
   admitted `ExternalLinkPolicy` link.
 - Outside the three adapters: no activity, service or chooser launch
   (`component-launch`).
-- Inside the adapters: no payload beyond the reviewed one (`outbound-payload`), and
+- Inside the adapters: no payload beyond the reviewed one (`outbound-payload`): no
+  extras of any kind, package, component, class name, selector, ClipData, flags, data,
+  action, URI grant or other send action, and every `Intent(...)` starts from the
+  adapter's one reviewed action. And
   each adapter keeps its contract (`adapter-contract`): a browser adapter names
   `ExternalLinkPolicy`, `LinkDecision.Candidate` and `CATEGORY_BROWSABLE` for each
   `ACTION_VIEW`; the diagnostics adapter sends `ACTION_SEND` of `text/plain` with
@@ -101,20 +104,26 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 LAUNCH = re.compile(
-    r"\bstart(?:Activity|Activities|ActivityForResult|ActivityIfNeeded|"
-    r"IntentSender(?:ForResult)?|Service|ForegroundService)\b|\bbindService\b|"
-    r"\bregisterForActivityResult\b|\bActivityResultContracts?\b|\bcreateChooser\b")
+    r"\bstart(?:Activity|Activities|ActivityForResult|ActivityIfNeeded|NextMatchingActivity|"
+    r"IntentSender(?:ForResult)?|Service|ForegroundService|Chooser)\b|\bbindService\b|"
+    r"\bnavigateUpTo\b|\bregisterForActivityResult\b|\bActivityResultContracts?\b|"
+    r"\bcreateChooser\b|\bShareCompat\b")
 
 # Anything an adapter could add to an outgoing Intent beyond its reviewed payload. A bare
 # `data =`/`type =` inside `apply { }` counts too; local `val`/`var` declarations do not.
 PAYLOAD = re.compile(
-    r"\bputExtras?\b|\bputParcelableArrayListExtra\b|\bputStringArrayListExtra\b|"
+    r"\bput\w*Extras?\b|\breplaceExtras\b|\bfillIn\b|"
     r"\bset(?:Package|Component|ClassName|Selector|ClipData|Flags|Data|DataAndType|"
-    r"DataAndNormalize|TypeAndNormalize|Type|Identifier)\s*\(|\baddFlags\b|"
+    r"DataAndNormalize|TypeAndNormalize|Type|Identifier|Action)\s*\(|\baddFlags\b|"
     r"(?:\.\s*|(?<![\w.])(?<!val )(?<!var ))"
-    r"(?:`package`|component|selector|clipData|flags|data|type|identifier)\s*=(?!=)|"
+    r"(?:`package`|component|selector|clipData|flags|data|type|identifier|action)\s*=(?!=)|"
+    r"\bComponentName\b|\bmake(?:MainActivity|MainSelectorActivity|RestartActivityTask)\b|"
     r"\bFLAG_GRANT_\w+|\bgrantUriPermission\b|\bClipData\b|\bEXTRA_(?!TEXT\b)\w+|"
     r"\bACTION_(?:SEND(?:TO|_MULTIPLE)?|EDIT|INSERT|DIAL|CALL|WEB_SEARCH)\b")
+# Every Intent an adapter builds starts from its one reviewed action, never a string or a
+# component: `Intent(Intent.ACTION_VIEW, ...)` in a browser adapter, `Intent(Intent.ACTION_SEND)`
+# in the diagnostics adapter.
+CONSTRUCTOR = re.compile(r"\bIntent\s*\(")
 
 # The admitted link, as both browser adapters write it.
 ADMITTED_URI = re.compile(
@@ -161,11 +170,23 @@ def adapter_contract(relative: str, code: str, raw: str) -> list[int]:
     problems: list[int] = []
     if VIEW.search(code):
         problems.append(first_line(code, VIEW))
-    types = re.findall(r"(?<![\w.])(?<!val )(?<!var )type\s*=(?!=)\s*\"([^\"\n]*)\"", raw)
+    # The MIME type is a string, so read it from the raw text, but only where the `type`
+    # assignment itself is code: a comment that quotes the literal does not count.
+    types = [m.group(1) for m in
+             re.finditer(r"(?<![\w.])(?<!val )(?<!var )type\s*=(?!=)\s*\"([^\"\n]*)\"", raw)
+             if code.startswith("type", m.start())]
     if (not re.search(r"\bIntent\s*\.\s*ACTION_SEND\b", code) or
-            not re.search(r"\bIntent\s*\.\s*EXTRA_TEXT\b", code) or types != ["text/plain"]):
+            not re.search(r"\bIntent\s*\.\s*EXTRA_TEXT\b", code) or types != ["text/plain"] or
+            len(re.findall(r"(?<![\w.])(?<!val )(?<!var )type\s*=(?!=)", code)) != 1):
         problems.append(first_line(code, re.compile(r"\bACTION_SEND\b")))
     return problems
+
+
+def stray_constructors(code: str, action: str) -> list[int]:
+    """Lines of `Intent(...)` calls in an adapter that do not start from its reviewed action."""
+    expected = re.compile(rf"\s*Intent\s*\.\s*{action}\b")
+    return [line_of(code, m.start()) for m in CONSTRUCTOR.finditer(code)
+            if not expected.match(code, m.end())]
 
 
 def scan_source(relative: str, raw: str) -> list[tuple[int, str]]:
@@ -174,9 +195,11 @@ def scan_source(relative: str, raw: str) -> list[tuple[int, str]]:
     if relative in BROWSER_ADAPTERS:
         findings.extend(line_findings(blank(code, ADMITTED_URI), RULES))
         findings.extend(line_findings(code, (("outbound-payload", PAYLOAD),)))
+        findings.extend((number, "outbound-payload") for number in stray_constructors(code, "ACTION_VIEW"))
     elif relative in SHARE_ADAPTERS:
         findings.extend(line_findings(code, RULES))
         findings.extend(line_findings(blank(code, SHARE_PAYLOAD), (("outbound-payload", PAYLOAD),)))
+        findings.extend((number, "outbound-payload") for number in stray_constructors(code, "ACTION_SEND"))
     else:
         findings.extend(line_findings(code, RULES + (("component-launch", LAUNCH),)))
     if relative in ADAPTERS:

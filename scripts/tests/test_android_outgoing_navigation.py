@@ -87,6 +87,9 @@ CASES = {
         "val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) {}",
         "val chooser = Intent.createChooser(intent, title)",
         "activity.startIntentSender(sender, null, 0, 0, 0)",
+        "activity.navigateUpTo(intent)",
+        "activity.startNextMatchingActivity(intent)",
+        "ShareCompat.IntentBuilder(activity).setType(t).startChooser()",
     ),
 }
 
@@ -191,12 +194,32 @@ class OutgoingNavigationTest(unittest.TestCase):
             ".apply { clipData = ClipData.newRawUri(null, uri) }",
             ".apply { data = other }",
             '.apply { `package` = "com.example" }',
+            ".putCharSequenceArrayListExtra(k, values)",
+            ".putIntegerArrayListExtra(k, values)",
+            ".apply { replaceExtras(bundle) }",
+            ".apply { fillIn(other, 0) }",
+            '.setAction("com.example.OTHER")',
+            '.apply { action = "com.example.OTHER" }',
+            ".apply { component = ComponentName(activity, cls) }",
         )
         for adapter in BROWSER_ADAPTERS_FOR_TEST:
             for addition in additions:
                 with self.subTest(adapter=adapter, addition=addition):
                     tampered = replace_once(real(adapter), anchor, f"{anchor}{addition}")
                     self.assert_finding({adapter: tampered}, adapter, "outbound-payload")
+
+    def test_adapter_intents_start_only_from_their_reviewed_action(self) -> None:
+        view = "Intent(Intent.ACTION_VIEW, "
+        for adapter in BROWSER_ADAPTERS_FOR_TEST:
+            for other in ('Intent("com.example.OTHER", ', "Intent(ComponentName(activity, cls), ",
+                          "Intent.makeRestartActivityTask(cn).setData("):
+                with self.subTest(adapter=adapter, other=other):
+                    tampered = replace_once(real(adapter), view, other)
+                    self.assert_finding({adapter: tampered}, adapter, "outbound-payload")
+        for other in ('Intent("com.example.SEND")', "Intent(ComponentName(activity, cls))", "Intent()"):
+            with self.subTest(adapter=DIAGNOSTICS, other=other):
+                tampered = replace_once(real(DIAGNOSTICS), "Intent(Intent.ACTION_SEND)", other)
+                self.assert_finding({DIAGNOSTICS: tampered}, DIAGNOSTICS, "outbound-payload")
 
     def test_browser_adapters_keep_policy_and_browsable_category(self) -> None:
         for adapter in BROWSER_ADAPTERS_FOR_TEST:
@@ -219,7 +242,10 @@ class OutgoingNavigationTest(unittest.TestCase):
                 replace_once(text, 'type = "text/plain"', 'type = "*/*"'),
                 replace_once(text, "Intent(Intent.ACTION_SEND)", "Intent(Intent.ACTION_VIEW)"),
                 replace_once(text, "putExtra(Intent.EXTRA_TEXT, report.text)", "putExtra(\"t\", report.text)"),
-                text + '\nprivate fun again() = Intent().apply { type = "text/html" }\n',
+                text + '\nprivate fun again() = Intent(Intent.ACTION_SEND).apply { type = "text/html" }\n',
+                replace_once(text, 'type = "text/plain"', "type = report.mimeType"),
+                replace_once(text, 'type = "text/plain"', "type = report.mimeType")
+                + '\n// Sharesheet MIME type = "text/plain" for the reviewed report\n',
             ),
             "outbound-payload": (
                 replace_once(text, "putExtra(Intent.EXTRA_TEXT, report.text)",
@@ -239,6 +265,10 @@ class OutgoingNavigationTest(unittest.TestCase):
             for variant in variants:
                 with self.subTest(rule=rule, variant=variants.index(variant)):
                     self.assert_finding({DIAGNOSTICS: variant}, DIAGNOSTICS, rule)
+
+    def test_a_comment_quoting_the_mime_type_is_not_code(self) -> None:
+        text = real(DIAGNOSTICS) + '\n// Sharesheet MIME type = "text/plain" for the reviewed report\n'
+        self.assert_clean({SCREEN: CLEAN, DIAGNOSTICS: text})
 
     def test_a_listed_adapter_that_is_gone_fails_closed(self) -> None:
         for adapter in ADAPTERS:

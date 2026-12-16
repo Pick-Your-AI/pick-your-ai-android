@@ -159,8 +159,10 @@ parent coordination should transfer this partial evidence without closing issues
 
 ## Only the reviewed adapters leave the app (#89, partial)
 
-`scripts/check_outgoing_navigation.py` keeps the three explicit, one-use exits above the
-only ways the app hands work to another app. It runs through
+`scripts/check_outgoing_navigation.py` keeps three explicit, one-use exits the only ways
+the app hands work to another app: the source-navigation adapter above, the fixed
+project page in [SUPPORT_HELP.md](SUPPORT_HELP.md) and the text-only report in
+[LOCAL_DIAGNOSTICS.md](LOCAL_DIAGNOSTICS.md). It runs through
 `scripts/tests/test_android_outgoing_navigation.py` in the existing `test_android*.py`
 CI step.
 
@@ -172,9 +174,9 @@ CI step.
 | `pending-intent` | `PendingIntent` and `PendingIntentCompat` |
 | `intent-from-text` | `Intent.parseUri`, `Intent.getIntent` and the intent URI schemes |
 | `uri-from-text` | `Uri.parse`, `Uri.fromParts`, `Uri.Builder`, `toUri` and `buildUpon`, except `Uri.parse(<candidate>.link.uri.toString())` in a browser adapter |
-| `component-launch` | Starting an activity or service, binding a service, an activity-result launcher or a chooser, outside the three adapters |
-| `outbound-payload` | In an adapter, anything beyond its reviewed Intent: extras, package, component, class name, selector, ClipData, flags, data, URI grants or another send action |
-| `adapter-contract` | `LocalHelp` or `CatalogSourceNavigation` without `ExternalLinkPolicy`, `LinkDecision.Candidate` and a `CATEGORY_BROWSABLE` for each `ACTION_VIEW`; `LocalDiagnostics` without `ACTION_SEND` of `text/plain` with `EXTRA_TEXT`, or with any `ACTION_VIEW` |
+| `component-launch` | Starting an activity or service, `navigateUpTo`, `startNextMatchingActivity`, binding a service, an activity-result launcher, `ShareCompat` or a chooser, outside the three adapters |
+| `outbound-payload` | In an adapter, anything beyond its reviewed Intent: extras of any kind (`put*Extra*`, `replaceExtras`, `fillIn`), package, component, `ComponentName`, class name, selector, ClipData, flags, data, action, URI grants or another send action, and any `Intent(...)` that does not start from the adapter's one reviewed action |
+| `adapter-contract` | `LocalHelp` or `CatalogSourceNavigation` without `ExternalLinkPolicy`, `LinkDecision.Candidate` and a `CATEGORY_BROWSABLE` for each `ACTION_VIEW`; `LocalDiagnostics` without `ACTION_SEND`, `EXTRA_TEXT` and exactly one `type = "text/plain"` in code (a comment quoting it does not count), or with any `ACTION_VIEW` |
 | `missing-adapter` | A listed adapter file that no longer exists, so the list cannot outlive the code it allows |
 
 The browser adapters are `LocalHelp` and `CatalogSourceNavigation`; the text-only
@@ -190,6 +192,7 @@ This is a source check. It does not inspect third-party libraries, reflection, a
 release build or a device. The packaged manifest's components and filters stay with
 [PACKAGED_PREVIEW_POLICY.md](PACKAGED_PREVIEW_POLICY.md). It cannot prove that the value
 passed to the allowed `Uri.parse` came from the policy rather than another object of
-the same shape; the paused-looper Activity cases above cover the actual dispatch.
+the same shape; the adapters' own paused-looper Activity cases (above, and in the two
+linked documents) cover the actual dispatch.
 Installed browser and handler behavior, verified App Links and #89's release-build
 inspection and receiving review stay open.
