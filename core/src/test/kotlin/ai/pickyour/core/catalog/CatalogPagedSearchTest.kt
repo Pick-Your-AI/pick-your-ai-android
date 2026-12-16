@@ -113,7 +113,7 @@ class CatalogPagedSearchTest {
         assertTrue(search.fail(failing, CatalogSearchFailure.TIMED_OUT))
         val failed = search.snapshot() as CatalogSearchState.Results
         assertEquals(10, failed.items.size)
-        assertEquals(NextPage.Failed(CatalogSearchFailure.TIMED_OUT), failed.next)
+        assertEquals(NextPage.Failed(CatalogSearchFailure.TIMED_OUT, retryable = true), failed.next)
         assertNull(search.loadNext()) // A failed page is retried explicitly, never skipped.
 
         val retry = requireNotNull(search.retry())
@@ -142,7 +142,7 @@ class CatalogPagedSearchTest {
         val first = search.search(request)
         assertEquals(CatalogSearchState.Loading(request, false), search.snapshot())
         assertTrue(search.fail(first, CatalogSearchFailure.OFFLINE))
-        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.OFFLINE, false), search.snapshot())
+        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.OFFLINE, false, retryable = true), search.snapshot())
         val retry = requireNotNull(search.retry())
         assertNull(retry.token)
         assertTrue(search.cancel(retry))
@@ -183,7 +183,7 @@ class CatalogPagedSearchTest {
         val request = CatalogSearchRequest(hash, kind = "model")
         val invalid = CatalogPagedSearch()
         assertTrue(invalid.complete(invalid.search(request), CatalogSearchPage(listOf(item("w", "workload")), null)))
-        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.INVALID_RESPONSE, false), invalid.snapshot())
+        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.INVALID_RESPONSE, false, retryable = true), invalid.snapshot())
         assertTrue(invalid.complete(invalid.retry()!!, CatalogSearchPage(listOf(item("m"), item("m")), null)))
         assertEquals(CatalogSearchFailure.INVALID_RESPONSE, (invalid.snapshot() as CatalogSearchState.Failed).failure)
         val tooBig = List(CatalogPagedSearch.MAX_PAGE_ITEMS + 1) { item("m$it") }
@@ -194,7 +194,7 @@ class CatalogPagedSearchTest {
         val token = CatalogPageToken("same")
         assertTrue(looping.complete(looping.search(request), CatalogSearchPage(listOf(item("a")), token)))
         assertTrue(looping.complete(looping.loadNext()!!, CatalogSearchPage(listOf(item("b")), token)))
-        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE), (looping.snapshot() as CatalogSearchState.Results).next)
+        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE, retryable = false), (looping.snapshot() as CatalogSearchState.Results).next)
         assertNull(looping.retry())
 
         val limited = CatalogPagedSearch(maxResults = 2)
@@ -202,7 +202,7 @@ class CatalogPagedSearchTest {
         assertTrue(limited.complete(limited.loadNext()!!, CatalogSearchPage(listOf(item("c")), null)))
         val capped = limited.snapshot() as CatalogSearchState.Results
         assertEquals(listOf("a", "b"), capped.items.map { it.id })
-        assertEquals(NextPage.Failed(CatalogSearchFailure.RESULT_LIMIT), capped.next)
+        assertEquals(NextPage.Failed(CatalogSearchFailure.RESULT_LIMIT, retryable = false), capped.next)
         assertNull(limited.retry())
         assertThrows(IllegalArgumentException::class.java) { CatalogPageToken("") }
         assertThrows(IllegalArgumentException::class.java) { CatalogPageToken("a\nb") }
@@ -215,7 +215,7 @@ class CatalogPagedSearchTest {
         val request = CatalogSearchRequest(hash)
         val search = CatalogPagedSearch(maxResults = 1)
         assertTrue(search.complete(search.search(request), CatalogSearchPage(listOf(item("a"), item("b")), null)))
-        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.RESULT_LIMIT, false), search.snapshot())
+        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.RESULT_LIMIT, false, retryable = false), search.snapshot())
         assertNull(search.retry())
         // An adapter that reports the limit itself gets the same terminal outcome.
         val reported = CatalogPagedSearch()
@@ -236,7 +236,7 @@ class CatalogPagedSearchTest {
             assertTrue(empty.complete(ticket, CatalogSearchPage(emptyList(), CatalogPageToken("p$n"))))
             if (n < 4) ticket = requireNotNull(empty.loadNext())
         }
-        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.INVALID_RESPONSE, false), empty.snapshot())
+        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.INVALID_RESPONSE, false, retryable = false), empty.snapshot())
         assertNull(empty.retry())
         assertNull(empty.loadNext())
 
@@ -246,7 +246,7 @@ class CatalogPagedSearchTest {
         for (n in 2..5) assertTrue(repeating.complete(repeating.loadNext()!!, CatalogSearchPage(listOf(item("a")), CatalogPageToken("p$n"))))
         val stopped = repeating.snapshot() as CatalogSearchState.Results
         assertEquals(listOf("a"), stopped.items.map { it.id })
-        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE), stopped.next)
+        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE, retryable = false), stopped.next)
         assertNull(repeating.retry())
 
         // A source that returns a new row within the allowance keeps paging normally, ending at a null token.
@@ -270,7 +270,7 @@ class CatalogPagedSearchTest {
         val state = search.snapshot() as CatalogSearchState.Results
         assertEquals(listOf("a", "b", "c"), state.items.map { it.id })
         assertNotEquals(NextPage.None, state.next)
-        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE), state.next)
+        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE, retryable = false), state.next)
         assertNull(search.retry())
         assertNull(search.loadNext())
 
@@ -282,6 +282,32 @@ class CatalogPagedSearchTest {
         assertTrue(restart.complete(restart.retry()!!, CatalogSearchPage(listOf(item("a")), CatalogPageToken("p1"))))
         assertTrue(restart.complete(restart.loadNext()!!, CatalogSearchPage(listOf(item("b")), null)))
         assertEquals(NextPage.None, (restart.snapshot() as CatalogSearchState.Results).next)
+    }
+
+    @Test
+    fun `failure states say whether a retry is possible without calling retry`() {
+        val request = CatalogSearchRequest(hash, kind = "model")
+        val search = CatalogPagedSearch()
+        assertTrue(search.complete(search.search(request), CatalogSearchPage(listOf(item("a")), CatalogPageToken("p1"))))
+        // A malformed next page and an adapter-reported failure are both retryable.
+        assertTrue(search.complete(search.loadNext()!!, CatalogSearchPage(listOf(item("w", "workload")), null)))
+        val malformed = search.snapshot() as CatalogSearchState.Results
+        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE, retryable = true), malformed.next)
+        assertTrue(search.fail(search.retry()!!, CatalogSearchFailure.SERVICE_UNAVAILABLE))
+        assertEquals(NextPage.Failed(CatalogSearchFailure.SERVICE_UNAVAILABLE, retryable = true),
+            (search.snapshot() as CatalogSearchState.Results).next)
+        // The same failure value from a terminal stop is marked, and retry leaves the state untouched.
+        assertTrue(search.complete(search.retry()!!, CatalogSearchPage(listOf(item("b")), CatalogPageToken("p1"))))
+        val stopped = search.snapshot()
+        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE, retryable = false),
+            (stopped as CatalogSearchState.Results).next)
+        assertEquals(listOf("a", "b"), stopped.items.map { it.id })
+        assertNull(search.retry())
+        assertSame(stopped, search.snapshot())
+        // A new search starts over and is retryable again.
+        assertTrue(search.fail(search.search(request), CatalogSearchFailure.TIMED_OUT))
+        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.TIMED_OUT, false, retryable = true), search.snapshot())
+        assertNotNull(search.retry())
     }
 
     @Test

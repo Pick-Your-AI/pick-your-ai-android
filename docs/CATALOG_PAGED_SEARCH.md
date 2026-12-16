@@ -36,8 +36,10 @@ and reports the result back. The holder decides what the list may show:
   add no new rows while still offering a continuation, stops loading with an
   invalid-response failure rather than an end of results, because later rows may
   be missing. A configurable total (default 1,000 rows) stops loading with a
-  distinct limit state. None of these three stops can be retried; rows already
-  shown stay visible, and a new search starts over.
+  distinct limit state. None of these three stops can be retried: both failure
+  states carry `retryable = false`, so a screen can offer a new search instead of
+  Retry without calling `retry()`. Rows already shown stay visible, and a new
+  search starts over.
 - **Snapshot change:** the first search after the snapshot digest changes is
   marked `snapshotChanged`, so the screen can tell the user the catalog differs
   from the list they saw.
@@ -59,7 +61,8 @@ query result, query/facet/sort combinations, pages of an old query returned in
 reverse order after a newer query, an intermediate page timeout with a retry
 that overlaps earlier rows, first-page failure and cancellation, a snapshot
 change, malformed and looping pages, a run of pages with no new rows, the
-result limit on the first and later pages, redacted diagnostics and fifty
+result limit on the first and later pages, the `retryable` flag on each kind of
+failure, redacted diagnostics and fifty
 concurrent superseded completions. These are JVM tests only.
 
 ## Not done here

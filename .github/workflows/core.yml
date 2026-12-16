@@ -125,6 +125,7 @@ jobs:
                   'a first page over the result limit cannot be retried()',
                   'pages that add no rows while offering new tokens stop and cannot be retried()',
                   'a repeated continuation token fails instead of looking complete()',
+                  'failure states say whether a retry is possible without calling retry()',
           }
           path = pathlib.Path('core/build/test-results/test') / ("TEST-" + qualified + ".xml")
           suite = ET.parse(path).getroot()

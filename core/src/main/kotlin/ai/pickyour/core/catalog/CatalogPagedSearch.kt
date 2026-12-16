@@ -70,9 +70,16 @@ sealed interface CatalogSearchState {
     /** First page in flight. [snapshotChanged] tells the user the catalog differs from the previous list. */
     data class Loading(val request: CatalogSearchRequest, val snapshotChanged: Boolean) : CatalogSearchState
 
-    /** The first page failed; nothing from another query or snapshot is shown in its place. */
-    data class Failed(val request: CatalogSearchRequest, val failure: CatalogSearchFailure, val snapshotChanged: Boolean) :
-        CatalogSearchState
+    /**
+     * The first page failed; nothing from another query or snapshot is shown in its place.
+     * When [retryable] is false, [CatalogPagedSearch.retry] refuses and only a new search can start over.
+     */
+    data class Failed(
+        val request: CatalogSearchRequest,
+        val failure: CatalogSearchFailure,
+        val snapshotChanged: Boolean,
+        val retryable: Boolean,
+    ) : CatalogSearchState
 
     /** A completed search with no results, distinct from a failure or an unavailable catalog. */
     data class Empty(val request: CatalogSearchRequest, val snapshotChanged: Boolean) : CatalogSearchState
@@ -92,7 +99,8 @@ sealed interface NextPage {
     data object None : NextPage
     data object Available : NextPage
     data object Loading : NextPage
-    data class Failed(val failure: CatalogSearchFailure) : NextPage
+    /** When [retryable] is false, the rows shown are final for this search; only a new search continues. */
+    data class Failed(val failure: CatalogSearchFailure, val retryable: Boolean) : NextPage
 }
 
 /**
@@ -152,11 +160,12 @@ class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
 
     /**
      * Fresh ticket for the failed first or next page. Loaded results are kept and never duplicated.
-     * Null after the result limit or a misbehaving source, where a retry could only repeat the failure.
+     * Null when the failure is marked not retryable (the result limit or a misbehaving source), where a
+     * retry could only repeat it; screens read `retryable` from the state instead of calling this to find out.
      */
     @Synchronized
-    fun retry(): CatalogPageTicket? = if (terminal) null else when (val state = current) {
-        is CatalogSearchState.Failed -> {
+    fun retry(): CatalogPageTicket? = when (val state = current) {
+        is CatalogSearchState.Failed -> if (!state.retryable) null else {
             // Start the list again from the first page, with no rows or continuations carried over.
             seenTokens.clear()
             nextToken = null
@@ -166,7 +175,8 @@ class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
         }
         is CatalogSearchState.Results -> {
             val token = nextToken
-            if (state.next !is NextPage.Failed || token == null) null else {
+            val next = state.next
+            if (next !is NextPage.Failed || !next.retryable || token == null) null else {
                 current = state.copy(next = NextPage.Loading)
                 issue(state.request, token)
             }
@@ -264,10 +274,11 @@ class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
         current = if (ticket.token == null || state !is CatalogSearchState.Results || loaded.isEmpty()) {
             loaded.clear()
             loadedKeys.clear()
-            CatalogSearchState.Failed(ticket.request, failure, snapshotChanged)
+            CatalogSearchState.Failed(ticket.request, failure, snapshotChanged, retryable = !terminal)
         } else {
             // Rows this page already added stay visible with the failure after them.
-            state.copy(items = Collections.unmodifiableList(loaded.toList()), next = NextPage.Failed(failure))
+            state.copy(items = Collections.unmodifiableList(loaded.toList()),
+                next = NextPage.Failed(failure, retryable = !terminal))
         }
         return true
     }
