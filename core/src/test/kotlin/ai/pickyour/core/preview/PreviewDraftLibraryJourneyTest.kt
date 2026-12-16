@@ -36,10 +36,11 @@ class PreviewDraftLibraryJourneyTest {
         val partial = save(partialCreated.id, partialCreated.record, PreviewDraftFields("partial"),
             PreviewDraftContext(objective = "objective only"))
         val renamed = save(partialCreated.id, partial, PreviewDraftFields("renamed partial"))
+        // Snapshot the source before duplicating and selecting it, so a rewrite by either is caught.
+        val partialFiles = files(partialCreated.id)
+        val emptyFiles = files(empty.id)
         val duplicate = library().duplicate(renamed) as PreviewLibraryCreate.Saved
         assertEquals(PreviewActiveWrite.Saved, PreviewActiveDraftStore(root).select(partialCreated.id))
-        val emptyFiles = files(empty.id)
-        val partialFiles = files(partialCreated.id)
 
         val reopened = inventory()
         assertEquals(partialCreated.id.value, reopened.active)
@@ -75,7 +76,7 @@ class PreviewDraftLibraryJourneyTest {
             assertEquals("2", sourceRevision)
             assertEquals(renamed.baselineIdentity.substringAfter(':'), sourceHash)
         }
-        assertEquals(partialFiles, files(partialCreated.id), "duplicate must not rewrite its source")
+        assertEquals(partialFiles, files(partialCreated.id), "duplicate and selection must not rewrite the source")
 
         assertEquals("Deleted", probe("delete", duplicate.id.value).single())
         val afterDelete = inventory()
@@ -104,6 +105,7 @@ class PreviewDraftLibraryJourneyTest {
         val charlie = created().let { save(it.id, it.record, PreviewDraftFields("charlie")) to it.id }
         val pointer = root.resolve(bravo.second.value).resolve("revisions/active")
         Files.writeString(pointer, "synthetic unreadable pointer")
+        val bravoFiles = files(bravo.second)
 
         for (point in listOf(CacheWritePoint.STAGED, CacheWritePoint.ARTIFACT_PUBLISHED, CacheWritePoint.POINTER_STAGED)) {
             val full = PreviewDraftPersistence(LocalDraftStore(root.resolve(charlie.second.value), { directory ->
@@ -126,6 +128,7 @@ class PreviewDraftLibraryJourneyTest {
         }
         assertEquals("failed:${DraftStorageFailure.CORRUPT}", reopened.entries.getValue(bravo.second.value).state)
         assertEquals("synthetic unreadable pointer", Files.readString(pointer), "listing must not repair or drop the corrupt row")
+        assertEquals(bravoFiles, files(bravo.second), "listing must leave every byte of the corrupt row untouched")
         with(reopened.entries.getValue(charlie.second.value)) {
             assertEquals("available", state)
             assertEquals(charlie.first.baselineIdentity, baseline, "last acknowledged revision survives storage-full")
@@ -174,19 +177,21 @@ class PreviewDraftLibraryJourneyTest {
         // The worker's own classpath, so the child also sees core resources (frozen schemas) and the
         // validator that decoding a draft with component selections needs.
         val classpath = System.getProperty("java.class.path")
+        val output = Files.createTempFile("journey-probe-", ".stdout")
         val errors = Files.createTempFile("journey-probe-", ".stderr")
+        // Both streams go to files, so a hung child cannot block a pipe read before the timeout.
         val process = ProcessBuilder(listOf(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-cp", classpath, PreviewLibraryJourneyProbe::class.java.name, args[0], root.toString()) + args.drop(1))
-            .redirectError(errors.toFile()).start()
+            .redirectOutput(output.toFile()).redirectError(errors.toFile()).start()
         try {
-            val output = process.inputStream.use { String(it.readNBytes(1 shl 16), Charsets.UTF_8) }
             assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Journey probe timed out")
             val diagnostic = Files.newInputStream(errors).use { String(it.readNBytes(8192), Charsets.UTF_8) }
                 .lines().filterNot { it.startsWith("Picked up ") }.joinToString("\n")
             assertEquals(0, process.exitValue(), diagnostic)
-            return output.lines().filter { it.isNotEmpty() }
+            return Files.readAllLines(output, Charsets.UTF_8).filter { it.isNotEmpty() }
         } finally {
             if (process.isAlive) process.destroyForcibly()
+            Files.deleteIfExists(output)
             Files.deleteIfExists(errors)
         }
     }

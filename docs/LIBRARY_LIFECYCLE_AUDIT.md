@@ -131,8 +131,9 @@ but do not establish a device's ENOSPC, filesystem or power-loss result.
 ### Cross-process library journeys
 
 `PreviewDraftLibraryJourneyTest` runs the issue's two named validation journeys
-against the canonical library, with every reopen and deletion in a new JVM
-(`PreviewLibraryJourneyProbe`), so no in-process object, lock or cache survives.
+against the canonical library, with every verification listing and deletion in
+a new JVM (`PreviewLibraryJourneyProbe`), so no in-process object, lock or cache
+survives into them; follow-up edits use a fresh in-process library instance.
 
 - **Empty and partial builds:** an empty build and a partial build (objective
   only, no context) are created; the partial build is renamed by an explicit
