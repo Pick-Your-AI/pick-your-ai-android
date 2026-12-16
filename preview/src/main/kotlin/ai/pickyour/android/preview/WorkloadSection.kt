@@ -77,6 +77,7 @@ class WorkloadSection(context: Context, initial: PreviewWorkloadInputs,
                         updateState(); changed()
                     }
                 })
+                minHeight = kotlin.math.ceil(48 * context.resources.displayMetrics.density.toDouble()).toInt()
             }
             caption.labelFor = editor.id
             editors.add(editor); addView(editor)
