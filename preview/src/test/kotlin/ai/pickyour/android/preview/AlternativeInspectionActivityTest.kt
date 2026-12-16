@@ -630,6 +630,8 @@ class AlternativeInspectionActivityTest {
         assertEquals(activity.getString(R.string.alternative_tradeoffs, t.introducedFailures, t.resolvedFailures,
             t.inheritedFailures, t.unknownForAlternative), menu.findViewById<TextView>(R.id.alternative_tradeoffs).text.toString())
         val changed = expected.observations.withIndex().filter { it.value.attribution != DraftAlternativeAttribution.UNCHANGED }
+        // The differences list is every row not marked unchanged, retained failures and other changes included.
+        assertEquals(expected.tradeoffs.differenceIndices, changed.map { it.index })
         assertEquals(activity.getString(R.string.alternative_differences, changed.size),
             menu.findViewById<Button>(R.id.alternative_differences).text.toString())
         fun label(index: Int, row: DraftAlternativeRuleObservation) =

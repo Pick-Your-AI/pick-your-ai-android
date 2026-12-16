@@ -57,7 +57,7 @@
     <string name="alternative_gap_quality">No measured quality comparison is supplied.</string>
     <string name="alternative_gap_readiness">No runtime readiness, deployment, promotion or permission is established.</string>
     <string name="alternative_tradeoffs">Compared with the current choice under the same captured basis: introduced failures %1$d, resolved failures %2$d, failures that also occur with the slot empty %3$d, rules unknown for this alternative %4$d. A failure that also occurs with the slot empty is inherited from the rest of the saved draft and is not caused by this alternative. These counts are not a score or ranking.</string>
-    <string name="alternative_differences">Introduced, resolved, inherited and unknown rules (%1$d)</string>
+    <string name="alternative_differences">All rules not marked unchanged (%1$d)</string>
     <string name="alternative_attribution_inherited_failure">inherited failure</string>
     <string name="alternative_attribution_inherited_failure_not_resolved">inherited failure, not resolved</string>
     <string name="alternative_attribution_retained_failure">failure kept</string>

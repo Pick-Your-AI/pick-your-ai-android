@@ -150,6 +150,12 @@ class DraftAlternativeTradeoffs internal constructor(observations: List<DraftAlt
         count(DraftAlternativeAttribution.INHERITED_FAILURE_NOT_RESOLVED)
     val unknownForAlternative: Int get() = count(DraftAlternativeAttribution.REMAINING_UNKNOWN) +
         count(DraftAlternativeAttribution.INTRODUCED_UNKNOWN)
+    /**
+     * Positions, in full rule order, of every row whose attribution is not [DraftAlternativeAttribution.UNCHANGED].
+     * This covers every other attribution, including retained failures and other outcome changes.
+     */
+    val differenceIndices: List<Int> = Collections.unmodifiableList(
+        observations.indices.filter { observations[it].attribution != DraftAlternativeAttribution.UNCHANGED })
     override fun toString(): String = "DraftAlternativeTradeoffs"
 }
 

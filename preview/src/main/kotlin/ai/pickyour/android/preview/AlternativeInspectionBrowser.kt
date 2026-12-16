@@ -174,9 +174,7 @@ internal class AlternativeInspectionBrowser(
         button(R.id.alternative_rules, activity.getString(R.string.alternative_rules, completed.observations.size)) {
             rules(0)
         }
-        val changed = completed.observations.indices.filter {
-            completed.observations[it].attribution != DraftAlternativeAttribution.UNCHANGED
-        }
+        val changed = completed.tradeoffs.differenceIndices
         button(R.id.alternative_differences, activity.getString(R.string.alternative_differences, changed.size)) {
             differences(changed, 0)
         }

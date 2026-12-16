@@ -466,4 +466,39 @@ class DraftAlternativeInspectionTest {
         }
         assertTradeoffsSum(inspected)
     }
+
+    private fun assertDifferencesAreEveryRowNotUnchanged(inspected: DraftAlternativeOutcome.Completed) {
+        val expected = inspected.observations.withIndex().filter { it.value.attribution != DraftAlternativeAttribution.UNCHANGED }.map { it.index }
+        assertEquals(expected, inspected.tradeoffs.differenceIndices)
+        assertEquals(inspected.tradeoffs.total - inspected.tradeoffs.count(DraftAlternativeAttribution.UNCHANGED),
+            inspected.tradeoffs.differenceIndices.size)
+    }
+
+    @Test fun differencesListEveryRowNotUnchangedIncludingRetainedFailuresAndOtherOutcomeChanges() {
+        // A compatible workload alternative turns the fixture workload rule from skipped to pass.
+        val i = inputs(); workloadRule(i)
+        val (_, source) = saved(); val before = files()
+        val p = parent(i, source); val compatible = observations(capture(p, options(p)))
+        val other = compatible.observations.indexOfFirst { it.ruleId == "rule.fixture.workload" }
+        assertEquals(DraftAlternativeAttribution.OTHER_OUTCOME_CHANGE, compatible.observations[other].attribution)
+        assertTrue(other in compatible.tradeoffs.differenceIndices)
+        assertDifferencesAreEveryRowNotUnchanged(compatible)
+
+        // Keeping a conflicting model that the empty slot does not fail is a retained failure.
+        val j = inputs(); val bad = conflictingModel(j); val original = content(j); val badSelection = LocalSelection.fromJson(bad)
+        val (_, broken) = saved(original.withComponents(DraftSelections(original.components.selections.map {
+            if (it.id == badSelection.id) badSelection else it
+        }, original.components.links)))
+        val keep = parent(j, broken, modelSlot, listOf(bad)); val retained = observations(capture(keep, options(keep)))
+        for (id in listOf("rule.model.provider.match", "rule.api.model.access")) {
+            val index = retained.observations.indexOfFirst { it.ruleId == id }
+            assertEquals(DraftAlternativeAttribution.RETAINED_FAILURE, retained.observations[index].attribution)
+            assertTrue(index in retained.tradeoffs.differenceIndices)
+        }
+        assertDifferencesAreEveryRowNotUnchanged(retained)
+        assertThrows(UnsupportedOperationException::class.java) {
+            (retained.tradeoffs.differenceIndices as MutableList<Int>).clear()
+        }
+        assertEquals(before, files().filterKeys { it in before })
+    }
 }

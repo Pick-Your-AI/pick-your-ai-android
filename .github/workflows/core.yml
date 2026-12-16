@@ -398,6 +398,7 @@ jobs:
               "partialFoundationFailureStaysInheritedForEveryCandidateVerdict()",
               "capacityUnknownAlternativeKeepsItsUnknownVisibleAndNeverResolved()",
               "unchangedAlwaysFailingRuleIsInheritedAndTradeoffCountsAreImmutable()",
+              "differencesListEveryRowNotUnchangedIncludingRetainedFailuresAndOtherOutcomeChanges()",
           }
           report = pathlib.Path("core/build/test-results/test") / f"TEST-ai.pickyour.core.evaluation.DraftAlternativeInspectionTest.xml"
           suite = ET.parse(report).getroot()

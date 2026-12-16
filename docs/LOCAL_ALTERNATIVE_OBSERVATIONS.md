@@ -84,7 +84,9 @@ establish cause beyond the slot-empty comparison, measured improvement or readin
 `DraftAlternativeOutcome.Completed.tradeoffs` counts every attribution in declaration order, and
 the counts sum to the number of rule observations. The browser shows introduced, resolved,
 inherited and alternative-unknown counts beside the captured basis, labels every rule row with
-its attribution and offers a list of only the rows whose attribution is not `UNCHANGED`. That
+its attribution and offers a list, "All rules not marked unchanged", of every row whose
+attribution is not `UNCHANGED` (`tradeoffs.differenceIndices`), so retained failures and other
+outcome changes appear there too, not only introduced, resolved, inherited and unknown rows. That
 list keeps each row's position in the full rule order, and every row still opens the complete
 current, alternative and slot-empty findings with the attribution and its explanation. The counts
 are not a score, ranking, cost, resource or readiness comparison, and the complete rule list
