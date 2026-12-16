@@ -217,12 +217,21 @@ class NetworkBoundaryTest(unittest.TestCase):
         resources = {OUTSIDE: CLEAN, "config/src/main/res/values/look.xml": "<resources/>\n"}
         self.assertEqual(run(self.tree(resources)).returncode, 0)
         for relative in ("data/src/main/kotlin/ai/pickyour/data/Adapter.kt",
-                         "app/src/main/java/ai/pickyour/app/Entry.java"):
+                         "app/src/main/java/ai/pickyour/app/Entry.java",
+                         "preview/src/debug/kotlin/ai/pickyour/android/preview/Net.kt",
+                         "core/src/release/kotlin/ai/pickyour/core/Net.kt"):
             with self.subTest(relative=relative):
                 result = run(self.tree({OUTSIDE: CLEAN, relative: CLEAN}))
                 self.assertEqual(result.returncode, 1)
-                module = relative.split("/src/main/")[0]
-                self.assertIn(f"{module}/src/main: unscanned-source-root", result.stderr)
+                source_set = "/".join(relative.split("/")[:3])
+                self.assertIn(f"{source_set}: unscanned-source-root", result.stderr)
+
+    def test_test_source_sets_are_not_shipped_and_stay_unchecked(self) -> None:
+        line = "val s = Socket(host, 443)\n"
+        for relative in ("core/src/test/kotlin/Probe.kt", "preview/src/androidTest/kotlin/Probe.kt",
+                         "preview/src/testDebug/kotlin/Probe.kt"):
+            with self.subTest(relative=relative):
+                self.assertEqual(run(self.tree({OUTSIDE: CLEAN, relative: line})).returncode, 0)
 
     def test_star_imports_of_other_packages_stay_allowed(self) -> None:
         body = (f"{CLEAN}import java.util.*\nimport java.nio.channels.*\n"

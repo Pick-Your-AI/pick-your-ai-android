@@ -195,14 +195,17 @@ def root_problems(root: Path) -> list[str]:
 
     A renamed Preview root would otherwise narrow the guard to Core without a word, and a
     new module (modules.toml plans `data` for network adapters) would never be scanned.
-    A `*/src/main` with no Kotlin or Java source, such as today's resource-only
-    `config/src/main`, needs no entry.
+    Build-type and flavor source sets (`preview/src/debug`) ship in their APK too, so
+    any `*/src/<set>` with code counts; only test source sets (`test*`, `androidTest*`)
+    are skipped. A source set with no Kotlin or Java source, such as today's
+    resource-only `config/src/main`, needs no entry.
     """
     problems = [f"{relative}: missing-source-root" for relative in SOURCE_ROOTS
                 if not (root / relative).is_dir()]
-    for base in sorted(root.glob("*/src/main")):
+    for base in sorted(root.glob("*/src/*")):
         relative = base.relative_to(root).as_posix()
-        if relative in SOURCE_ROOTS or not base.is_dir():
+        if relative in SOURCE_ROOTS or not base.is_dir() or \
+                base.name.startswith(("test", "androidTest")):
             continue
         if any(p.is_file() and p.suffix in SUFFIXES for p in base.rglob("*")):
             problems.append(f"{relative}: unscanned-source-root")

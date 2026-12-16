@@ -88,9 +88,10 @@ Exception types used for failure mapping (`SocketTimeoutException`, `UnknownHost
 directory, so a `network2` package or a Preview package named `network` gets none. Comments
 and string literals are ignored, but code inside a `${...}` template is checked. Findings name
 only the file, line and rule, and an empty or unreadable tree fails closed. So does a missing
-`core/src/main` or `preview/src/main`, and any other `*/src/main` that holds Kotlin or Java
-source (such as the planned `data` module) until it is added to the checked roots; a
-resource-only root such as `config/src/main` needs no entry.
+`core/src/main` or `preview/src/main`, and any other non-test source set that holds Kotlin or
+Java source, such as the planned `data` module or a `preview/src/debug` build-type set, until
+it is added to the checked roots. Test source sets (`test*`, `androidTest*`) are not shipped
+and are skipped; a resource-only set such as `config/src/main` needs no entry.
 `scripts/tests/test_android_network_boundary.py` proves each rule by running the script against
 fixture trees and the real repository, and runs in the existing `test_android*.py` CI step.
 
