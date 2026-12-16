@@ -210,10 +210,13 @@ class CatalogBrowseSection(
                 R.string.catalog_search_empty else R.string.catalog_no_matches)
             else -> activity.resources.getQuantityString(R.plurals.catalog_page, page.total, page.page + 1, page.pages, page.total)
         }
+        // A missing kind always yields an empty page; its note qualifies that result inside the announced status.
+        val missingKind = current?.let { c -> state.kind?.takeUnless(c.coverage::hasEntries) }
         status.text = listOfNotNull(
             if (snapshotChanged) activity.getString(R.string.catalog_snapshot_changed) else null,
             if (resetState) activity.getString(R.string.catalog_state_reset) else null,
             message,
+            missingKind?.let { ComponentSelectionText.format(activity, R.string.catalog_local_kind_missing, it) },
         ).joinToString("\n")
         previous.isEnabled = page != null && page.page > 0
         next.isEnabled = page != null && page.page + 1 < page.pages
@@ -226,7 +229,6 @@ class CatalogBrowseSection(
         if (current == null) return activity.getString(R.string.catalog_local_unavailable)
         val coverage = current.coverage
         val identity = current.identity
-        val missingFilter = state.kind?.takeUnless(coverage::hasEntries)
         return listOfNotNull(
             identity?.let { ComponentSelectionText.format(activity, R.string.catalog_local_snapshot, it.id,
                 it.revision.toString(), it.capturedAt) } ?: activity.getString(R.string.catalog_local_unrecorded),
@@ -235,7 +237,6 @@ class CatalogBrowseSection(
             coverage.kindsWithoutEntries.size.takeIf { it > 0 }?.let {
                 activity.resources.getQuantityString(R.plurals.catalog_local_missing_kinds, it, it)
             },
-            missingFilter?.let { ComponentSelectionText.format(activity, R.string.catalog_local_kind_missing, it) },
         ).joinToString("\n")
     }
 }

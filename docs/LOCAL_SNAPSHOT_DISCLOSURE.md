@@ -18,7 +18,8 @@ splits every frozen canonical kind, in registry order, by whether this exact
 snapshot records at least one entry for it.
 
 `CatalogBrowseSection` appends one text view after its existing controls, so the
-positions of the facets, status, results and paging buttons are unchanged. It shows:
+positions of the facets, status, results and paging buttons are unchanged. The
+per-kind note is the one exception: it joins the existing announced status. It shows:
 
 | Catalog state | Disclosure |
 | --- | --- |
@@ -27,7 +28,7 @@ positions of the facets, status, results and paging buttons are unchanged. It sh
 | Rows without recorded identity | The snapshot version and capture date are unknown. |
 | Any loaded snapshot | Item count and how many of the canonical kinds it covers. |
 | Some kinds have no entry | How many kinds are missing from this local copy, stated as missing local coverage rather than evidence that none exist. |
-| Kind filter on a missing kind | A per-kind note with the same meaning. The existing empty-result status is unchanged. |
+| Kind filter on a missing kind | A per-kind note with the same meaning, added to the polite live-region browse status right after the empty-result message, so screen readers announce it with that result (WCAG 2.2 SC 4.1.3). |
 
 Recorded values stay literal and are isolated with the existing bidi formatter.
 Counts use quantity resources in the resource locale. No snapshot hash is shown

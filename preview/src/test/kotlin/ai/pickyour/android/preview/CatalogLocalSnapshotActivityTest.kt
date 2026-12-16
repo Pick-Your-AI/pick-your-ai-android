@@ -91,23 +91,28 @@ class CatalogLocalSnapshotActivityTest {
         assertFalse(disclosure(browse).contains("0 items"))
     }
 
-    @Test fun partialSnapshotNamesMissingLocalCoverageWithoutChangingTheEmptyResultMessage() {
+    @Test fun partialSnapshotAnnouncesMissingKindCoverageWithTheEmptyResultStatus() {
         val browse = standalone()
         val catalog = requireNotNull(PreviewCatalogBrowser.read(partial()))
         browse.show(catalog)
         val missing = activity.resources.getQuantityString(R.plurals.catalog_local_missing_kinds, 2, 2)
-        assertEquals(listOf(identity("catalog.partial.1", "7", "2026-10-16T09:00:00Z"), coverage(27, 27), missing)
-            .joinToString("\n"), disclosure(browse))
+        val snapshotLevel = listOf(identity("catalog.partial.1", "7", "2026-10-16T09:00:00Z"), coverage(27, 27), missing)
+            .joinToString("\n")
+        assertEquals(snapshotLevel, disclosure(browse))
+        val kindNote = activity.getString(R.string.catalog_local_kind_missing, "model")
 
+        // The per-kind note is part of the polite live-region status, directly after the result it qualifies.
         assertTrue(browse.browseKind("model"))
-        assertEquals(activity.getString(R.string.catalog_no_matches), status(browse))
-        assertEquals(listOf(identity("catalog.partial.1", "7", "2026-10-16T09:00:00Z"), coverage(27, 27), missing,
-            activity.getString(R.string.catalog_local_kind_missing, "model")).joinToString("\n"), disclosure(browse))
+        val statusView = browse.getChildAt(3) as TextView
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, statusView.accessibilityLiveRegion)
+        assertEquals(listOf(activity.getString(R.string.catalog_no_matches), kindNote).joinToString("\n"), status(browse))
+        assertEquals(snapshotLevel, disclosure(browse))
 
-        // A covered kind clears the per-kind note while the snapshot-level disclosure stays.
+        // A covered kind removes the note from the status while the snapshot-level disclosure stays.
         assertTrue(browse.browseKind("inference_engine"))
-        assertFalse(disclosure(browse).contains(activity.getString(R.string.catalog_local_kind_missing, "model")))
-        assertTrue(disclosure(browse).endsWith(missing))
+        assertFalse(status(browse).contains(kindNote))
+        assertFalse(disclosure(browse).contains(kindNote))
+        assertEquals(snapshotLevel, disclosure(browse))
     }
 
     @Test fun manuallyConstructedRowsSayTheirIdentityIsUnknown() {
