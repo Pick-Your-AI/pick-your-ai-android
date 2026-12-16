@@ -6,6 +6,7 @@ import ai.pickyour.core.contracts.FrozenValidation
 import ai.pickyour.core.importing.BoundedJsonReader
 import ai.pickyour.core.importing.JsonInputResult
 import ai.pickyour.core.importing.localSnapshotRevision
+import java.math.BigInteger
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.Locale
@@ -47,13 +48,43 @@ data class PreviewCatalogBrowseState(
 
 data class PreviewCatalogPage(val items: List<PreviewCatalogItem>, val total: Int, val page: Int, val pages: Int)
 
+/**
+ * Recorded identity of the exact on-device snapshot being browsed. `capturedAt` is the snapshot's own
+ * literal metadata: it is not a freshness check, an expiry or proof that any source was consulted.
+ */
+data class PreviewCatalogSnapshotIdentity(val id: String, val revision: BigInteger, val capturedAt: String) {
+    override fun toString() = "PreviewCatalogSnapshotIdentity"
+}
+
+/**
+ * Local coverage of one validated snapshot against every frozen canonical kind. A kind without an entry is
+ * missing from this local copy; it is never evidence that the kind has no real components.
+ */
+data class PreviewCatalogCoverage(
+    val items: Int,
+    val kindsWithEntries: List<PreviewCatalogKind>,
+    val kindsWithoutEntries: List<PreviewCatalogKind>,
+) {
+    val canonicalKinds: Int get() = kindsWithEntries.size + kindsWithoutEntries.size
+    fun hasEntries(kind: String) = kindsWithEntries.any { it.id == kind }
+}
+
 /** Bounded, in-memory browsing of an already validated synthetic snapshot, with no remote paging. */
 class PreviewCatalogBrowser private constructor(val hash: String, entries: List<PreviewCatalogItem>,
     details: Map<Pair<String, String>, PreviewCatalogDetails>,
+    /** Present only for bytes read through [read]; manually constructed rows carry no recorded identity. */
+    val identity: PreviewCatalogSnapshotIdentity?,
 ) {
-    constructor(hash: String, entries: List<PreviewCatalogItem>) : this(hash, entries, emptyMap())
+    constructor(hash: String, entries: List<PreviewCatalogItem>) : this(hash, entries, emptyMap(), null)
     val items: List<PreviewCatalogItem> = Collections.unmodifiableList(entries.toList())
     private val details = Collections.unmodifiableMap(details.toMap())
+
+    /** Every frozen kind in registry order, split by whether this exact snapshot records at least one entry. */
+    val coverage: PreviewCatalogCoverage by lazy {
+        val recorded = items.mapTo(HashSet()) { it.kind }
+        val (with, without) = PreviewCatalogKinds.all.partition { it.id in recorded }
+        PreviewCatalogCoverage(items.size, Collections.unmodifiableList(with), Collections.unmodifiableList(without))
+    }
 
     init {
         require(hash.matches(Regex("[a-f0-9]{64}")))
@@ -95,7 +126,7 @@ class PreviewCatalogBrowser private constructor(val hash: String, entries: List<
             if (bytes.size > 1_048_576) return null
             if (FrozenSchemaValidator().validate(FrozenDocument.CATALOG, bytes.inputStream()) != FrozenValidation.Valid) return null
             val root = (BoundedJsonReader().read(bytes.inputStream()) as? JsonInputResult.Parsed)?.value ?: return null
-            if (localSnapshotRevision(root["revision"]) == null) return null
+            val revision = localSnapshotRevision(root["revision"]) ?: return null
             if (root.path("items").size() > 256) return null
             val entries = root.path("items").map { item ->
                 PreviewCatalogItem(item.path("id").asText(), item.path("name").asText(), item.path("kind").asText(),
@@ -106,7 +137,9 @@ class PreviewCatalogBrowser private constructor(val hash: String, entries: List<
                 val details = root.path("items").zip(entries).associate { (value, item) ->
                     (item.id to item.version) to PreviewCatalogDetails.from(root, value, item, hash)
                 }
-                PreviewCatalogBrowser(hash, entries, details)
+                val identity = PreviewCatalogSnapshotIdentity(root.path("id").asText(), revision,
+                    root.path("captured_at").asText())
+                PreviewCatalogBrowser(hash, entries, details, identity)
             } catch (_: IllegalArgumentException) { null }
         }
     }
