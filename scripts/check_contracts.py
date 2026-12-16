@@ -24,7 +24,7 @@ def verify():
     if len(manifest['files']) != 43 or len(sums) != 43:
         raise ValueError('expected all 43 original package entries')
     expected_files = {entry['path'] for entry in manifest['files']} | set(PINNED_METADATA)
-    actual_files = {str(path.relative_to(BASE)) for path in BASE.rglob('*') if path.is_file()
+    actual_files = {path.relative_to(BASE).as_posix() for path in BASE.rglob('*') if path.is_file()
                     and not ('__pycache__' in path.parts and path.suffix == '.pyc')}
     if actual_files != expected_files:
         raise ValueError('frozen import file inventory changed')

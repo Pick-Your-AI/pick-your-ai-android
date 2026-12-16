@@ -50,11 +50,15 @@ destruction checks remain intact.
 | Structurally admitted catalog with the exact known original-byte hash | Loaded bundled catalog `catalog.fixture.1`; revision `1`; catalog schema `1.0.0`; explicitly synthetic example versions. |
 
 Help also displays the compiled application ID, existing app version/code and
-Android API level, the current **synthetic local preview** mode and **Remote API:
-not configured**. Android API is the operating-system SDK level, not a remote
-service version. No selected staging/production endpoint or remote capability
-profile exists in this preview. These labels do not imply that the OpenAPI file
-is packaged, an API is deployed, or source rights and current data are qualified.
+Android API level, the current **synthetic local preview** mode and **Remote
+API: not configured**. When the admitted profile is the synthetic local
+preview, Help also displays the admitted environment name, configuration
+version, contract version and catalog schema version; those lines carry only
+values from the admitted profile. Android API is the
+operating-system SDK level, not a remote service version. No selected
+staging/production endpoint or remote capability profile exists in this
+preview. These labels do not imply that the OpenAPI file is packaged, an API
+is deployed, or source rights and current data are qualified.
 
 The known label identifies the catalog only. A missing or rejected pricebook
 does not change the identity of an otherwise correctly loaded catalog, and Help
