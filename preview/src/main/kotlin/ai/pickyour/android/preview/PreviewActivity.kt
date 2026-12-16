@@ -207,7 +207,7 @@ class PreviewActivity : Activity() {
         draftSummary = CurrentDraftSummarySection(this) { !destroyed && diagnosticsResumed }
         content.addView(draftSummary)
         currentChecks = CurrentDraftCheckSection(this, worker, { !destroyed && diagnosticsResumed },
-            draftSummary::currentCheckStatus, ::prepareInspection)
+            draftSummary::currentCheckStatus, ::prepareInspection, draftSummary::currentFindings)
         content.addView(currentChecks)
         val titleLabel = text(R.string.draft_title)
         title = EditText(this).apply {
@@ -905,7 +905,8 @@ class PreviewActivity : Activity() {
             ::current,
             { workloadSection.reviewObjectiveInputs(pendingInputs) },
             { if (baseline != null) componentSection.reviewCurrentChoices(baseline) },
-            { if (::planningSection.isInitialized) planningSection.reviewGuidance() })
+            { if (::planningSection.isInitialized) planningSection.reviewGuidance() },
+            reviewSelection = { id -> if (baseline != null) componentSection.reviewSelection(baseline, id) })
     }
 
     private fun invalidateCurrentChecks(reason: PreviewCurrentUnavailable) {
