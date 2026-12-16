@@ -908,6 +908,7 @@ class PreviewActivityTest {
         val original = loaded()
         val first = PreviewDraftId("guest-draft")
         val root = activity.noBackupFilesDir.toPath()
+        finishActivityWork()
         val second = (PreviewDraftLibrary(root).create() as PreviewLibraryCreate.Saved).id
         field(R.string.draft_title).setText("pending A title")
         field(R.string.context_objective).setText("pending A objective")
