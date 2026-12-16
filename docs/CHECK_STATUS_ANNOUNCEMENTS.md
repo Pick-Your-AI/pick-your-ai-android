@@ -7,15 +7,17 @@ recalculation.
 
 ## What changed
 
-The saved-draft check status (`R.id.current_draft_check_status`) and the
-summary's copy of it (`R.id.draft_summary_evaluation`) are both polite live
-regions. Every edit to the draft re-renders the check section, and before this
-change each re-render set the same "unavailable while editing" sentence on both
-views again, once per keystroke. Setting a live region's text is what asks an
-accessibility service to read it.
+The saved-draft check status (`R.id.current_draft_check_status`) is a polite
+live region, and the draft summary shows a plain copy of the same sentence
+(`R.id.draft_summary_evaluation`, not a live region). Every edit to the draft
+re-renders the check section, and before this change each re-render set the
+same "unavailable while editing" sentence on the live region again, once per
+keystroke, and copied it to the summary again. Setting a live region's text is
+what asks an accessibility service to read it.
 
 `CurrentDraftCheckSection` now sets its status, and passes it to the summary,
-only when the words differ from what is already shown. A real change (editing,
+only when the words differ from what is already shown. The summary copy stays
+a plain view; whether it should ever announce is not changed here. A real change (editing,
 rechecking, a completed result, a withheld result, the screen going inactive)
 still updates both views once. The check's state machine, outcomes, counts,
 affected-selection line, Retry and Inspect are unchanged.
@@ -25,13 +27,17 @@ affected-selection line, Retry and Inspect are unchanged.
 `CurrentDraftCheckAnnouncementTest` (Robolectric, SDK 28) has two cases:
 
 - `repeatedSameReasonRendersKeepTheStatusTextAndSendItOnOnlyWhenTheWordsChange`:
-  five repeated editing renders keep the same text object on the live region and
-  send nothing more to the summary; a different reason and the return to editing
-  each send exactly once.
-- `typingIntoTheDraftTitleKeepsBothPoliteStatusRegionsUnchangedAfterTheFirstKeystroke`:
+  five repeated editing renders set no text on the live region and send nothing
+  more to the summary; a different reason and the return to editing each set and
+  send exactly once.
+- `typingIntoTheDraftTitleSetsTheCheckStatusAndItsSummaryCopyOnlyOnTheFirstKeystroke`:
   in the real `PreviewActivity`, after a completed check, the first keystroke in
-  the title moves both views to the editing sentence and the next twelve
-  keystrokes leave both text objects untouched.
+  the title sets the editing sentence once on each view and the next twelve
+  keystrokes set neither again.
+
+Both cases count every text assignment with a `TextWatcher`, which a
+`TextView` notifies even when the new words equal the old ones, so they fail
+on the earlier code that re-set the same sentence.
 
 The android-preview job requires both named cases to run and pass.
 

@@ -3858,7 +3858,7 @@ jobs:
           name = "ai.pickyour.android.preview.CurrentDraftCheckAnnouncementTest"
           expected = {
               "repeatedSameReasonRendersKeepTheStatusTextAndSendItOnOnlyWhenTheWordsChange",
-              "typingIntoTheDraftTitleKeepsBothPoliteStatusRegionsUnchangedAfterTheFirstKeystroke",
+              "typingIntoTheDraftTitleSetsTheCheckStatusAndItsSummaryCopyOnlyOnTheFirstKeystroke",
           }
           suite = ET.parse(pathlib.Path("preview/build/test-results/testDebugUnitTest") / f"TEST-{name}.xml").getroot()
           cases = suite.findall("testcase")

@@ -170,8 +170,8 @@ internal class CurrentDraftCheckSection(
         val usable = source?.let(::active) == true
         retry.isEnabled = usable && state !is PreviewCurrentDraftState.Rechecking
         inspect.isEnabled = usable && state is PreviewCurrentDraftState.Current
-        // Both this status and the summary's copy are polite live regions. Typing re-renders the same
-        // pending state on every keystroke, so identical words are not re-sent to either of them.
+        // This status is a polite live region and the summary shows a copy. Typing re-renders the same
+        // pending state on every keystroke, so identical words are not set or copied again.
         if (status.text.toString() != nextStatus) {
             status.text = nextStatus
             statusChanged(nextStatus)
