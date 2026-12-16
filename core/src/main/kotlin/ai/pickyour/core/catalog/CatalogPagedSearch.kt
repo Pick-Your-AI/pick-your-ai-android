@@ -101,8 +101,10 @@ sealed interface NextPage {
  *
  * Only the newest ticket can change state, so a late page for an old query, snapshot, facet, sort or
  * superseded retry is rejected. Each search has at most one page in flight. Pages append in request
- * order, items already shown (same ID and version) are dropped, and a repeated continuation token ends
- * the list instead of looping. Cancellation rejects late callbacks but does not stop the transport.
+ * order and items already shown (same ID and version) are dropped. A repeated continuation token, a
+ * run of pages that add no new rows, or the result limit stops loading with a failure that cannot be
+ * retried, so a cut-off list never looks complete. Cancellation rejects late callbacks but does not
+ * stop the transport.
  */
 class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
     private var sequence = 0L
@@ -114,6 +116,9 @@ class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
     private val loadedKeys = HashSet<Pair<String, String>>()
     private var lastSnapshot: String? = null
     private var snapshotChanged = false
+    private var pagesWithoutRows = 0
+    /** Set when the source misbehaved or the limit was reached; a retry would only repeat it. */
+    private var terminal = false
 
     init { require(maxResults in 1..HARD_MAX_RESULTS) }
 
@@ -129,6 +134,8 @@ class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
         loadedKeys.clear()
         seenTokens.clear()
         nextToken = null
+        pagesWithoutRows = 0
+        terminal = false
         current = CatalogSearchState.Loading(request, snapshotChanged)
         return issue(request, null)
     }
@@ -143,17 +150,23 @@ class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
         return issue(results.request, token)
     }
 
-    /** Fresh ticket for the failed first or next page. Loaded results are kept and never duplicated. */
+    /**
+     * Fresh ticket for the failed first or next page. Loaded results are kept and never duplicated.
+     * Null after the result limit or a misbehaving source, where a retry could only repeat the failure.
+     */
     @Synchronized
-    fun retry(): CatalogPageTicket? = when (val state = current) {
+    fun retry(): CatalogPageTicket? = if (terminal) null else when (val state = current) {
         is CatalogSearchState.Failed -> {
+            // Start the list again from the first page, with no rows or continuations carried over.
+            seenTokens.clear()
+            nextToken = null
+            pagesWithoutRows = 0
             current = CatalogSearchState.Loading(state.request, state.snapshotChanged)
             issue(state.request, null)
         }
         is CatalogSearchState.Results -> {
-            val failed = state.next as? NextPage.Failed
             val token = nextToken
-            if (failed == null || failed.failure == CatalogSearchFailure.RESULT_LIMIT || token == null) null else {
+            if (state.next !is NextPage.Failed || token == null) null else {
                 current = state.copy(next = NextPage.Loading)
                 issue(state.request, token)
             }
@@ -173,12 +186,20 @@ class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
             return rejectPage(ticket, CatalogSearchFailure.INVALID_RESPONSE)
         }
         val fresh = page.items.filter { (it.id to it.version) !in loadedKeys }
-        if (loaded.size + fresh.size > maxResults) return rejectPage(ticket, CatalogSearchFailure.RESULT_LIMIT)
+        if (loaded.size + fresh.size > maxResults) return stop(ticket, CatalogSearchFailure.RESULT_LIMIT)
         loaded.addAll(fresh)
         fresh.forEach { loadedKeys.add(it.id to it.version) }
         ticket.token?.let { seenTokens.add(it) }
-        // A source that repeats a continuation would otherwise page forever over the same rows.
-        val next = page.next?.takeUnless { it in seenTokens || it == ticket.token }
+        val next = page.next
+        // A repeated continuation or endless pages without new rows would page forever. Stop with a
+        // failure, not an end of results, because rows after that point may be missing.
+        if (next != null && (next in seenTokens || next == ticket.token)) {
+            return stop(ticket, CatalogSearchFailure.INVALID_RESPONSE)
+        }
+        pagesWithoutRows = if (fresh.isEmpty()) pagesWithoutRows + 1 else 0
+        if (next != null && pagesWithoutRows > MAX_PAGES_WITHOUT_ROWS) {
+            return stop(ticket, CatalogSearchFailure.INVALID_RESPONSE)
+        }
         nextToken = next
         current = if (loaded.isEmpty() && next == null) {
             CatalogSearchState.Empty(request, snapshotChanged)
@@ -193,7 +214,7 @@ class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
     fun fail(ticket: CatalogPageTicket, failure: CatalogSearchFailure): Boolean {
         if (active !== ticket) return false
         active = null
-        return rejectPage(ticket, failure)
+        return if (failure == CatalogSearchFailure.RESULT_LIMIT) stop(ticket, failure) else rejectPage(ticket, failure)
     }
 
     /** A delayed cancellation of an old attempt must not cancel a newer one. */
@@ -221,6 +242,8 @@ class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
         loadedKeys.clear()
         lastSnapshot = null
         snapshotChanged = false
+        pagesWithoutRows = 0
+        terminal = false
     }
 
     private fun issue(request: CatalogSearchRequest, token: CatalogPageToken?): CatalogPageTicket {
@@ -229,20 +252,30 @@ class CatalogPagedSearch(private val maxResults: Int = DEFAULT_MAX_RESULTS) {
         return CatalogPageTicket(next, request, token).also { active = it }
     }
 
+    /** End this search with a failure that [retry] refuses. Rows already shown stay visible. */
+    private fun stop(ticket: CatalogPageTicket, failure: CatalogSearchFailure): Boolean {
+        terminal = true
+        nextToken = null
+        return rejectPage(ticket, failure)
+    }
+
     private fun rejectPage(ticket: CatalogPageTicket, failure: CatalogSearchFailure): Boolean {
         val state = current
-        current = if (ticket.token == null || state !is CatalogSearchState.Results) {
+        current = if (ticket.token == null || state !is CatalogSearchState.Results || loaded.isEmpty()) {
             loaded.clear()
             loadedKeys.clear()
             CatalogSearchState.Failed(ticket.request, failure, snapshotChanged)
         } else {
-            state.copy(next = NextPage.Failed(failure))
+            // Rows this page already added stay visible with the failure after them.
+            state.copy(items = Collections.unmodifiableList(loaded.toList()), next = NextPage.Failed(failure))
         }
         return true
     }
 
     companion object {
         const val MAX_PAGE_ITEMS = 100
+        /** Consecutive pages that add no new rows while still offering a continuation. */
+        const val MAX_PAGES_WITHOUT_ROWS = 3
         const val DEFAULT_MAX_RESULTS = 1_000
         const val HARD_MAX_RESULTS = 10_000
     }

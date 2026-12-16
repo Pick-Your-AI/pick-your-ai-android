@@ -194,7 +194,8 @@ class CatalogPagedSearchTest {
         val token = CatalogPageToken("same")
         assertTrue(looping.complete(looping.search(request), CatalogSearchPage(listOf(item("a")), token)))
         assertTrue(looping.complete(looping.loadNext()!!, CatalogSearchPage(listOf(item("b")), token)))
-        assertEquals(NextPage.None, (looping.snapshot() as CatalogSearchState.Results).next)
+        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE), (looping.snapshot() as CatalogSearchState.Results).next)
+        assertNull(looping.retry())
 
         val limited = CatalogPagedSearch(maxResults = 2)
         assertTrue(limited.complete(limited.search(request), CatalogSearchPage(listOf(item("a"), item("b")), CatalogPageToken("2"))))
@@ -207,6 +208,80 @@ class CatalogPagedSearchTest {
         assertThrows(IllegalArgumentException::class.java) { CatalogPageToken("a\nb") }
         assertNull(SyntheticCatalogPageSource(duplicateLabels()).page(CatalogSearchRequest(hash), CatalogPageToken("synthetic-page:9")))
         assertNull(SyntheticCatalogPageSource(duplicateLabels()).page(CatalogSearchRequest(hash), CatalogPageToken("other:1")))
+    }
+
+    @Test
+    fun `a first page over the result limit cannot be retried`() {
+        val request = CatalogSearchRequest(hash)
+        val search = CatalogPagedSearch(maxResults = 1)
+        assertTrue(search.complete(search.search(request), CatalogSearchPage(listOf(item("a"), item("b")), null)))
+        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.RESULT_LIMIT, false), search.snapshot())
+        assertNull(search.retry())
+        // An adapter that reports the limit itself gets the same terminal outcome.
+        val reported = CatalogPagedSearch()
+        assertTrue(reported.fail(reported.search(request), CatalogSearchFailure.RESULT_LIMIT))
+        assertEquals(CatalogSearchFailure.RESULT_LIMIT, (reported.snapshot() as CatalogSearchState.Failed).failure)
+        assertNull(reported.retry())
+        // A new search starts over and can be retried again after an ordinary failure.
+        assertTrue(reported.fail(reported.search(request), CatalogSearchFailure.OFFLINE))
+        assertNotNull(reported.retry())
+    }
+
+    @Test
+    fun `pages that add no rows while offering new tokens stop and cannot be retried`() {
+        val request = CatalogSearchRequest(hash)
+        val empty = CatalogPagedSearch()
+        var ticket = empty.search(request)
+        for (n in 1..4) {
+            assertTrue(empty.complete(ticket, CatalogSearchPage(emptyList(), CatalogPageToken("p$n"))))
+            if (n < 4) ticket = requireNotNull(empty.loadNext())
+        }
+        assertEquals(CatalogSearchState.Failed(request, CatalogSearchFailure.INVALID_RESPONSE, false), empty.snapshot())
+        assertNull(empty.retry())
+        assertNull(empty.loadNext())
+
+        // After rows, pages that only repeat them count the same way and keep the rows visible.
+        val repeating = CatalogPagedSearch()
+        assertTrue(repeating.complete(repeating.search(request), CatalogSearchPage(listOf(item("a")), CatalogPageToken("p1"))))
+        for (n in 2..5) assertTrue(repeating.complete(repeating.loadNext()!!, CatalogSearchPage(listOf(item("a")), CatalogPageToken("p$n"))))
+        val stopped = repeating.snapshot() as CatalogSearchState.Results
+        assertEquals(listOf("a"), stopped.items.map { it.id })
+        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE), stopped.next)
+        assertNull(repeating.retry())
+
+        // A source that returns a new row within the allowance keeps paging normally, ending at a null token.
+        val sparse = CatalogPagedSearch()
+        assertTrue(sparse.complete(sparse.search(request), CatalogSearchPage(emptyList(), CatalogPageToken("p1"))))
+        for (n in 2..3) assertTrue(sparse.complete(sparse.loadNext()!!, CatalogSearchPage(emptyList(), CatalogPageToken("p$n"))))
+        assertTrue(sparse.complete(sparse.loadNext()!!, CatalogSearchPage(listOf(item("late")), null)))
+        val done = sparse.snapshot() as CatalogSearchState.Results
+        assertEquals(listOf("late"), done.items.map { it.id })
+        assertEquals(NextPage.None, done.next)
+    }
+
+    @Test
+    fun `a repeated continuation token fails instead of looking complete`() {
+        val request = CatalogSearchRequest(hash)
+        val search = CatalogPagedSearch()
+        assertTrue(search.complete(search.search(request), CatalogSearchPage(listOf(item("a")), CatalogPageToken("p1"))))
+        assertTrue(search.complete(search.loadNext()!!, CatalogSearchPage(listOf(item("b")), CatalogPageToken("p2"))))
+        // The source points back to an earlier page: the new row stays, but the list is not called complete.
+        assertTrue(search.complete(search.loadNext()!!, CatalogSearchPage(listOf(item("c")), CatalogPageToken("p1"))))
+        val state = search.snapshot() as CatalogSearchState.Results
+        assertEquals(listOf("a", "b", "c"), state.items.map { it.id })
+        assertNotEquals(NextPage.None, state.next)
+        assertEquals(NextPage.Failed(CatalogSearchFailure.INVALID_RESPONSE), state.next)
+        assertNull(search.retry())
+        assertNull(search.loadNext())
+
+        // A retried first page after an ordinary failure may reuse the same continuations without tripping the guard.
+        val restart = CatalogPagedSearch()
+        assertTrue(restart.complete(restart.search(request), CatalogSearchPage(emptyList(), CatalogPageToken("p1"))))
+        assertTrue(restart.fail(restart.loadNext()!!, CatalogSearchFailure.OFFLINE))
+        assertTrue(restart.snapshot() is CatalogSearchState.Failed)
+        assertTrue(restart.complete(restart.retry()!!, CatalogSearchPage(listOf(item("a")), CatalogPageToken("p1"))))
+        assertTrue(restart.complete(restart.loadNext()!!, CatalogSearchPage(listOf(item("b")), null)))
+        assertEquals(NextPage.None, (restart.snapshot() as CatalogSearchState.Results).next)
     }
 
     @Test

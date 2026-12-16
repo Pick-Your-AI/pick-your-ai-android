@@ -29,12 +29,15 @@ and reports the result back. The holder decides what the list may show:
   one page in flight, so pages append in request order.
 - **Retry without duplicates:** a failed page is retried explicitly with a fresh
   ticket for the same continuation. Rows already shown (same ID and version) are
-  dropped when a source repeats them, and a repeated continuation token ends the
-  list instead of looping.
+  dropped when a source repeats them.
 - **Fail closed:** a page with more than 100 rows, a repeated row within one page,
   or a row outside the frozen registry or the requested facets is an invalid
-  response. A configurable total (default 1,000 rows) stops loading with a
-  distinct limit state that cannot be retried.
+  response. A repeated continuation token, or more than three pages in a row that
+  add no new rows while still offering a continuation, stops loading with an
+  invalid-response failure rather than an end of results, because later rows may
+  be missing. A configurable total (default 1,000 rows) stops loading with a
+  distinct limit state. None of these three stops can be retried; rows already
+  shown stay visible, and a new search starts over.
 - **Snapshot change:** the first search after the snapshot digest changes is
   marked `snapshotChanged`, so the screen can tell the user the catalog differs
   from the list they saw.
@@ -55,8 +58,9 @@ share one display label and carry no detail specs, and against the bundled
 query result, query/facet/sort combinations, pages of an old query returned in
 reverse order after a newer query, an intermediate page timeout with a retry
 that overlaps earlier rows, first-page failure and cancellation, a snapshot
-change, malformed and looping pages, the result limit, redacted diagnostics and
-fifty concurrent superseded completions. These are JVM tests only.
+change, malformed and looping pages, a run of pages with no new rows, the
+result limit on the first and later pages, redacted diagnostics and fifty
+concurrent superseded completions. These are JVM tests only.
 
 ## Not done here
 

@@ -122,6 +122,9 @@ jobs:
                   'malformed pages, repeated tokens and the result limit fail closed()',
                   'diagnostics do not expose the query or tokens()',
                   'concurrent completions for many superseded queries leave only the newest()',
+                  'a first page over the result limit cannot be retried()',
+                  'pages that add no rows while offering new tokens stop and cannot be retried()',
+                  'a repeated continuation token fails instead of looking complete()',
           }
           path = pathlib.Path('core/build/test-results/test') / ("TEST-" + qualified + ".xml")
           suite = ET.parse(path).getroot()
