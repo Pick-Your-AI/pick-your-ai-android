@@ -223,6 +223,15 @@ jobs:
                   'differentStoreWithIdenticalBytesGetsItsOwnAttemptAndNoPredecessor()',
                   'artifactAbaAndLifecycleRetirementKeepFreshTokensAndHistoricalBytes()',
               },
+              'ai.pickyour.core.preview.PreviewCurrentFindingSummaryTest': {
+                  'outcomesAndFailedSeverityStaySeparate()',
+                  'unknownSkippedAndPassedObservationsNeverBecomeTargets()',
+                  'severityRanksBeforeRecordOrderAndRuleId()',
+                  'equalSeverityUsesEarliestRecordedSelectionThenRuleId()',
+                  'rankingDoesNotDependOnFindingOrder()',
+                  'unrecordedSelectionIdsAreNeverOfferedAsDestinations()',
+                  'anEmptyCompletedCheckIsCountedAsEmptyNotAsReadiness()',
+              },
           }
           for name, expected in required.items():
               path = pathlib.Path('core/build/test-results/test') / ("TEST-" + name + ".xml")
@@ -3500,6 +3509,33 @@ jobs:
           if int(suite.attrib["tests"]) != len(cases) or any(int(suite.attrib[key]) != 0 for key in ("failures", "errors", "skipped")):
               raise SystemExit("Saved component summary totals contradict executed cases")
           print(f"Verified {len(cases)} simulated saved component summary tests; no catalog resolution or installed-device claim")
+          PYTEST
+      - name: Require summary finding-directed action regressions to execute
+        run: |
+          python - <<'PYTEST'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          qualified = "ai.pickyour.android.preview.SummaryFindingActionActivityTest"
+          report = pathlib.Path(f"preview/build/test-results/testDebugUnitTest/TEST-{qualified}.xml")
+          suite = ET.parse(report).getroot()
+          expected = {
+              "completedCheckCountsStaySeparateAndNoDestinationIsInventedWithoutARecordedSelection",
+              "failedObservationOpensItsAffectedRecordedComponentWithoutWriting",
+              "pendingEditsRetireTheFindingActionAndItsCounts",
+              "pauseRetiresTheActionAndResumeOffersOnlyAFreshCurrentDestination",
+              "replacingTheDraftCannotReplayAnOldFindingAction",
+          }
+          cases = suite.findall("testcase")
+          names = [case.attrib.get("name") for case in cases]
+          if suite.attrib.get("name") != qualified or any(case.attrib.get("classname") != qualified for case in cases):
+              raise SystemExit("Foreign summary finding-action results")
+          if set(names) != expected or len(names) != len(set(names)):
+              raise SystemExit("Missing, unexpected or repeated summary finding-action regression")
+          if any(case.findall("failure") or case.findall("error") or case.findall("skipped") for case in cases):
+              raise SystemExit("Summary finding-action regression did not pass")
+          if int(suite.attrib["tests"]) != len(cases) or any(int(suite.attrib[key]) != 0 for key in ("failures", "errors", "skipped")):
+              raise SystemExit("Summary finding-action totals contradict executed cases")
+          print(f"Verified {len(cases)} simulated summary finding-action tests; no remedy, readiness or installed-device claim")
           PYTEST
       - name: Require local help and public-report consent regressions to execute
         run: |
