@@ -179,3 +179,44 @@ in the existing `test_android*.py` step. Diagnostics leave the app only through 
 This is a source-level check. It does not inspect third-party libraries, platform or
 crash-reporter output, a release build or an actual device log, so it is not the
 seeded-secret logging evidence that #89 still needs.
+
+## Certificate and hostname checks stay on
+
+`core/network/PolicyHttpsClient` relies on the platform's default certificate
+validation and hostname verification. Its only test seam builds a checking trust manager
+from `TrustManagerFactory` over a `KeyStore` of anchors. The network boundary guard in
+[ASYNC_ANALYSIS_BOUNDARY.md](ASYNC_ANALYSIS_BOUNDARY.md) keeps network code inside that
+package but does not look inside it, so `scripts/check_certificate_validation.py` (part
+of #89) checks everywhere, `core/network` included.
+
+| Rule | Rejected in `core/src/main` and `preview/src/main` |
+| --- | --- |
+| `custom-trust-manager` | `TrustManager`, `X509TrustManager`, `X509ExtendedTrustManager`, `checkServerTrusted`/`checkClientTrusted`, `getAcceptedIssuers`, `InsecureTrustManagerFactory`, trust-all and trust-self-signed strategies |
+| `hostname-verifier` | Any `HostnameVerifier` type, property or setter, including allow-all and no-op verifiers |
+| `insecure-socket-factory` | `SSLCertificateSocketFactory.getInsecure`, `setTrustManagers`, a builder's `insecure` switch |
+| `process-tls-default` | `SSLContext.setDefault`, `setDefaultSSLSocketFactory`, and `Security` provider or property changes |
+| `tls-error-bypass` | `onReceivedSslError` and `SslErrorHandler`, the WebView path that can proceed past a bad certificate |
+
+`TrustManagerFactory`, its `trustManagers`, `SSLContext.getInstance(...).init(...)` with
+them, and a per-connection `sslSocketFactory` stay allowed, because that is the checking
+path. XML in every non-test source set of every module is parsed too: an
+`AndroidManifest.xml` whose `android:usesCleartextTraffic` is anything but literal `false`
+fails (`manifest-cleartext`), and a `<network-security-config>`, found by its root element
+rather than its file name, fails when it permits cleartext (`nsc-cleartext`), trusts
+user-installed CAs (`nsc-user-ca`), overrides pins (`nsc-override-pins`) or has
+`<debug-overrides>` (`nsc-debug-overrides`; the preview is debuggable, so they would apply
+to it). The app ships no network security config today; system anchors, bundled
+`@raw` anchors and pin sets stay allowed for a future one.
+
+Comments and string literals are ignored, but code inside a `${...}` template is checked.
+Findings name only the file, line and rule. An empty tree, a missing `core/src/main` or
+`preview/src/main`, another source set with code, or an unreadable or malformed file fails
+closed. Test source sets are skipped. `scripts/tests/test_android_certificate_validation.py`
+proves each rule against fixture trees, against a copy of the real client with one added
+bypass line, and against the real repository, in the existing `test_android*.py` CI step.
+
+This is a source check. It does not inspect third-party libraries, reflection, the
+platform trust store, a release build or a device, and it runs no TLS handshake;
+`PolicyHttpsClientTest` covers the untrusted-certificate, wrong-name, cleartext and
+redirect-downgrade failures. #89's release-build inspection, installed backup/restore,
+Keystore/session isolation and receiving review stay open.
