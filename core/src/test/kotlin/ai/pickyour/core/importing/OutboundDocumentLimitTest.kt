@@ -7,9 +7,16 @@ import org.junit.jupiter.api.Test
  * A values list that records every read, so an ordering claim is watched rather than asserted: a
  * refusal that happens first must leave this list untouched.
  */
-private class CountingValues(private val delegate: List<String>) : List<String> by delegate {
+private class CountingValues(private val delegate: List<String>) : AbstractList<String>() {
     var reads: Int = 0
         private set
+    var elementReads: Int = 0
+        private set
+
+    override fun get(index: Int): String {
+        elementReads++
+        return delegate[index]
+    }
 
     override val size: Int
         get() {
@@ -40,6 +47,7 @@ class OutboundDocumentLimitTest {
         assertEquals(OutboundRefusal.TOO_MANY_BYTES, (decision as OutboundDecision.Refused).reason)
         // The byte budget is decided from the caller's own text: no item was counted or walked.
         assertEquals(0, values.reads)
+        assertEquals(0, values.elementReads)
     }
 
     @Test fun `refuses an item breach before it walks a value`() {
@@ -49,14 +57,17 @@ class OutboundDocumentLimitTest {
         assertEquals(OutboundRefusal.TOO_MANY_ITEMS, (decision as OutboundDecision.Refused).reason)
         // Only the count was read; the walk over the values never started.
         assertEquals(1, values.reads)
+        assertEquals(0, values.elementReads)
     }
 
     @Test fun `refuses a string breach at the first value over its budget`() {
         // The strict limit is the one under test: checking against the default budget would pass
         // for the wrong reason, because its string budget is far larger than this value.
         val strict = OutboundDocumentLimit(maxStringLength = 4)
-        val decision = strict.check("{}", listOf("ok", "over-long-value"), 1)
+        val values = CountingValues(listOf("ok", "over-long-value"))
+        val decision = strict.check("{}", values, 1)
         assertEquals(OutboundRefusal.TOO_LONG_STRING, (decision as OutboundDecision.Refused).reason)
+        assertEquals(2, values.elementReads)
     }
 
     @Test fun `refuses a depth breach and keeps its own reason`() {
