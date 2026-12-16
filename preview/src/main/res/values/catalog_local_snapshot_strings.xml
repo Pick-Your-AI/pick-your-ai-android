@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android #104 (partial): on-device snapshot identity and local coverage. Recorded values stay literal. -->
+<resources>
+    <string name="catalog_local_snapshot">On-device catalog snapshot: %1$s · revision %2$s\nRecorded captured_at: %3$s. This is snapshot metadata, not a freshness check or a claim of current availability.\nBrowsing and sample selection read this local copy and do not need a network connection.</string>
+    <string name="catalog_local_unrecorded">On-device catalog rows without a recorded snapshot identity. Their snapshot version and capture date are unknown.</string>
+    <string name="catalog_local_unavailable">No validated on-device catalog snapshot is loaded. This is not an empty catalog: its contents and coverage are unknown until a local snapshot loads.</string>
+    <plurals name="catalog_local_coverage">
+        <item quantity="one">This local snapshot records %1$d item, covering %2$d of %3$d canonical kinds.</item>
+        <item quantity="other">This local snapshot records %1$d items, covering %2$d of %3$d canonical kinds.</item>
+    </plurals>
+    <plurals name="catalog_local_missing_kinds">
+        <item quantity="one">%1$d canonical kind has no entry in this local copy. Missing local coverage is not evidence that none exist.</item>
+        <item quantity="other">%1$d canonical kinds have no entry in this local copy. Missing local coverage is not evidence that none exist.</item>
+    </plurals>
+    <string name="catalog_local_kind_missing">Kind %1$s has no entry in this local snapshot. That is missing local coverage, not evidence that none exist.</string>
+</resources>
