@@ -42,7 +42,7 @@ import importlib.util
 from pathlib import Path
 import re
 import sys
-import xml.etree.ElementTree as ET
+from xml.parsers import expat
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -100,44 +100,99 @@ def shipped_xml(root: Path) -> list[Path]:
     return sorted(files)
 
 
-def attribute_line(text: str, attribute: str) -> int:
-    """The 1-based line of the first `name=` occurrence, or 1 when it cannot be placed."""
-    match = re.search(rf"(?<![\w:.-]){re.escape(attribute)}\s*=", text)
-    return text.count("\n", 0, match.start()) + 1 if match else 1
+class XmlElement:
+    """One parsed element. Names use ElementTree's `{namespace}local` form.
+
+    A plain class rather than a dataclass, so sibling guards can load this module by path.
+    """
+
+    __slots__ = ("tag", "attrib", "line", "attribute_lines")
+
+    def __init__(self, tag: str, attrib: dict[str, str], line: int,
+                 attribute_lines: dict[tuple[bool, str], int]) -> None:
+        self.tag = tag
+        self.attrib = attrib
+        self.line = line
+        self.attribute_lines = attribute_lines
+
+    def get(self, name: str) -> str | None:
+        return self.attrib.get(name)
+
+    def attribute_line(self, name: str) -> int:
+        """The line of this element's own `name=`, falling back to its start tag's line."""
+        key = (name.startswith("{"), name.rsplit("}", 1)[-1])
+        return self.attribute_lines.get(key, self.line)
 
 
-def element_line(text: str, tag: str) -> int:
-    match = re.search(rf"<\s*{re.escape(tag)}(?=[\s/>])", text)
-    return text.count("\n", 0, match.start()) + 1 if match else 1
+_TAG_NAME = re.compile(r"<\s*[^\s/>]+")
+# XML start-tag attribute grammar: a quoted value can hold `>` or `name=`, so it is skipped whole.
+_ATTRIBUTE = re.compile(r"""\s*([^\s=/>]+)\s*=\s*(?:"[^"]*"|'[^']*')""")
+
+
+def xml_elements(text: str) -> list[XmlElement]:
+    """Every element in document order, each with its own line and its attributes' lines.
+
+    Findings must point at the occurrence that broke the rule, not the first element or
+    attribute with the same name, so each element keeps the line of its own start tag and
+    of each attribute written in it. Raises ValueError when the XML is malformed.
+    """
+    data = text.encode("utf-8")
+    parser = expat.ParserCreate(namespace_separator="}")
+    elements: list[XmlElement] = []
+
+    def qualified(name: str) -> str:
+        return "{" + name if "}" in name else name
+
+    def start(name: str, attributes: dict[str, str]) -> None:
+        begin = len(data[:parser.CurrentByteIndex].decode("utf-8", errors="replace"))
+        line = text.count("\n", 0, begin) + 1
+        lines: dict[tuple[bool, str], int] = {}
+        tag = _TAG_NAME.match(text, begin)
+        position = tag.end() if tag else begin
+        while (match := _ATTRIBUTE.match(text, position)) is not None:
+            raw = match.group(1)
+            lines.setdefault((":" in raw, raw.rsplit(":", 1)[-1]), text.count("\n", 0, match.start(1)) + 1)
+            position = match.end()
+        elements.append(XmlElement(qualified(name), {qualified(k): v for k, v in attributes.items()},
+                                   line, lines))
+
+    parser.StartElementHandler = start
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError:
+        raise ValueError("malformed XML") from None
+    if not elements:
+        raise ValueError("no root element")
+    return elements
 
 
 def scan_xml(relative: str, text: str) -> list[str]:
     try:
-        root = ET.fromstring(text)
-    except ET.ParseError:
+        elements = xml_elements(text)
+    except ValueError:
         return [f"{relative}: unreadable-xml"]
     problems: list[str] = []
+    root = elements[0]
     if root.tag == "manifest":
-        for element in root.iter():
-            value = element.get(f"{ANDROID}usesCleartextTraffic")
+        attribute = f"{ANDROID}usesCleartextTraffic"
+        for element in elements:
+            value = element.get(attribute)
             if value is not None and value != "false":
-                line = attribute_line(text, "android:usesCleartextTraffic")
-                problems.append(f"{relative}:{line}: manifest-cleartext")
+                problems.append(f"{relative}:{element.attribute_line(attribute)}: manifest-cleartext")
     elif root.tag == "network-security-config":
-        for element in root.iter():
+        for element in elements:
             cleartext = element.get("cleartextTrafficPermitted")
             if cleartext is not None and cleartext != "false":
-                problems.append(f"{relative}:{attribute_line(text, 'cleartextTrafficPermitted')}: "
+                problems.append(f"{relative}:{element.attribute_line('cleartextTrafficPermitted')}: "
                                 "nsc-cleartext")
             pins = element.get("overridePins")
             if pins is not None and pins != "false":
-                problems.append(f"{relative}:{attribute_line(text, 'overridePins')}: "
+                problems.append(f"{relative}:{element.attribute_line('overridePins')}: "
                                 "nsc-override-pins")
             if element.tag == "certificates" and element.get("src") == "user":
-                problems.append(f"{relative}:{element_line(text, 'certificates')}: nsc-user-ca")
+                problems.append(f"{relative}:{element.attribute_line('src')}: nsc-user-ca")
             if element.tag == "debug-overrides":
-                problems.append(f"{relative}:{element_line(text, 'debug-overrides')}: "
-                                "nsc-debug-overrides")
+                problems.append(f"{relative}:{element.line}: nsc-debug-overrides")
     # dict.fromkeys keeps order and drops repeats of one finding on one line.
     return list(dict.fromkeys(problems))
 

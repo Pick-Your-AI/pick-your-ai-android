@@ -248,6 +248,34 @@ class CertificateValidationTest(unittest.TestCase):
                                 '<domain-config cleartextTrafficPermitted="@bool/x">')
         self.assert_finding({OUTSIDE: CLEAN, NSC: domain}, NSC, "nsc-cleartext")
 
+    def test_xml_findings_name_the_violating_occurrence_not_the_first(self) -> None:
+        # The first occurrences are safe; only the later ones break a rule.
+        nsc = NSC_OK.replace(
+            "</network-security-config>",
+            '    <domain-config\n        cleartextTrafficPermitted="true">\n'
+            "        <domain>other.invalid</domain>\n"
+            '        <trust-anchors><certificates overridePins="false" src="@raw/a" />\n'
+            '            <certificates\n                src="user" overridePins="true" />\n'
+            "        </trust-anchors>\n    </domain-config>\n</network-security-config>")
+        result = run(self.tree({OUTSIDE: CLEAN, NSC: nsc}))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        lines = nsc.split("\n")
+        cleartext = next(i for i, l in enumerate(lines, 1) if 'cleartextTrafficPermitted="true"' in l)
+        user = next(i for i, l in enumerate(lines, 1) if 'src="user"' in l)
+        self.assertEqual(cleartext, 18)
+        self.assertIn(f"{NSC}:{cleartext}: nsc-cleartext", result.stderr)
+        self.assertIn(f"{NSC}:{user}: nsc-user-ca", result.stderr)
+        self.assertIn(f"{NSC}:{user}: nsc-override-pins", result.stderr)
+        manifest = MANIFEST_OK.replace(
+            "</manifest>",
+            '    <activity android:name=".A"\n        android:usesCleartextTraffic="true" />\n</manifest>')
+        result = run(self.tree({OUTSIDE: CLEAN, MANIFEST: manifest}))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        later = next(i for i, l in enumerate(manifest.split("\n"), 1) if 'usesCleartextTraffic="true"' in l)
+        self.assertEqual(later, 5)
+        self.assertIn(f"{MANIFEST}:{later}: manifest-cleartext", result.stderr)
+        self.assertNotIn(f"{MANIFEST}:3:", result.stderr)
+
     def test_a_network_security_config_is_found_by_its_root_not_its_name(self) -> None:
         bad = NSC_OK.replace('src="system"', 'src="user"')
         relative = "preview/src/debug/res/xml/anything.xml"
