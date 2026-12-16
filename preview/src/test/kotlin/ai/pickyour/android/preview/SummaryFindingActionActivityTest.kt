@@ -198,7 +198,14 @@ class SummaryFindingActionActivityTest {
         picker.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); idle()
         assertEquals("Navigation writes nothing", before, disk())
         assertSame(record, saved()); assertEquals(baseline, saved().baselineIdentity)
-        assertSame(result, state())
+        // The open action list may pause the check; once closed it settles on the same unchanged revision.
+        await { state() is PreviewCurrentDraftState.Current }
+        val settled = current()
+        assertEquals(record.revision, settled.request.binding.sourceRevision)
+        assertEquals(result.request.binding.sourceHash.hex, settled.request.binding.sourceHash.hex)
+        fun key(target: Pair<DraftRuleFinding, String>?) = target?.let { Triple(it.first.ruleId, it.first.severity, it.second) }
+        assertEquals(key(expectedTarget(record, result.outcome.findings)), key(expectedTarget(record, settled.outcome.findings)))
+        assertEquals("Navigation writes nothing", before, disk())
     }
 
     @Test fun pendingEditsRetireTheFindingActionAndItsCounts() {
