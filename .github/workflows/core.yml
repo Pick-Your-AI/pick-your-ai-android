@@ -109,6 +109,42 @@ jobs:
                   raise SystemExit("Typed hosting platform regression did not execute successfully")
               print(f"Verified {len(cases)} source-named cases in {qualified}; no installed-device claim")
           PYHOSTINGCORE
+      - name: Require paged catalog search ordering Core regressions
+        run: |
+          python - <<'PYPAGEDCATALOG'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          qualified = 'ai.pickyour.core.catalog.CatalogPagedSearchTest'
+          expected = {
+                  'multi page fixture with duplicate labels and missing specs loads every row once in source order()',
+                  'all canonical kinds are reachable and an empty facet is empty rather than failed()',
+                  'query facets and sort combine across pages()',
+                  'late pages returned in reverse order cannot append to the active query()',
+                  'an intermediate page failure keeps earlier rows and a retry adds no duplicate ids()',
+                  'first page failure, retry and cancellation keep distinct states()',
+                  'a snapshot change is identified and old snapshot pages are rejected()',
+                  'malformed pages, repeated tokens and the result limit fail closed()',
+                  'diagnostics do not expose the query or tokens()',
+                  'concurrent completions for many superseded queries leave only the newest()',
+                  'a first page over the result limit cannot be retried()',
+                  'pages that add no rows while offering new tokens stop and cannot be retried()',
+                  'a repeated continuation token fails instead of looking complete()',
+                  'failure states say whether a retry is possible without calling retry()',
+          }
+          path = pathlib.Path('core/build/test-results/test') / ("TEST-" + qualified + ".xml")
+          suite = ET.parse(path).getroot()
+          cases = suite.findall("testcase")
+          names = [case.attrib.get("name") for case in cases]
+          if suite.tag != "testsuite" or suite.attrib.get("name") != qualified or any(case.attrib.get("classname") != qualified for case in cases):
+              raise SystemExit("Wrong paged catalog search regression report")
+          if set(names) != expected or len(names) != len(expected):
+              raise SystemExit("Missing, unexpected or repeated paged catalog search regression")
+          if int(suite.attrib.get("tests", "-1")) != len(cases) or any(int(suite.attrib.get(key, "-1")) != 0 for key in ("failures", "errors", "skipped")):
+              raise SystemExit("Paged catalog search result totals do not match passing execution")
+          if any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
+              raise SystemExit("Paged catalog search regression did not execute successfully")
+          print(f"Verified {len(cases)} source-named cases in {qualified}; JVM only, no installed-device or remote API claim")
+          PYPAGEDCATALOG
       - name: Require asynchronous analysis boundary Core regressions
         run: |
           python - <<'PYASYNCBOUNDARY'
