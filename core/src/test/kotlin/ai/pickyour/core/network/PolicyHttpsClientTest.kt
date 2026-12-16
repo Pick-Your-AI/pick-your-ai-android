@@ -4,7 +4,11 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
+import java.io.IOException
+import java.io.OutputStream
 import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -16,8 +20,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.SSLServerSocket
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -40,6 +43,7 @@ class PolicyHttpsClientTest {
     private lateinit var otherNameIdentity: KeyStore
     private val servers = mutableListOf<HttpServer>()
     private val executors = mutableListOf<ExecutorService>()
+    private val closeables = mutableListOf<AutoCloseable>()
 
     @BeforeAll fun generateIdentities(@TempDir directory: Path) {
         localhostIdentity = identity(directory, "localhost", "dns:localhost")
@@ -48,8 +52,10 @@ class PolicyHttpsClientTest {
 
     @AfterEach fun stopServers() {
         servers.forEach { it.stop(0) }
+        closeables.forEach { runCatching { it.close() } }
         executors.forEach { it.shutdownNow() }
         servers.clear()
+        closeables.clear()
         executors.clear()
     }
 
@@ -66,12 +72,33 @@ class PolicyHttpsClientTest {
     }
 
     /** Trust exactly the generated certificate: narrower than the system store, never a bypass. */
-    private fun trusting(identity: KeyStore): SSLSocketFactory {
+    private fun trusting(identity: KeyStore): KeyStore {
         val anchors = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
         val alias = identity.aliases().nextElement()
         anchors.setCertificateEntry(alias, identity.getCertificate(alias))
-        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(anchors) }
-        return SSLContext.getInstance("TLS").apply { init(null, trust.trustManagers, null) }.socketFactory
+        return anchors
+    }
+
+    /** A raw listener that runs [script] on each accepted socket, for servers HttpsServer cannot imitate. */
+    private fun raw(socket: ServerSocket, script: (Socket) -> Unit): Int {
+        val executor = Executors.newCachedThreadPool()
+        executors += executor
+        closeables += socket
+        executor.execute {
+            while (!socket.isClosed) {
+                val accepted = try { socket.accept() } catch (_: IOException) { return@execute }
+                executor.execute { accepted.use { runCatching { script(it) } } }
+            }
+        }
+        return socket.localPort
+    }
+
+    private fun drip(output: OutputStream, bytes: ByteArray, everyMillis: Long) {
+        for (byte in bytes) {
+            output.write(byte.toInt())
+            output.flush()
+            Thread.sleep(everyMillis)
+        }
     }
 
     private class Served(val port: Int, val hits: AtomicInteger)
@@ -109,7 +136,7 @@ class PolicyHttpsClientTest {
 
     private fun client(
         vararg ports: Int,
-        trust: SSLSocketFactory? = trusting(localhostIdentity),
+        trust: KeyStore? = trusting(localhostIdentity),
         timeouts: TransportTimeouts = TransportTimeouts(2_000, 2_000, 5_000),
         maxBytes: Int = 1024,
         maxRedirects: Int = 3,
@@ -225,6 +252,50 @@ class PolicyHttpsClientTest {
         val result = client(server.port, timeouts = TransportTimeouts(1_000, 300, 1_000)).get("https://localhost:${server.port}/")
         assertEquals(TransportResult.Failed(TransportFailure.TIMEOUT), result)
         assertTrue(System.nanoTime() - started < 2_500_000_000L)
+    }
+
+    @Test fun `a server dripping header bytes cannot outlast the whole-request deadline`() {
+        val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(localhostIdentity, storePassword) }
+        val context = SSLContext.getInstance("TLS").apply { init(keys.keyManagers, null, null) }
+        val listener = context.serverSocketFactory.createServerSocket(0, 50, InetAddress.getLoopbackAddress()) as SSLServerSocket
+        val port = raw(listener) { socket ->
+            socket.getInputStream().read(ByteArray(1024))
+            val output = socket.getOutputStream()
+            output.write("HTTP/1.1 200 OK\r\n".toByteArray())
+            output.flush()
+            // Each byte lands inside the 500 ms read timeout, so only the 1 s total can end this.
+            drip(output, "X-Slow: ${"a".repeat(200)}\r\n".toByteArray(), 200)
+        }
+        val started = System.nanoTime()
+        val result = client(port, timeouts = TransportTimeouts(1_000, 500, 1_000)).get("https://localhost:$port/")
+        val elapsedMillis = (System.nanoTime() - started) / 1_000_000
+        assertEquals(TransportResult.Failed(TransportFailure.TIMEOUT), result)
+        assertTrue(elapsedMillis < 1_600, "took $elapsedMillis ms on a 1,000 ms deadline")
+    }
+
+    @Test fun `a server dripping a tls handshake cannot outlast the whole-request deadline`() {
+        val listener = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        val port = raw(listener) { socket ->
+            socket.getInputStream().read(ByteArray(1024))
+            // A handshake record header that promises 16 KiB, then its body one byte at a time.
+            val output = socket.getOutputStream()
+            output.write(byteArrayOf(0x16, 0x03, 0x03, 0x40, 0x00))
+            output.flush()
+            drip(output, ByteArray(200), 200)
+        }
+        val started = System.nanoTime()
+        val result = client(port, timeouts = TransportTimeouts(1_000, 500, 1_000)).get("https://localhost:$port/")
+        val elapsedMillis = (System.nanoTime() - started) / 1_000_000
+        assertEquals(TransportResult.Failed(TransportFailure.TIMEOUT), result)
+        assertTrue(elapsedMillis < 1_600, "took $elapsedMillis ms on a 1,000 ms deadline")
+    }
+
+    @Test fun `trust anchors must hold at least one certificate`() {
+        val empty = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
+        val endpoints = EndpointPolicy(setOf(HttpsOrigin.of("localhost", 443)))
+        assertThrows(IllegalArgumentException::class.java) {
+            PolicyHttpsClient(endpoints, TransportTimeouts(), 1024, 3, false, empty, System::nanoTime)
+        }
     }
 
     @Test fun `declared and streamed oversized responses are refused`() {
