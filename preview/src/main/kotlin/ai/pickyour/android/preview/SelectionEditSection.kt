@@ -100,6 +100,16 @@ internal class SelectionEditSection(private val activity: Activity,
         if (expected.components.selections.isEmpty()) choose.performClick() else manage.performClick()
     }
 
+    /**
+     * Opens the existing action list for one recorded selection of [expected]. Nothing is written or
+     * selected; configure, role, enable, remove and compare keep their own later checks and confirmations.
+     */
+    internal fun reviewSelection(expected: PreviewStoredDraft, selectionId: String) {
+        if (!canReviewCurrentChoices(expected) || !manage.isEnabled) return
+        val selection = expected.components.selections.firstOrNull { it.id == selectionId } ?: return
+        chooseAction(expected, selection)
+    }
+
     fun update(record: PreviewStoredDraft?, enabled: Boolean, draftId: String? = currentDraftId) {
         if (closed) return
         if (baseline !== record || editable != enabled || currentDraftId != draftId) retireOptions()
