@@ -178,7 +178,7 @@ class PreviewActivity : Activity() {
         selectedId = savedInstanceState?.getString("selectedId")
         selectedVersion = savedInstanceState?.getString("selectedVersion")
         selectedCatalogHash = savedInstanceState?.getString("selectedCatalogHash")
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val content = PreviewFormLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun text(resource: Int, size: Float = 18f) = TextView(this).apply {
             setText(resource)
             textSize = size
@@ -475,7 +475,7 @@ class PreviewActivity : Activity() {
         content.setPadding(padding, padding, padding, padding)
         val viewport = CatalogViewportScrollView(this).apply {
             onUserNavigation = catalog::cancelViewportRestore
-            addView(content)
+            addView(content, previewFormLayoutParams())
             catalog.attachViewport(this)
             // Keep system-bar protection fixed while the form scrolls.
             clipToPadding = true
