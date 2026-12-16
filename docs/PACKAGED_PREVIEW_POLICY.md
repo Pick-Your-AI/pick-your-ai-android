@@ -163,3 +163,17 @@ surfaces. This check does not exercise TLS/certificate
 handling, Keystore/session isolation, seeded-secret logging, physical-device backup,
 release signing, store delivery or any of #89's release-build criteria. Those work
 packages remain open until their own accepted implementation and actual evidence exist.
+
+## No logging sinks in shipped sources
+
+`scripts/check_logging_sinks.py` (part of #89) rejects any call or import of
+`android.util.Log`, `print`/`println`, `System.out`/`System.err`, `printStackTrace()`
+or a common logging framework in `core/src/main` and `preview/src/main`. Comments and
+string literals are ignored, findings name only the file, line and rule, and an empty
+source tree fails closed. CI runs it through `scripts/tests/test_android_logging_sinks.py`
+in the existing `test_android*.py` step. Diagnostics leave the app only through the
+[reviewed, consented report](LOCAL_DIAGNOSTICS.md).
+
+This is a source-level check. It does not inspect third-party libraries, platform or
+crash-reporter output, a release build or an actual device log, so it is not the
+seeded-secret logging evidence that #89 still needs.

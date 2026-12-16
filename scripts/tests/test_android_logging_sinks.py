@@ -1,0 +1,135 @@
+"""Logging-sink guard for shipped Core and Preview sources (part of #89).
+
+Runs in CI through the existing `test_android*.py` discovery step, so the real-tree
+case below fails the build as soon as a sink lands in `core/src/main` or `preview/src/main`.
+"""
+
+import contextlib
+import importlib.util
+import io
+from pathlib import Path
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("logging_sinks", ROOT / "scripts/check_logging_sinks.py")
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+
+
+def rules(text):
+    return [rule for _, rule in check.scan_text(text)]
+
+
+class LoggingSinkRulesTest(unittest.TestCase):
+    def test_each_sink_is_rejected(self):
+        cases = {
+            "import android.util.Log": "android-log",
+            "android.util.Log.d(TAG, draft.name)": "android-log",
+            "Log.d(TAG, draft.name)": "android-log",
+            "Log.wtf(TAG, \"x\")": "android-log",
+            "Log . e ( TAG, error.message )": "android-log",
+            "if (Log.isLoggable(TAG, 3)) Unit": "android-log",
+            "println(workload)": "stdout-print",
+            "print(workload)": "stdout-print",
+            "kotlin.io.println(workload)": "stdout-print",
+            "System.out.write(bytes)": "system-stream",
+            "val stream = System.err": "system-stream",
+            "error.printStackTrace()": "print-stack-trace",
+            "import java.util.logging.Logger": "logging-framework",
+            "import org.slf4j.LoggerFactory": "logging-framework",
+            "import timber.log.Timber": "logging-framework",
+            "import io.github.oshai.kotlinlogging.KotlinLogging": "logging-framework",
+        }
+        for source, rule in cases.items():
+            with self.subTest(source=source):
+                self.assertIn(rule, rules(source))
+
+    def test_prose_strings_and_lookalike_names_are_allowed(self):
+        allowed = [
+            "// Log.d(TAG, value) is never called here",
+            "/* println(draft) */ val x = 1",
+            "/* outer /* nested println() */ still comment Log.e() */ val y = 2",
+            'val text = "use println( or Log.d( elsewhere"',
+            'val raw = """\nSystem.out\nerror.printStackTrace()\n"""',
+            "val quote = '\\'' ; val c = '\"'",
+            "draftLog.d(1)",
+            "history.println(entry)",
+            "report.print(sheet)",
+            "fun reprint(value: String) = value",
+            "val catalogLog = DraftLog(entries)",
+        ]
+        for source in allowed:
+            with self.subTest(source=source):
+                self.assertEqual([], rules(source))
+
+    def test_line_numbers_survive_stripped_comments_and_strings(self):
+        source = '/* one\ntwo */\nval s = """\nthree\n"""\nprintln(s)\n'
+        self.assertEqual([(6, "stdout-print")], check.scan_text(source))
+
+    def test_unterminated_literal_does_not_hide_later_lines(self):
+        self.assertEqual([(2, "stdout-print")], check.scan_text('val s = "open\nprintln(s)'))
+
+
+class LoggingSinkTreeTest(unittest.TestCase):
+    def write(self, root, relative, text):
+        path = Path(root) / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def run_main(self, root):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = check.main(["--root", str(root)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_findings_name_file_line_and_rule_without_echoing_source(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "core/src/main/kotlin/A.kt", "val ok = 1\n")
+            self.write(root, "preview/src/main/kotlin/B.kt", "\nLog.d(TAG, \"PRIVATE_DRAFT_TEXT\")\n")
+            code, _, err = self.run_main(root)
+        self.assertEqual(1, code)
+        self.assertIn("preview/src/main/kotlin/B.kt:2: android-log", err)
+        self.assertNotIn("PRIVATE_DRAFT_TEXT", err)
+        self.assertNotIn("TAG", err)
+
+    def test_test_sources_are_not_checked(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "core/src/main/kotlin/A.kt", "val ok = 1\n")
+            self.write(root, "core/src/test/kotlin/ATest.kt", "println(\"fixture\")\n")
+            self.write(root, "preview/src/test/kotlin/BTest.kt", "import android.util.Log\n")
+            code, out, _ = self.run_main(root)
+        self.assertEqual(0, code)
+        self.assertIn("none in 1 Core and Preview main sources", out)
+
+    def test_java_and_build_scripts_under_main_are_checked(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "preview/src/main/java/C.java", "class C { void f(Exception e) { e.printStackTrace(); } }\n")
+            code, _, err = self.run_main(root)
+        self.assertEqual(1, code)
+        self.assertIn("C.java:1: print-stack-trace", err)
+
+    def test_empty_tree_fails_closed(self):
+        with tempfile.TemporaryDirectory() as root:
+            code, _, err = self.run_main(root)
+        self.assertEqual(1, code)
+        self.assertIn("no Core or Preview main sources", err)
+
+    def test_unreadable_source_fails_closed(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "core/src/main/kotlin/D.kt"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"\xff\xfe\x00bad")
+            code, _, err = self.run_main(root)
+        self.assertEqual(1, code)
+        self.assertIn("core/src/main/kotlin/D.kt: unreadable-source", err)
+
+    def test_repository_main_sources_have_no_logging_sinks(self):
+        code, out, err = self.run_main(ROOT)
+        self.assertEqual(0, code, err)
+        count = int(out.split("none in ")[1].split()[0])
+        self.assertGreater(count, 100, "the guard must see the real Core and Preview sources")
+
+
+if __name__ == "__main__":
+    unittest.main()
