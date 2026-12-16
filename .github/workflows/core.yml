@@ -1482,7 +1482,7 @@ jobs:
               'mediumWindowKeepsThePlatformWidth',
               'mediumWindowAt839DpKeepsThePlatformWidth',
               'longValueAtExpandedWidthStopsTheWindowAt840Dp',
-              'shortValueAtExtraLargeWidthStopsTheWindowAt840Dp',
+              'shortValueAtExtraLargeWidthIsNeverDrawnWiderThan840Dp',
               'doubleDensityStopsTheWindowAt840DpNot840Px',
               'actualCatalogDetailBrowserStopsAt840Dp',
               'dismissedWindowIsNotResized',

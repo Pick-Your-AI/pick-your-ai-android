@@ -73,8 +73,8 @@ platform's width. The window's height, content, order, focus, scroll position an
 `PreviewWindowWidthActivityTest` (`preview/src/test/kotlin/ai/pickyour/android/preview/`) runs under
 Robolectric at SDK 28. Its eight tests cover the limit itself (including 2x and 2.625x densities and a
 window already held at 840 dp, which is never asked again); a long value at 600 and 839 dp (unchanged)
-and at 1200 dp (held at 840 dp); a short value at 1600 dp, where the platform's minimum share alone is
-wider than 840 dp; a 2x density window held at 840 dp, not 840 px; the actual catalog detail browser
+and at 1200 dp (held at 840 dp); a short value at 1600 dp, which is never drawn wider than 840 dp
+whether it stays narrow or takes the theme's minimum share of the display; a 2x density window held at 840 dp, not 840 px; the actual catalog detail browser
 at 1600 dp; and a dismissed window, which is not resized. Each held row lays the window out by hand
 twice, as the platform would: first with the whole display offered, where the wide draw must be
 skipped, then at exactly 840 dp, where it is drawn. The core workflow requires all eight names in the
