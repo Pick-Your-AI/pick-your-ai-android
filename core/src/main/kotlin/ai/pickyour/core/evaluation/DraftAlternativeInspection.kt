@@ -81,7 +81,76 @@ class DraftAlternativeRuleObservation internal constructor(
 ) {
     val outcomeChanged: Boolean get() = current.outcome != candidate.outcome
     val detailsChanged: Boolean get() = !sameFinding(current, candidate)
+    /** Literal outcome classification of the three captured findings; never a cause or ranking. */
+    val attribution: DraftAlternativeAttribution =
+        DraftAlternativeAttribution.of(current.outcome, candidate.outcome, slotEmpty.outcome)
     override fun toString(): String = "DraftAlternativeRuleObservation"
+}
+
+/**
+ * How one rule's alternative outcome relates to the current choice and to the same slot left
+ * empty. A failure that also occurs with the slot empty is inherited from the rest of the saved
+ * context and is never counted as introduced by the alternative. Unknown is never promoted to a
+ * pass or a failure, and a change involving skipped is reported without an improvement claim.
+ */
+enum class DraftAlternativeAttribution {
+    /** Fails for the current choice, the alternative and the empty slot alike. */
+    INHERITED_FAILURE,
+    /** Fails with the slot empty and for the alternative; the current choice has another outcome. */
+    INHERITED_FAILURE_NOT_RESOLVED,
+    /** Fails for the current choice and the alternative, but not with the slot empty. */
+    RETAINED_FAILURE,
+    /** Fails only for the alternative: neither the current choice nor the empty slot fails. */
+    INTRODUCED_FAILURE,
+    /** Fails for the current choice and passes for the alternative. */
+    RESOLVED_FAILURE,
+    /** Unknown for both the current choice and the alternative. */
+    REMAINING_UNKNOWN,
+    /** Unknown for the alternative while the current choice has a determined or skipped outcome. */
+    INTRODUCED_UNKNOWN,
+    /** Unknown for the current choice and passes for the alternative. */
+    RESOLVED_UNKNOWN,
+    /** Another outcome change, such as to or from skipped; no improvement is claimed. */
+    OTHER_OUTCOME_CHANGE,
+    /** The current choice and the alternative have the same pass or skipped outcome. */
+    UNCHANGED,
+    ;
+
+    companion object {
+        internal fun of(current: String, candidate: String, slotEmpty: String): DraftAlternativeAttribution = when {
+            candidate == FAIL && slotEmpty == FAIL -> if (current == FAIL) INHERITED_FAILURE else INHERITED_FAILURE_NOT_RESOLVED
+            candidate == FAIL -> if (current == FAIL) RETAINED_FAILURE else INTRODUCED_FAILURE
+            current == FAIL && candidate == PASS -> RESOLVED_FAILURE
+            candidate == UNKNOWN -> if (current == UNKNOWN) REMAINING_UNKNOWN else INTRODUCED_UNKNOWN
+            current == UNKNOWN && candidate == PASS -> RESOLVED_UNKNOWN
+            current == candidate -> UNCHANGED
+            else -> OTHER_OUTCOME_CHANGE
+        }
+        private const val PASS = "pass"
+        private const val FAIL = "fail"
+        private const val UNKNOWN = "unknown"
+    }
+}
+
+/**
+ * Counts of every attribution, in declaration order, for one completed inspection. The counts sum to
+ * the number of observations. They summarize local rule outcomes only and are not a score, ranking,
+ * cost, resource or readiness comparison.
+ */
+class DraftAlternativeTradeoffs internal constructor(observations: List<DraftAlternativeRuleObservation>) {
+    val counts: Map<DraftAlternativeAttribution, Int> = Collections.unmodifiableMap(
+        LinkedHashMap<DraftAlternativeAttribution, Int>().also { map ->
+            DraftAlternativeAttribution.entries.forEach { kind -> map[kind] = observations.count { it.attribution == kind } }
+        })
+    val total: Int = observations.size
+    fun count(kind: DraftAlternativeAttribution): Int = counts.getValue(kind)
+    val introducedFailures: Int get() = count(DraftAlternativeAttribution.INTRODUCED_FAILURE)
+    val resolvedFailures: Int get() = count(DraftAlternativeAttribution.RESOLVED_FAILURE)
+    val inheritedFailures: Int get() = count(DraftAlternativeAttribution.INHERITED_FAILURE) +
+        count(DraftAlternativeAttribution.INHERITED_FAILURE_NOT_RESOLVED)
+    val unknownForAlternative: Int get() = count(DraftAlternativeAttribution.REMAINING_UNKNOWN) +
+        count(DraftAlternativeAttribution.INTRODUCED_UNKNOWN)
+    override fun toString(): String = "DraftAlternativeTradeoffs"
 }
 
 sealed class DraftAlternativeOutcome protected constructor(private val request: DraftAlternativeInspectionRequest) {
@@ -89,6 +158,7 @@ sealed class DraftAlternativeOutcome protected constructor(private val request: 
     class Completed internal constructor(request: DraftAlternativeInspectionRequest,
         observations: List<DraftAlternativeRuleObservation>) : DraftAlternativeOutcome(request) {
         val observations: List<DraftAlternativeRuleObservation> = alternativeList(observations)
+        val tradeoffs: DraftAlternativeTradeoffs = DraftAlternativeTradeoffs(this.observations)
     }
     class Unavailable internal constructor(request: DraftAlternativeInspectionRequest,
         val reason: CompatibleOptionsUnavailable) : DraftAlternativeOutcome(request)

@@ -5,6 +5,8 @@
     <item name="alternative_overview" type="id" />
     <item name="alternative_rules" type="id" />
     <item name="alternative_records" type="id" />
+    <item name="alternative_tradeoffs" type="id" />
+    <item name="alternative_differences" type="id" />
     <string name="alternative_inspect">Inspect current and alternative findings</string>
     <string name="alternative_title">Current and alternative observations</string>
     <string name="alternative_loading">Checking the saved current context and this one alternative using the captured catalog, rules and workload. No partial observations are shown.</string>
@@ -18,7 +20,7 @@
     <string name="alternative_has_current">The saved selection in this exact slot is the current choice. The alternative preserves the captured slot identity, role, workload and other selections.</string>
     <string name="alternative_slot_empty">The slot-empty basis removes this exact selection and its incident links. It explains the existing choice verdict; it does not replace the saved current context.</string>
     <string name="alternative_context_format">Contexts contain decoded local values. Original file formatting is not represented. All private field groups remain bound to the saved source, including those the rules do not interpret.</string>
-    <string name="alternative_rule_row">Rule %1$d · current %2$s → alternative %3$s</string>
+    <string name="alternative_rule_row">Rule %1$d · current %2$s → alternative %3$s · %4$s</string>
     <string name="alternative_rule_title">Rule observation %1$d</string>
     <string name="alternative_page">%1$s · page %2$d of %3$d</string>
     <string name="alternative_back">Back</string>
@@ -54,4 +56,26 @@
     <string name="alternative_gap_resource">No comparable resource estimate is supplied for either choice; absence is not sufficient capacity.</string>
     <string name="alternative_gap_quality">No measured quality comparison is supplied.</string>
     <string name="alternative_gap_readiness">No runtime readiness, deployment, promotion or permission is established.</string>
+    <string name="alternative_tradeoffs">Compared with the current choice under the same captured basis: introduced failures %1$d, resolved failures %2$d, failures that also occur with the slot empty %3$d, rules unknown for this alternative %4$d. A failure that also occurs with the slot empty is inherited from the rest of the saved draft and is not caused by this alternative. These counts are not a score or ranking.</string>
+    <string name="alternative_differences">Introduced, resolved, inherited and unknown rules (%1$d)</string>
+    <string name="alternative_attribution_inherited_failure">inherited failure</string>
+    <string name="alternative_attribution_inherited_failure_not_resolved">inherited failure, not resolved</string>
+    <string name="alternative_attribution_retained_failure">failure kept</string>
+    <string name="alternative_attribution_introduced_failure">introduced failure</string>
+    <string name="alternative_attribution_resolved_failure">resolved failure</string>
+    <string name="alternative_attribution_remaining_unknown">still unknown</string>
+    <string name="alternative_attribution_introduced_unknown">newly unknown</string>
+    <string name="alternative_attribution_resolved_unknown">unknown now passes</string>
+    <string name="alternative_attribution_other_change">other outcome change</string>
+    <string name="alternative_attribution_unchanged">unchanged</string>
+    <string name="alternative_attribution_inherited_failure_detail">This rule fails for the current choice, for this alternative and with the slot empty. The failure comes from the rest of the saved draft and is not caused by this alternative.</string>
+    <string name="alternative_attribution_inherited_failure_not_resolved_detail">This rule also fails with the slot empty, so the failure is not caused by this alternative. The current choice has another outcome for it and this alternative does not.</string>
+    <string name="alternative_attribution_retained_failure_detail">This rule fails for both the current choice and this alternative, but not with the slot empty.</string>
+    <string name="alternative_attribution_introduced_failure_detail">This rule fails only for this alternative. It does not fail for the current choice or with the slot empty.</string>
+    <string name="alternative_attribution_resolved_failure_detail">This rule fails for the current choice and passes for this alternative. This is a local rule observation, not a measured improvement.</string>
+    <string name="alternative_attribution_remaining_unknown_detail">This rule is unknown for both the current choice and this alternative. It stays unresolved.</string>
+    <string name="alternative_attribution_introduced_unknown_detail">This rule is unknown for this alternative but not for the current choice. Unknown is not treated as a pass or a failure.</string>
+    <string name="alternative_attribution_resolved_unknown_detail">This rule is unknown for the current choice and passes for this alternative.</string>
+    <string name="alternative_attribution_other_change_detail">The outcome changes in another way, such as to or from skipped. No improvement is claimed.</string>
+    <string name="alternative_attribution_unchanged_detail">The current choice and this alternative have the same outcome.</string>
 </resources>
