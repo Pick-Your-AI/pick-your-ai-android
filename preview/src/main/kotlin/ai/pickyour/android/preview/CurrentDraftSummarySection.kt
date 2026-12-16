@@ -7,6 +7,8 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import ai.pickyour.core.preview.FoundationChoiceGap
+import ai.pickyour.core.preview.PreviewFoundationGuidance
 import ai.pickyour.core.preview.PreviewObjectiveGuidance
 import ai.pickyour.core.preview.PreviewStoredDraft
 import ai.pickyour.core.preview.PreviewWorkloadInputs
@@ -27,6 +29,7 @@ internal class CurrentDraftSummarySection(
     private var detailsToggle: Button? = null
     private val sample: TextView
     private val objectives: TextView
+    private val foundations: TextView
     private val actions: LinearLayout
     private val evaluation: TextView
 
@@ -49,6 +52,10 @@ internal class CurrentDraftSummarySection(
         addView(TextView(activity).apply { setText(R.string.draft_summary_selection_limits) })
         objectives = TextView(activity).apply {
             id = R.id.draft_summary_objectives
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }.also(::addView)
+        foundations = TextView(activity).apply {
+            id = R.id.draft_summary_foundations
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }.also(::addView)
         evaluation = TextView(activity).apply {
@@ -175,6 +182,7 @@ internal class CurrentDraftSummarySection(
                     RequiredObjectiveInput.DATA_CLASSIFICATION -> R.string.workload_classification
                 }) })
         }
+        foundations.text = foundationText(captured)
         fun action(id: Int, label: Int, enabled: Boolean, navigate: () -> Unit) {
             actions.addView(Button(activity).apply {
                 this.id = id
@@ -197,4 +205,27 @@ internal class CurrentDraftSummarySection(
         action(R.id.draft_summary_planning_action, R.string.draft_summary_review_planning,
             available, reviewPlanning)
     }
+
+    /** Acknowledged saved selections only; pending form edits never change this line. */
+    private fun foundationText(captured: PreviewStoredDraft?): String =
+        when (val guidance = PreviewFoundationGuidance.assess(captured?.components?.selections)) {
+            PreviewFoundationGuidance.Unavailable -> activity.getString(R.string.draft_summary_foundations_unavailable)
+            PreviewFoundationGuidance.Answered -> activity.getString(R.string.draft_summary_foundations_answered,
+                requireNotNull(captured).revision.toString())
+            is PreviewFoundationGuidance.Missing -> activity.getString(R.string.draft_summary_foundations_missing,
+                requireNotNull(captured).revision.toString(), guidance.choices.joinToString(", ") { choice ->
+                    val kind = when (choice.kind) {
+                        "workload" -> activity.getString(R.string.foundation_kind_workload)
+                        "deployment_mode" -> activity.getString(R.string.foundation_kind_deployment_mode)
+                        "model" -> activity.getString(R.string.foundation_kind_model)
+                        "context_policy" -> activity.getString(R.string.foundation_kind_context_policy)
+                        else -> choice.kind
+                    }
+                    activity.getString(when (choice.gap) {
+                        FoundationChoiceGap.NOT_SELECTED -> R.string.foundation_gap_not_selected
+                        FoundationChoiceGap.NOT_ENABLED -> R.string.foundation_gap_not_enabled
+                        FoundationChoiceGap.NO_ENABLED_PRIMARY -> R.string.foundation_gap_no_enabled_primary
+                    }, kind)
+                })
+        }
 }

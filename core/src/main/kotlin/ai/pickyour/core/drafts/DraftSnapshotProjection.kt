@@ -163,6 +163,16 @@ internal sealed interface ProjectionInspection {
         val artifacts: List<CheckedProjectionArtifact>) : ProjectionInspection
 }
 
+/**
+ * Frozen AGENT_PROTOCOL activation requirements and rule.required.foundation's explicit roles:
+ * each kind needs exactly one enabled selection whose role is [PRIMARY_ROLE]. Snapshot preparation
+ * and local completion guidance read this one list; it is not a compatibility or readiness verdict.
+ */
+object DraftFoundationRequirement {
+    const val PRIMARY_ROLE = "primary"
+    val kinds: List<String> = Collections.unmodifiableList(listOf("workload", "deployment_mode", "model", "context_policy"))
+}
+
 /** Pure preparation after the canonical store has checked the current captured revision. */
 internal object DraftSnapshotProjection {
     private val mapper = ObjectMapper()
@@ -173,8 +183,7 @@ internal object DraftSnapshotProjection {
             SelectionJson.parse(it.readBytes())["kinds"]
         }
     }
-    // Frozen AGENT_PROTOCOL activation requirements and rule.required.foundation's explicit roles.
-    private val foundationKinds = listOf("workload", "deployment_mode", "model", "context_policy")
+    private val foundationKinds = DraftFoundationRequirement.kinds
 
     fun prepare(source: StoredDraft, inputs: DraftSnapshotInputs, sourceBytes: ByteArray): DraftProjectionPreparation =
         when (val result = inspect(source.content, inputs)) {
@@ -223,8 +232,8 @@ internal object DraftSnapshotProjection {
         val selections = content.components.selections
         val active = selections.filter { it.enabled }
         for (kind in foundationKinds) {
-            if (active.count { it.kind == kind && it.role == "primary" } != 1)
-                finding(DraftProjectionProblem.MISSING_FOUNDATION, "/selections", listOf(kind, "primary"))
+            if (active.count { it.kind == kind && it.role == DraftFoundationRequirement.PRIMARY_ROLE } != 1)
+                finding(DraftProjectionProblem.MISSING_FOUNDATION, "/selections", listOf(kind, DraftFoundationRequirement.PRIMARY_ROLE))
         }
         // DraftSelections already enforces unique IDs/all roles, link endpoints and at-most-one
         // active registry cardinality. Preparation adds required presence, not a second reducer.

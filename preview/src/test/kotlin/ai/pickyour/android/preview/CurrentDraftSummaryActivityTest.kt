@@ -161,6 +161,23 @@ class CurrentDraftSummaryActivityTest {
         finishWork()
         return loaded()
     }
+    /** Actual canonical-store update of exact frozen example selections, then explicit Activity reopen. */
+    private fun installFoundations(enabled: Map<String, Boolean>): PreviewStoredDraft {
+        val store = LocalDraftStore(activity.noBackupFilesDir.toPath().resolve("guest-draft"))
+        val old = (store.load() as DraftLoad.Available).draft
+        val entries = activity.assets.open("build.json").bufferedReader().use { JSONObject(it.readText()).getJSONArray("selections") }
+        val rows = (0 until entries.length()).map { entries.getJSONObject(it) }
+            .filter { it.getString("kind") in enabled }
+            .map { node -> LocalSelection.fromJson(node.put("enabled", enabled.getValue(node.getString("kind"))).toString().toByteArray()) }
+        assertEquals(enabled.size, rows.size)
+        val next = store.save(old.version, old.content.withComponents(DraftSelections(rows))) as DraftSave.Saved
+        reopen()
+        await { output(R.id.draft_summary_source) == activity.getString(R.string.draft_summary_saved, next.draft.version.number.toString()) }
+        finishWork()
+        return loaded()
+    }
+    private fun foundationGap(kind: Int, gap: Int = R.string.foundation_gap_not_selected) =
+        activity.getString(gap, activity.getString(kind))
     private fun assertCurrentResultLimits() {
         val evaluation = output(R.id.draft_summary_evaluation)
         val id = PreviewActivity::class.java.getDeclaredField("currentDraftId")
@@ -444,6 +461,41 @@ class CurrentDraftSummaryActivityTest {
         save()
         assertCurrentResultLimits()
         recreate()
+        assertCurrentResultLimits()
+    }
+
+    @Test fun requiredFoundationChoicesFollowOnlyTheAcknowledgedRevisionAndStayApartFromObjectives() {
+        assertEquals(activity.getString(R.string.draft_summary_foundations_unavailable), output(R.id.draft_summary_foundations))
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,
+            summary().findViewById<TextView>(R.id.draft_summary_foundations).accessibilityLiveRegion)
+        save()
+        val empty = loaded()
+        assertEquals(activity.getString(R.string.draft_summary_foundations_missing, empty.revision.toString(), listOf(
+            foundationGap(R.string.foundation_kind_workload), foundationGap(R.string.foundation_kind_deployment_mode),
+            foundationGap(R.string.foundation_kind_model), foundationGap(R.string.foundation_kind_context_policy),
+        ).joinToString(", ")), output(R.id.draft_summary_foundations))
+
+        val partial = installFoundations(mapOf("workload" to true, "deployment_mode" to true, "model" to true,
+            "context_policy" to false))
+        val expected = activity.getString(R.string.draft_summary_foundations_missing, partial.revision.toString(),
+            foundationGap(R.string.foundation_kind_context_policy, R.string.foundation_gap_not_enabled))
+        assertEquals(expected, output(R.id.draft_summary_foundations))
+        assertTrue("Objective inputs remain their own separate incomplete line",
+            output(R.id.draft_summary_objectives).startsWith("Unanswered required objective inputs"))
+        val retained = disk()
+        field(R.string.workload_region).setText("pending region")
+        assertEquals(activity.getString(R.string.draft_summary_pending, partial.revision.toString()), output(R.id.draft_summary_source))
+        assertEquals(expected, output(R.id.draft_summary_foundations))
+        recreate()
+        assertEquals(expected, output(R.id.draft_summary_foundations))
+        assertEquals(partial.components.selections, loaded().components.selections)
+        assertEquals(retained, disk())
+        assertCurrentResultLimits()
+
+        val complete = installFoundations(mapOf("workload" to true, "deployment_mode" to true, "model" to true,
+            "context_policy" to true))
+        assertEquals(activity.getString(R.string.draft_summary_foundations_answered, complete.revision.toString()),
+            output(R.id.draft_summary_foundations))
         assertCurrentResultLimits()
     }
 
