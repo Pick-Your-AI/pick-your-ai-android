@@ -51,7 +51,7 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         rf"\b{dotted('java.net.URL')}\b")),
     ("socket", re.compile(
         r"\b(?:Server|Datagram|Multicast)?Socket\b|"
-        r"\b(?:Server)?SocketFactory\b|"
+        r"\b\w*SocketFactory\b|"
         r"\bSSL(?:Server)?Socket(?:Factory)?\b|\bSSLContext\b|\bSSLEngine\b|"
         r"\b(?:Asynchronous)?(?:Server)?SocketChannel\b|\b(?:Asynchronous)?DatagramChannel\b")),
     ("dns-or-address", re.compile(r"\bInet(?:4|6)?Address\b|\bInetSocketAddress\b")),
@@ -61,6 +61,14 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             "retrofit2", "io.ktor.client", "com.android.volley", "org.apache.http",
             "org.chromium.net", "io.grpc",
         )) + r")\b|\bHttpClient\b")),
+    # A star import hides which class a later bare call (`URL(raw).getContent()`,
+    # `SSLCertificateSocketFactory.getDefault(...)`) comes from, so the named rules above
+    # could not see it. No Core or Preview source needs one of these packages whole.
+    ("wildcard-network-import", re.compile(
+        r"\bimport\s+(?:" + "|".join(dotted(name) for name in (
+            "java.net", "java.net.http", "javax.net", "javax.net.ssl", "android.net",
+            "android.net.http", "android.webkit",
+        )) + r")\s*\.\s*\*")),
     ("webview-or-download", re.compile(
         rf"\b{dotted('android.webkit')}\b|\bWebView\b|\bDownloadManager\b")),
     ("process-network-default", re.compile(
@@ -182,6 +190,25 @@ def source_files(root: Path) -> list[Path]:
     return sorted(files)
 
 
+def root_problems(root: Path) -> list[str]:
+    """Fail closed when a configured root is gone or another module ships unscanned code.
+
+    A renamed Preview root would otherwise narrow the guard to Core without a word, and a
+    new module (modules.toml plans `data` for network adapters) would never be scanned.
+    A `*/src/main` with no Kotlin or Java source, such as today's resource-only
+    `config/src/main`, needs no entry.
+    """
+    problems = [f"{relative}: missing-source-root" for relative in SOURCE_ROOTS
+                if not (root / relative).is_dir()]
+    for base in sorted(root.glob("*/src/main")):
+        relative = base.relative_to(root).as_posix()
+        if relative in SOURCE_ROOTS or not base.is_dir():
+            continue
+        if any(p.is_file() and p.suffix in SUFFIXES for p in base.rglob("*")):
+            problems.append(f"{relative}: unscanned-source-root")
+    return problems
+
+
 def inside_boundary(relative: str) -> bool:
     return relative.startswith(BOUNDARY)
 
@@ -190,7 +217,7 @@ def scan(root: Path) -> tuple[int, int, list[str]]:
     """Return (files checked, files inside the boundary, findings)."""
     files = source_files(root)
     checked = allowed = 0
-    problems: list[str] = []
+    problems: list[str] = root_problems(root)
     for path in files:
         relative = path.relative_to(root).as_posix()
         if inside_boundary(relative):
@@ -212,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)
     checked, allowed, problems = scan(args.root.resolve())
-    if checked == 0:
+    if checked == 0 and not problems:
         print("network boundary: no Core or Preview main sources outside core/network found",
               file=sys.stderr)
         return 1

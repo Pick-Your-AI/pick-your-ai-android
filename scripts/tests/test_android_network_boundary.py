@@ -42,6 +42,7 @@ CASES = {
         "val s = ServerSocket(0)",
         "val s = DatagramSocket()",
         "val f = SocketFactory.getDefault()",
+        "val f = SSLCertificateSocketFactory.getDefault(1000)",
         "val f = SSLSocketFactory.getDefault()",
         "val c = SSLContext.getInstance(\"TLS\")",
         "val ch = SocketChannel.open()",
@@ -65,6 +66,15 @@ CASES = {
         "import java.net.http.HttpRequest",
         "import android.net.http.HttpResponseCache",
         "val client = HttpClient.newHttpClient()",
+    ),
+    "wildcard-network-import": (
+        "import java.net.*",
+        "import java . net . *",
+        "import java.net.http.*",
+        "import javax.net.*",
+        "import javax.net.ssl.*",
+        "import android.net.*",
+        "import android.webkit.*",
     ),
     "webview-or-download": (
         "import android.webkit.WebViewClient",
@@ -120,6 +130,8 @@ class NetworkBoundaryTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
+        for configured in ("core/src/main", "preview/src/main"):
+            (root / configured).mkdir(parents=True, exist_ok=True)
         for relative, text in files.items():
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -193,6 +205,29 @@ class NetworkBoundaryTest(unittest.TestCase):
         self.assertIn(f"{OUTSIDE}:4: socket", result.stderr)
         self.assertNotIn(secret, result.stdout + result.stderr)
         self.assertNotIn("Socket(", result.stdout + result.stderr)
+
+    def test_a_missing_configured_root_fails_closed(self) -> None:
+        root = self.tree({OUTSIDE: CLEAN})
+        (root / "preview/src/main").rmdir()
+        result = run(root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("preview/src/main: missing-source-root", result.stderr)
+
+    def test_another_module_with_code_must_be_scanned_but_resources_need_nothing(self) -> None:
+        resources = {OUTSIDE: CLEAN, "config/src/main/res/values/look.xml": "<resources/>\n"}
+        self.assertEqual(run(self.tree(resources)).returncode, 0)
+        for relative in ("data/src/main/kotlin/ai/pickyour/data/Adapter.kt",
+                         "app/src/main/java/ai/pickyour/app/Entry.java"):
+            with self.subTest(relative=relative):
+                result = run(self.tree({OUTSIDE: CLEAN, relative: CLEAN}))
+                self.assertEqual(result.returncode, 1)
+                module = relative.split("/src/main/")[0]
+                self.assertIn(f"{module}/src/main: unscanned-source-root", result.stderr)
+
+    def test_star_imports_of_other_packages_stay_allowed(self) -> None:
+        body = (f"{CLEAN}import java.util.*\nimport java.nio.channels.*\n"
+                "import android.content.*\nimport java.netcode.*\n")
+        self.assertEqual(run(self.tree({OUTSIDE: body})).returncode, 0)
 
     def test_empty_or_unreadable_trees_fail_closed(self) -> None:
         self.assertEqual(run(self.tree({})).returncode, 1)

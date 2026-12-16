@@ -75,9 +75,10 @@ as typed values and its work runs on the dispatcher's worker, not wherever a scr
 | Rule | Rejected |
 | --- | --- |
 | `url-connection` | `URLConnection` and its HTTP/HTTPS/JAR forms, `openConnection`, `openStream`, `toURL()`, `java.net.URL` |
-| `socket` | Sockets, socket factories, `SSLContext`/`SSLEngine`, socket and datagram channels |
+| `socket` | Sockets, any `*SocketFactory`, `SSLContext`/`SSLEngine`, socket and datagram channels |
 | `dns-or-address` | `InetAddress` (and its v4/v6 forms), `InetSocketAddress` |
 | `http-client-library` | `java.net.http`, `android.net.http`, OkHttp, Retrofit, Ktor client, Volley, Apache HTTP, Cronet, gRPC, any `HttpClient` |
+| `wildcard-network-import` | Star imports of `java.net`, `java.net.http`, `javax.net`, `javax.net.ssl`, `android.net`, `android.net.http` or `android.webkit`, which would hide where a bare call such as `URL(raw).getContent()` comes from |
 | `webview-or-download` | `android.webkit`, `WebView`, `DownloadManager` |
 | `process-network-default` | `CookieHandler`, `CookieManager`, `ResponseCache`, `ProxySelector`, `java.net.Authenticator`, and the process-wide URL handler, TLS socket factory and hostname verifier setters the client relies on |
 
@@ -86,7 +87,10 @@ Exception types used for failure mapping (`SocketTimeoutException`, `UnknownHost
 `URLEncoder`, `URLDecoder`, `android.net.Uri`) stay allowed. The allowance is the exact
 directory, so a `network2` package or a Preview package named `network` gets none. Comments
 and string literals are ignored, but code inside a `${...}` template is checked. Findings name
-only the file, line and rule, and an empty or unreadable tree fails closed.
+only the file, line and rule, and an empty or unreadable tree fails closed. So does a missing
+`core/src/main` or `preview/src/main`, and any other `*/src/main` that holds Kotlin or Java
+source (such as the planned `data` module) until it is added to the checked roots; a
+resource-only root such as `config/src/main` needs no entry.
 `scripts/tests/test_android_network_boundary.py` proves each rule by running the script against
 fixture trees and the real repository, and runs in the existing `test_android*.py` CI step.
 
