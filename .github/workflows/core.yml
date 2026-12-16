@@ -105,6 +105,57 @@ jobs:
                   raise SystemExit("Typed hosting platform regression did not execute successfully")
               print(f"Verified {len(cases)} source-named cases in {qualified}; no installed-device claim")
           PYHOSTINGCORE
+      - name: Require asynchronous analysis boundary Core regressions
+        run: |
+          python - <<'PYASYNCBOUNDARY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          required = {
+              'ai.pickyour.core.analysis.AnalysisDispatcherTest': {
+                  'successRunsTheSourceOnTheWorkerAndDeliversOnTheUiContext()',
+                  'failuresCrossTheTypedBoundaryWithoutBackendText()',
+                  'failureThenExplicitRetryGetsAFreshTicketAndSucceeds()',
+                  'outOfOrderOlderResponseCannotOverwriteTheNewerResult()',
+                  'aLateCompletionForASupersededTicketIsRejectedAtDelivery()',
+                  'cancellationBeforeWorkStartsSkipsTheSourceEntirely()',
+                  'cancellationDuringWorkSignalsTheAdapterAndRejectsItsLateResult()',
+                  'strayAdapterCancellationBecomesATypedFailureInsteadOfAHang()',
+                  'staleCancelCannotCancelTheNewerRequest()',
+                  'closeEndsTheOwnerLifetimeAndSilencesLaterDeliveries()',
+                  'sourceWorkOnTheUiContextFailsFastBeforeAnyIo()',
+                  'dispatcherCallsOffTheUiContextAreRefused()',
+                  'aShutDownWorkerBecomesATypedFailureInsteadOfAHungPendingState()',
+              },
+              'ai.pickyour.core.analysis.AnalysisFailureBoundaryTest': {
+                  'transportFailuresMapToTypedRecoverableStates()',
+                  'storageFailuresNeverClaimANetworkOutageOrSignIn()',
+                  'explicitClassificationWinsForEveryKindAndCarriesNoText()',
+                  'classifiedStatesExposeNoThrowableText()',
+              },
+              'ai.pickyour.core.analysis.FrozenDocumentSourcesTest': {
+                  'catalogBuildAndReportAdaptersDelegateToTheStrictFrozenDecoders()',
+                  'rejectedDocumentsCrossAsInvalidInputWithoutParserText()',
+                  'aDocumentOfTheWrongKindIsRejected()',
+                  'everyOutcomeClosesTheOpenedStream()',
+                  'storageErrorsPropagateForTheBoundaryToClassify()',
+                  'aCancelledAttemptOpensNothingAndACancelDuringReadIsNotAResult()',
+              },
+          }
+          for qualified, expected in required.items():
+              path = pathlib.Path('core/build/test-results/test') / ("TEST-" + qualified + ".xml")
+              suite = ET.parse(path).getroot()
+              cases = suite.findall("testcase")
+              names = [case.attrib.get("name") for case in cases]
+              if suite.tag != "testsuite" or suite.attrib.get("name") != qualified or any(case.attrib.get("classname") != qualified for case in cases):
+                  raise SystemExit("Wrong asynchronous boundary regression report")
+              if set(names) != expected or len(names) != len(expected):
+                  raise SystemExit("Missing, unexpected or repeated asynchronous boundary regression")
+              if int(suite.attrib.get("tests", "-1")) != len(cases) or any(int(suite.attrib.get(key, "-1")) != 0 for key in ("failures", "errors", "skipped")):
+                  raise SystemExit("Asynchronous boundary result totals do not match passing execution")
+              if any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
+                  raise SystemExit("Asynchronous boundary regression did not execute successfully")
+              print(f"Verified {len(cases)} source-named cases in {qualified}; JVM only, no installed-device claim")
+          PYASYNCBOUNDARY
       - name: Require current and recorded provisional-guidance Core regressions
         run: |
           python - <<'PYCURRENTGUIDANCE'
