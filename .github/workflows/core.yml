@@ -47,6 +47,12 @@ jobs:
           python -m unittest discover -s scripts/tests -p 'test_delivery_ledger.py'
       - name: Verify emulator harness target and evidence guards
         run: python -m unittest discover -s scripts/tests -p 'test_android*.py' -v
+      - name: Reject app-owned motion in the synthetic preview
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python scripts/check_preview_motion.py
+          python -m unittest discover -s scripts/tests -p 'test_preview_motion.py' -v
       - name: Verify pinned conformance inputs and adversarial receipt guards
         run: |
           python scripts/check_conformance_fixtures.py
