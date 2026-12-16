@@ -112,7 +112,8 @@ class PreviewDraftLibraryJourneyTest {
                 }
             }, {}), null)
             val result = full.save(charlie.first, PreviewDraftFields("charlie never acknowledged"))
-            assertFalse(result is PreviewDraftSave.Saved, "$point")
+            // Fails before activation: a typed failure, not Uncertain (reopen) or Conflict (stale token).
+            assertEquals(PreviewDraftSave.Failed(DraftStorageFailure.IO_FAILURE), result, "$point")
         }
         val alphaFiles = files(alpha.second)
 
@@ -136,7 +137,7 @@ class PreviewDraftLibraryJourneyTest {
         val alphaNext = save(alpha.second, load(alpha.second), PreviewDraftFields("alpha edited"))
         assertEquals(2L, alphaNext.revision)
         // Once space returns, the same acknowledged token can save again.
-        val charlieNext = save(charlie.second, load(charlie.second), PreviewDraftFields("charlie after space"))
+        val charlieNext = save(charlie.second, charlie.first, PreviewDraftFields("charlie after space"))
         assertEquals(2L, charlieNext.revision)
         val charlieFiles = files(charlie.second)
         val alphaEditedFiles = files(alpha.second)
@@ -170,12 +171,9 @@ class PreviewDraftLibraryJourneyTest {
 
     /** Runs one library operation in a new JVM so no in-process cache, lock or object survives. */
     private fun probe(vararg args: String): List<String> {
-        // Core's runtime: test and main classes, the Kotlin standard library and Jackson (draft decoding).
-        val classes = listOf(PreviewLibraryJourneyProbe::class.java, PreviewDraftLibrary::class.java, kotlin.Unit::class.java,
-            com.fasterxml.jackson.databind.ObjectMapper::class.java, com.fasterxml.jackson.core.JsonParser::class.java,
-            com.fasterxml.jackson.annotation.JsonProperty::class.java)
-        val classpath = classes.map { Path.of(it.protectionDomain.codeSource.location.toURI()).toString() }
-            .distinct().joinToString(java.io.File.pathSeparator)
+        // The worker's own classpath, so the child also sees core resources (frozen schemas) and the
+        // validator that decoding a draft with component selections needs.
+        val classpath = System.getProperty("java.class.path")
         val errors = Files.createTempFile("journey-probe-", ".stderr")
         val process = ProcessBuilder(listOf(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-cp", classpath, PreviewLibraryJourneyProbe::class.java.name, args[0], root.toString()) + args.drop(1))
