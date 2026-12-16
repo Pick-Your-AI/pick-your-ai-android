@@ -72,10 +72,13 @@ Numbers marked "measured" were printed by a test run in the contributor's pinned
   - `enqueue` is also refused with `Invalid(LIMIT_EXCEEDED)` when the new snapshot would not fit under
     `MAX_SNAPSHOT_BYTES` minus `ACK_MARGIN_BYTES` (8 KiB: resolving a record grows it by under 128 bytes,
     and 64 x 128 bytes = 8 KiB), so a stored record can always still be marked and resolved.
-  - `markAttempt` and `apply` never check capacity. They use the whole budget.
-  - The reserve covers one attempt mark and one resolution per pending record. It does not cover a second
-    attempt for the same record: each retry is one more write and draws on the same headroom, so a record
-    that is retried many times can still meet a full store.
+  - `apply` never checks capacity; it uses the whole budget. `markAttempt` checks the room first: a first
+    attempt always fits (the reserve above covers it), but a retry must leave room to resolve every other
+    unresolved record, so a retry that would spend it is refused with `Refused(NO_ROOM_TO_FINISH)` before
+    anything is written.
+  - The reserve covers one attempt mark and one resolution per unresolved pending record (records held
+    behind a conflict are not counted). It does not cover a second attempt for the same record, which is
+    what `NO_ROOM_TO_FINISH` guards.
   - The capacity report is advisory: it is read outside the cache's own install lock, so another writer
     of the same directory may use the room first. The cache's refusal stays the hard stop; then
     `markAttempt` answers `StorageFailed(LIMIT_EXCEEDED)` and `apply` answers `Unpersisted(LIMIT_EXCEEDED)`

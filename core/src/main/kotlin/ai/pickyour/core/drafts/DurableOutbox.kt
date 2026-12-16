@@ -18,8 +18,9 @@ import java.util.UUID
  *
  * Room for new work is kept apart from room to finish old work: a new record is admitted only while the store
  * can still take its own write plus one markAttempt and one resolving write for every pending record, the new
- * one included. markAttempt and apply never check capacity. The reserve does not cover a second attempt for the
- * same record; each retry is one more write. [OutboxStore.capacity] is advisory (another writer may use the
+ * one included. apply never checks capacity. markAttempt does: a first attempt always fits the reserve, but a
+ * retry that would spend the room needed to resolve the other unresolved records is refused with
+ * NO_ROOM_TO_FINISH before anything is written. [OutboxStore.capacity] is advisory (another writer may use the
  * room first); the store's own refusal stays the hard stop, and then markAttempt and apply answer
  * StorageFailed / Unpersisted with LIMIT_EXCEEDED, the record stays pending and nothing is discarded.
  */
