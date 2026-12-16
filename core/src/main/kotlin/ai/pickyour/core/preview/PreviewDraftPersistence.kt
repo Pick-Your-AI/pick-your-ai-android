@@ -266,6 +266,9 @@ internal interface PreviewDraftAccess {
 
 /** Lifecycle state is not a save acknowledgement. A changed baseline always needs explicit reopen. */
 data class PreviewDraftRestoration(val baselineIdentity: String?, val requiresReopen: Boolean) {
+    // Printing must not disclose private draft or saved content.
+    override fun toString(): String = "PreviewDraftRestoration"
+
     fun canResume(loaded: PreviewStoredDraft?): Boolean =
         !requiresReopen && baselineIdentity == loaded?.baselineIdentity
 

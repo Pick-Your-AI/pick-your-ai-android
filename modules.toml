@@ -307,6 +307,19 @@ invariants = [
   "All preview behavior depends on :core; preview never duplicates core logic",
 ]
 
+# The app's look configuration module: Android resources ONLY (values/, values-night/,
+# later font/), holding every editable look value with a consumer comment naming the
+# code that reads it. NOT created yet as a Gradle module: registering it edits pinned
+# foundation inputs (settings.gradle.kts, preview/build.gradle.kts), so wiring is a
+# follow-up that needs the maintainer's decision on how pins are updated. The consumer
+# rule is enforced by scripts/check_config_consumers.py and runs in the plain Python
+# check tier, so it holds with no Gradle wiring at all.
+[module.config]
+path = "config"
+status = "future"
+depends_on = []
+description = "The app's look configuration module: Android resources (colours, type scale, spacing, fonts) editable in one place, each value naming its consumer. res/ only: no code, no scripts, no tests. NOT wired yet: registering it edits pinned foundation inputs, so wiring is a follow-up that needs the maintainer's decision on how pins are updated."
+
 # ---------------------------------------------------------------------------
 # FUTURE MODULES (registered as planned, not yet created)
 # ---------------------------------------------------------------------------
