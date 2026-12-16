@@ -256,7 +256,7 @@ class ConfigConsumerCheckTest(unittest.TestCase):
         )
         r = self.run_checker(tree)
         self.assertNotEqual(r.returncode, 0, "a consumer path outside the tree must be red")
-        self.assertIn("outside", r.stdout, r.stdout)
+        self.assertIn("resolves outside the tree", r.stdout, r.stdout)
 
     def test_two_values_on_one_line_fails(self) -> None:
         tree = self.make_config(
@@ -348,6 +348,71 @@ class ConfigConsumerCheckTest(unittest.TestCase):
         r = self.run_checker(root)
         self.assertNotEqual(r.returncode, 0, "fraction value without consumer must be red")
         self.assertIn("pyai_fraction_ratio", r.stdout, r.stdout)
+
+
+    def test_value_after_an_ordinary_comment_on_the_same_line_fails(self) -> None:
+        tree = self.make_config(
+            "<resources>\n"
+            '    <!-- note --> <color name="pyai_color_bg">#f4f8f7</color>\n'
+            "</resources>\n"
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a value after a comment must still need a consumer")
+        self.assertIn("pyai_color_bg", r.stdout, r.stdout)
+
+    def test_value_after_an_empty_comment_on_the_opening_line_fails(self) -> None:
+        tree = self.make_config('<!----><resources><color name="pyai_color_bg">#f4f8f7</color>\n</resources>\n')
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a value after an empty comment must still need a consumer")
+        self.assertIn("pyai_color_bg", r.stdout, r.stdout)
+
+    def test_an_ordinary_comment_line_before_a_consumer_comment_still_passes(self) -> None:
+        tree = self.make_config(
+            "<resources>\n"
+            "    <!-- a note about the next value -->\n"
+            "    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->\n"
+            '    <color name="pyai_color_bg">#f4f8f7</color>\n'
+            "</resources>\n"
+        )
+        r = self.run_checker(tree)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_consumer_inside_config_itself_fails(self) -> None:
+        tree = self.make_config(
+            "<resources>\n"
+            "    <!-- consumer: config/src/main/res/values/colors.xml#pyai_color_bg -->\n"
+            '    <color name="pyai_color_bg">#f4f8f7</color>\n'
+            "</resources>\n"
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a value cannot be its own consumer")
+        self.assertIn("inside :config itself", r.stdout, r.stdout)
+
+    def test_macro_value_without_consumer_fails(self) -> None:
+        tree = self.make_config('<resources>\n    <macro name="pyai_macro">#f00</macro>\n</resources>\n')
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a macro value without a consumer must be red")
+        self.assertIn("pyai_macro", r.stdout, r.stdout)
+
+    def test_non_utf8_values_file_fails_without_a_traceback(self) -> None:
+        tree = self.make_config(COLORS_GOOD)
+        (tree / "config/src/main/res/values/colors.xml").write_bytes(b"<resources>\xff\xfe</resources>\n")
+        r = self.run_checker(tree)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("not valid UTF-8", r.stdout, r.stdout)
+
+    def test_symlink_under_config_fails(self) -> None:
+        tree = self.make_config(COLORS_GOOD)
+        target = tree / "preview/src/main/res/values"
+        link = tree / "config/src/main/res/values-link"
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available here")
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a symlink under config/ must be red")
+        self.assertIn("symlink", r.stdout, r.stdout)
 
 
 if __name__ == "__main__":

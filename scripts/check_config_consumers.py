@@ -15,8 +15,8 @@ this script does not check it.
 
 RULE 1 - EVERY VALUE NAMES ITS CONSUMER:
 every <bool>, <integer>, <color>, <dimen>, <string>, <style>, <item>,
-<drawable>, <plurals>, <fraction>, <array>, <string-array> or
-<integer-array> item under config/src/main/res/**/values*/ carries at least
+<drawable>, <plurals>, <fraction>, <array>, <string-array>,
+<integer-array> or <macro> item under config/src/main/res/**/values*/ carries at least
 one consumer comment line directly above it, written
 
     <!-- consumer: <repo-relative path>#<anchor> -->
@@ -33,8 +33,11 @@ allowed dir when it arrives). A drawable or a raw XML with a colour is a value a
 belongs in values/ with a consumer comment.
 
 Also enforced, so a consumer claim cannot be forged or borrowed: a consumer path
-must resolve INSIDE the tree; a line carries at most one value; a consumer comment
-must be on a line BEFORE its value; and no consumer comment may dangle with no value.
+must resolve INSIDE the tree and OUTSIDE config/ itself; a value after a comment on
+the same line is still a value; a symlink under config/ is refused; a file that is
+not UTF-8 is a failure, not a traceback; a line carries at most one value; a
+consumer comment must be on a line BEFORE its value; and no consumer comment may
+dangle with no value.
 
 Usage: python3 scripts/check_config_consumers.py [--tree ROOT]
 """
@@ -49,7 +52,8 @@ from pathlib import Path
 DEFAULT_TREE = Path(__file__).resolve().parents[1]
 MODULE_RES = "config/src/main/res"
 CONSUMER_RE = re.compile(r"<!--\s*consumer:\s*(\S+)#(\S+)\s*-->")
-ITEM_ANY_RE = re.compile(r"<(bool|integer|color|dimen|string|style|item|drawable|plurals|fraction|array|string-array|integer-array)\b")  # a value tag anywhere on the line
+ITEM_ANY_RE = re.compile(r"<(bool|integer|color|dimen|string|style|item|drawable|plurals|fraction|array|string-array|integer-array|macro)\b")  # a value tag anywhere on the line
+COMMENT_RE = re.compile(r"<!--.*?-->")
 VALUE_DIR_RE = re.compile(r"^values(-[a-zA-Z0-9]+)?$")
 ALLOWED_OUTSIDE_RES = {
     "build.gradle.kts",
@@ -75,6 +79,24 @@ def is_one_level_values_file(rel: str) -> bool:
     )
 
 
+def value_text(line: str) -> str:
+    """The line with its closed comments removed, and an unclosed one cut off.
+
+    A value after a comment on the same line is still a value, so the value tests read this text;
+    the consumer comment itself is still read from the original line.
+    """
+    text = COMMENT_RE.sub("", line)
+    return text.split("<!--", 1)[0]
+
+
+def read_utf8(path: Path, shown: str, out: list[str]) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        out.append(f"{shown} is not valid UTF-8 (RULE 1)")
+        return None
+
+
 def failures(tree: Path) -> list[str]:
     out: list[str] = []
     res_root = tree / MODULE_RES
@@ -84,31 +106,31 @@ def failures(tree: Path) -> list[str]:
     # RULE 1 over every values*/ file
     for xml in sorted(res_root.glob("values*/*.xml")):
         pending: list[tuple[str, str]] = []
-        for lineno, line in enumerate(
-            xml.read_text(encoding="utf-8").splitlines(), start=1
-        ):
+        xml_text = read_utf8(xml, str(xml.relative_to(tree)), out)
+        if xml_text is None:
+            continue
+        for lineno, line in enumerate(xml_text.splitlines(), start=1):
+            values = value_text(line)
             m = CONSUMER_RE.search(line)
             if m:
-                if ITEM_ANY_RE.search(line):
+                if ITEM_ANY_RE.search(values):
                     out.append(
                         f"{xml.relative_to(tree)}:{lineno} a consumer comment must be "
                         f"on a line BEFORE the value, not on it (RULE 1)"
                     )
                 pending.append((m.group(1), m.group(2)))
                 continue
-            if line.lstrip().startswith("<!--"):
-                continue  # an ordinary comment: not a consumer
-            if len(ITEM_ANY_RE.findall(line)) > 1:
+            if len(ITEM_ANY_RE.findall(values)) > 1:
                 out.append(
                     f"{xml.relative_to(tree)}:{lineno} more than one value on a line: "
                     f"each value gets its own line with its own consumer comment "
                     f"(RULE 1)"
                 )
                 continue
-            if ITEM_ANY_RE.search(line):
+            if ITEM_ANY_RE.search(values):
                 if not pending:
                     name = "?"
-                    nm = re.search(r'name="([^"]+)"', line)
+                    nm = re.search(r'name="([^"]+)"', values)
                     if nm:
                         name = nm.group(1)
                     out.append(
@@ -126,12 +148,24 @@ def failures(tree: Path) -> list[str]:
                                 f"'{path}' resolves outside the tree (RULE 1)"
                             )
                             continue
+                        try:
+                            consumer.relative_to((tree / "config").resolve())
+                        except ValueError:
+                            pass
+                        else:
+                            out.append(
+                                f"{xml.relative_to(tree)}:{lineno} consumer path "
+                                f"'{path}' is inside :config itself (RULE 1)"
+                            )
+                            continue
                         if not consumer.is_file():
                             out.append(
                                 f"{xml.relative_to(tree)}:{lineno} consumer path "
                                 f"'{path}' does not exist (RULE 1)"
                             )
-                        elif anchor not in consumer.read_text(encoding="utf-8"):
+                        elif (consumer_text := read_utf8(consumer, path, out)) is None:
+                            continue
+                        elif anchor not in consumer_text:
                             out.append(
                                 f"{xml.relative_to(tree)}:{lineno} anchor '{anchor}' "
                                 f"not found in {path} (RULE 1)"
@@ -147,6 +181,9 @@ def failures(tree: Path) -> list[str]:
     module = tree / "config"
     if module.is_dir():
         for f in sorted(module.rglob("*")):
+            if f.is_symlink():
+                out.append(f"config/{f.relative_to(module).as_posix()} is a symlink (RULE 2)")
+                continue
             if not f.is_file():
                 continue
             rel = f.relative_to(module).as_posix()

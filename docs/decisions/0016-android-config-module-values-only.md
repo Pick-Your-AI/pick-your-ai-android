@@ -38,7 +38,7 @@ enforces the rule at build time with two rules: RULE 1, every value names a cons
 the consumer path exists inside the tree and the anchor occurs in it; RULE 2, the
 module holds one-level `values*/` XML only, so no code, scripts, tests, or values at a
 deeper path can be smuggled in. The checker runs in the plain Python unit test tier
-(`scripts/tests/test_android_config_consumers.py`, 23 tests) and in CI's
+(`scripts/tests/test_android_config_consumers.py`, 30 tests) and in CI's
 `test_android*.py` pattern, so the rule holds with no Gradle wiring at all. A value
 with no consumer is red on the spot, so no value can sit in the tree without code that
 reads it. The checker does not compare values with the website; that mapping is the
@@ -90,7 +90,7 @@ literal it will replace (path#anchor of the literal):
 | spacing_20 | 20dp | dp(20) | 6 |
 | spacing_48 | 48dp | dp(48) | 22 |
 
-Each consumer comment names one site (the first by file) and the anchor is the literal
+Each consumer comment names one site (one representative site) and the anchor is the literal
 itself; the occurrence counts above are the full set the token will replace.
 
 ### Why not wired
