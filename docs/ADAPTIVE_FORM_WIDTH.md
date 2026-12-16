@@ -56,7 +56,8 @@ The separate inspection and comparison windows follow the same limit. They are t
 comparison, price and source browsers, the alternative, cost and resource inspections, the revision
 comparison and the findings navigator. The platform sizes each of these alert windows from its
 content and from a minimum share of the display, so on an expanded window a long value, or that
-minimum share alone on a 1600 dp display, could stretch the window far past the form.
+minimum share alone on a tall extra large display (72% of the width in portrait, 864 dp of a 1200 dp
+display), could stretch the window past the form.
 
 | Width the window is laid out at | Window width |
 |---|---|
@@ -73,8 +74,9 @@ platform's width. The window's height, content, order, focus, scroll position an
 `PreviewWindowWidthActivityTest` (`preview/src/test/kotlin/ai/pickyour/android/preview/`) runs under
 Robolectric at SDK 28. Its eight tests cover the limit itself (including 2x and 2.625x densities and a
 window already held at 840 dp, which is never asked again); a long value at 600 and 839 dp (unchanged)
-and at 1200 dp (held at 840 dp); a short value at 1600 dp, which is never drawn wider than 840 dp
-whether it stays narrow or takes the theme's minimum share of the display; a 2x density window held at 840 dp, not 840 px; the actual catalog detail browser
+and at 1200 dp (held at 840 dp); a short value in a tall 1200 by 1600 dp window, where the minimum
+share alone lays it out at 864 dp (held at 840 dp); a 2x density window held at 840 dp, not 840 px;
+the actual catalog detail browser
 at 1600 dp; and a dismissed window, which is not resized. Each held row lays the window out by hand
 twice, as the platform would: first with the whole display offered, where the wide draw must be
 skipped, then at exactly 840 dp, where it is drawn. The core workflow requires all eight names in the
@@ -86,7 +88,9 @@ suite's report.
 - Keyboard (IME) transitions, display cutouts and gesture navigation on installed builds.
 - Navigation behavior by width class (for example a rail or two panes), which depends on the
   navigation and lifecycle work in [#76](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/76).
-- Width inside the other dialogs (editors, pickers, choice lists and notices), which keep the platform's
-  width. The summary is part of the form and already follows the form's limit.
+- Width inside the other dialogs, which keep the platform's width: editors, pickers, choice lists and
+  notices, and these inspection windows: the library revision comparison, the snapshot inspection, the
+  finding detail, and the current check's detail, selection and full text windows. The summary is part
+  of the form and already follows the form's limit.
 - The Taskbar modal contrast follow-up in [#778](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/778).
 - Android UX/accessibility review and the acceptance record named in the issue.

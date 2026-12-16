@@ -75,22 +75,12 @@ class PreviewWindowWidthActivityTest {
         assertEquals(longValue, message(window))
     }
 
-    @Test @Config(qualifiers = "w1600dp-h900dp")
-    fun shortValueAtExtraLargeWidthIsNeverDrawnWiderThan840Dp() {
-        // A short value may stay narrow or take the theme's minimum share of the display; either way
-        // no frame wider than 840 dp is drawn, and a narrow window keeps the platform's width.
+    @Test @Config(qualifiers = "w1200dp-h1600dp")
+    fun shortValueInTallExtraLargeWindowStopsAt840Dp() {
+        // In portrait the platform's minimum share of an extra large display is 72%, so even a short
+        // value is laid out at 864 dp of this 1200 dp display, past the form's 840 dp.
         val window = showValueWindow("Short value")
-        val decor = window.window!!.decorView
-        val requested = window.window!!.attributes.width
-        layOut(decor, 1600, 900, View.MeasureSpec.AT_MOST)
-        if (decor.width > px(840)) {
-            assertHeldAtFormWidth(window, 1600, 900)
-        } else {
-            assertTrue(decor.width > 0)
-            assertFalse(decor.viewTreeObserver.dispatchOnPreDraw())
-            assertEquals(requested, window.window!!.attributes.width)
-        }
-        assertTrue(decor.width <= px(840))
+        assertHeldAtFormWidth(window, 1200, 1600)
         assertEquals("Short value", message(window))
     }
 
