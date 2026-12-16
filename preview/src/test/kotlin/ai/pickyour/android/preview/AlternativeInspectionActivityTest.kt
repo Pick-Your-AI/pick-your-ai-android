@@ -304,6 +304,9 @@ class AlternativeInspectionActivityTest {
             finding.selectionIds.forEachIndexed { index, id -> assertEquals(id, fields["$prefix.selection_ids[$index]"]) }
         }
         assertEquals("false", fields["current_to_candidate.outcome_changed"])
+        assertEquals("INHERITED_FAILURE", fields["current_to_candidate.attribution"])
+        assertEquals(activity.getString(R.string.alternative_attribution_inherited_failure_detail),
+            fields["current_to_candidate.attribution_explanation"])
         assertEquals("false", fields["candidate_reason.present"])
         assertEquals(before, disk()); assertTrue(loaded().components.selections.isEmpty())
     }
@@ -336,6 +339,14 @@ class AlternativeInspectionActivityTest {
         val fields = readFields()
         assertEquals("fail", fields["current.outcome"]); assertEquals("pass", fields["candidate.outcome"])
         assertEquals("true", fields["current_to_candidate.outcome_changed"])
+        assertEquals("RESOLVED_FAILURE", fields["current_to_candidate.attribution"])
+        assertEquals(activity.getString(R.string.alternative_attribution_resolved_failure_detail),
+            fields["current_to_candidate.attribution_explanation"])
+        click(AlertDialog.BUTTON_NEGATIVE) // From the rule list back to the inspection menu.
+        val summary = dialog().findViewById<TextView>(R.id.alternative_tradeoffs).text.toString()
+        assertEquals(activity.getString(R.string.alternative_tradeoffs, expected.tradeoffs.introducedFailures,
+            expected.tradeoffs.resolvedFailures, expected.tradeoffs.inheritedFailures, expected.tradeoffs.unknownForAlternative), summary)
+        assertTrue(expected.tradeoffs.resolvedFailures >= 1)
         assertEquals("false", fields["candidate_reason.present"])
         assertEquals(before, disk()); assertEquals("cat.model.conflict", loaded().components.selections.single { it.kind == "model" }.catalogItemId)
     }
@@ -585,7 +596,8 @@ class AlternativeInspectionActivityTest {
         layout(menu)
         val scope = menu.findViewById<TextView>(R.id.alternative_scope)
         assertEquals(activity.getString(R.string.alternative_scope), scope.text.toString()); lines(scope)
-        for (id in listOf(R.id.alternative_overview, R.id.alternative_rules, R.id.alternative_records)) {
+        lines(menu.findViewById(R.id.alternative_tradeoffs))
+        for (id in listOf(R.id.alternative_overview, R.id.alternative_rules, R.id.alternative_differences, R.id.alternative_records)) {
             val target = menu.findViewById<Button>(id)
             assertTrue(target.height >= (48 * activity.resources.displayMetrics.density).toInt())
             target.requestRectangleOnScreen(Rect(0, 0, target.width, target.height), true); idle()
@@ -599,6 +611,59 @@ class AlternativeInspectionActivityTest {
         assertEquals(activity.getString(R.string.alternative_next_part), next.text.toString())
         assertTrue(next.height >= (48 * activity.resources.displayMetrics.density).toInt()); lines(next)
         next.performClick(); layout(dialog()); noLinks(); lines(dialog().findViewById(android.R.id.message))
+        assertEquals(before, disk()); assertTrue(loaded().components.selections.isEmpty())
+    }
+
+    @Test fun tradeoffSummaryAndDifferencesKeepInheritedFailuresOutOfTheAlternativeWithoutWriting() {
+        val before = disk(); val picker = compare(addForm())
+        val capture = actualCapture()
+        val expected = DraftAlternativeInspector().inspect(capture.request()) as DraftAlternativeOutcome.Completed
+        val t = expected.tradeoffs
+        assertEquals(expected.observations.size, t.counts.values.sum())
+        assertTrue(t.inheritedFailures >= 1)
+        expected.observations.filter { it.candidate.outcome == "fail" }.forEach {
+            // A failure is introduced only when neither the current context nor the empty slot fails.
+            assertEquals(it.slotEmpty.outcome != "fail" && it.current.outcome != "fail",
+                it.attribution == DraftAlternativeAttribution.INTRODUCED_FAILURE)
+        }
+        val menu = open(picker)
+        assertEquals(activity.getString(R.string.alternative_tradeoffs, t.introducedFailures, t.resolvedFailures,
+            t.inheritedFailures, t.unknownForAlternative), menu.findViewById<TextView>(R.id.alternative_tradeoffs).text.toString())
+        val changed = expected.observations.withIndex().filter { it.value.attribution != DraftAlternativeAttribution.UNCHANGED }
+        // The differences list is every row not marked unchanged, retained failures and other changes included.
+        assertEquals(expected.tradeoffs.differenceIndices, changed.map { it.index })
+        assertEquals(activity.getString(R.string.alternative_differences, changed.size),
+            menu.findViewById<Button>(R.id.alternative_differences).text.toString())
+        fun label(index: Int, row: DraftAlternativeRuleObservation) =
+            activity.getString(R.string.alternative_rule_row, index + 1, row.current.outcome, row.candidate.outcome, "")
+        menu.findViewById<Button>(R.id.alternative_differences).performClick()
+        val labels = mutableListOf<String>()
+        while (true) {
+            labels += listLabels()
+            if (!hasButton(AlertDialog.BUTTON_POSITIVE, R.string.alternative_next)) break
+            click(AlertDialog.BUTTON_POSITIVE)
+        }
+        assertEquals(changed.size, labels.size)
+        changed.zip(labels).forEach { (row, shown) ->
+            assertTrue("$shown must keep the full rule position and outcomes", shown.startsWith(label(row.index, row.value)))
+            assertFalse(shown.endsWith(activity.getString(R.string.alternative_attribution_unchanged)))
+        }
+        val inherited = changed.first { it.value.ruleId == "rule.required.foundation" }
+        assertTrue(labels[changed.indexOf(inherited)].endsWith(activity.getString(R.string.alternative_attribution_inherited_failure)))
+        // Return to the first page of differences and open the inherited row through the same pages.
+        while (hasButton(AlertDialog.BUTTON_NEUTRAL, R.string.alternative_previous)) click(AlertDialog.BUTTON_NEUTRAL)
+        val position = changed.indexOf(inherited); var page = 0
+        while (position >= (page + 1) * 8) { click(AlertDialog.BUTTON_POSITIVE); page++ }
+        val rows = listLabels(); shadowOf(dialog()).clickOnItem(position - page * 8)
+        assertEquals(activity.getString(R.string.alternative_rule_title, inherited.index + 1), shadowOf(dialog()).title.toString()
+            .substringBefore(" · page "))
+        val fields = readFields()
+        assertEquals("rule.required.foundation", fields["rule_id"])
+        assertEquals("INHERITED_FAILURE", fields["current_to_candidate.attribution"])
+        assertEquals(listOf("fail", "fail", "fail"), listOf(fields["current.outcome"], fields["candidate.outcome"], fields["slot_empty.outcome"]))
+        assertEquals(rows, listLabels())
+        click(AlertDialog.BUTTON_NEGATIVE)
+        assertNotNull(dialog().findViewById<View>(R.id.alternative_differences))
         assertEquals(before, disk()); assertTrue(loaded().components.selections.isEmpty())
     }
 }
