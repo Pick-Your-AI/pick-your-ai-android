@@ -356,8 +356,8 @@ class UriFieldRuleTest {
 
     @Test fun `refuses the NAT64 form of a refused IPv4`() {
         // 64:ff9b::/96 writes the IPv4 address in the low 32 bits: [64:ff9b::7f00:1] is
-        // 127.0.0.1 and [64:ff9b::c0a8:1] is the first address of the private-use 192.168
-        // block. Predicted PROHIBITED_DESTINATION before the run; all three were accepted on
+        // 127.0.0.1 and [64:ff9b::c0a8:1] is the first address of the private-use block that
+        // starts at c0a8:0. Predicted PROHIBITED_DESTINATION before the run; all three were accepted on
         // the head it replaces.
         listOf(
             "https://[64:ff9b::7f00:1]/",
