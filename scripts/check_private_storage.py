@@ -26,10 +26,13 @@ This guard checks the source before anything is built:
   storage or media permission (one stripped with `tools:node="remove"` is allowed), or
   sets `android:allowBackup` to anything but `false`. Because the platform default is
   `true`, a `<module>/src/main` manifest with an `<application>` must set it to `false`
-  itself. A `<paths>` file is rejected when it shares external, cache-external, media or
+  itself, and must also set `android:dataExtractionRules`, since `allowBackup="false"`
+  does not stop device-to-device transfer for apps that target Android 12 or later. A `<paths>` file is rejected when it shares external, cache-external, media or
   root paths. A `<data-extraction-rules>` or `<full-backup-content>` file is rejected
-  when it has any `<include>`, or when it or one of its backup modes excludes nothing,
-  since such a mode backs up everything it can reach.
+  when it has any `<include>`, when it or one of its backup modes excludes nothing, or
+  when a `<data-extraction-rules>` file leaves out `<cloud-backup>` or `<device-transfer>`,
+  since the platform fully enables a missing mode and such a mode backs up everything it
+  can reach.
 
 Comments and string literals are removed before matching, so prose that names an API is
 allowed; code inside a `${...}` string template is still checked. Findings name only the
@@ -96,6 +99,7 @@ PERMISSION_TAGS = frozenset({"uses-permission", "uses-permission-sdk-23", "uses-
 SHARED_PATHS = frozenset({"external-path", "external-files-path", "external-cache-path",
                           "external-media-path", "root-path"})
 BACKUP_ROOTS = frozenset({"data-extraction-rules", "full-backup-content"})
+REQUIRED_SECTIONS = ("cloud-backup", "device-transfer")
 # A backup mode that is present with no <exclude> backs up everything it can reach.
 BACKUP_SECTIONS = frozenset({"cloud-backup", "device-transfer", "cross-platform-transfer"})
 # Manifest merger markers that strip an element, the standard way to drop a permission a library asks for.
@@ -150,6 +154,11 @@ def scan_xml(relative: str, text: str) -> list[str]:
             # The platform default is true, so a main manifest's <application> must say false itself.
             if element.tag == "application" and backup is None and MAIN_MANIFEST.fullmatch(relative):
                 problems.append(f"{relative}:{element.line}: manifest-backup")
+            # allowBackup="false" does not stop device-to-device transfer for apps that target
+            # Android 12 or later, so a main manifest must also point at its own rules file.
+            if (element.tag == "application" and MAIN_MANIFEST.fullmatch(relative)
+                    and not element.get(f"{ANDROID}dataExtractionRules")):
+                problems.append(f"{relative}:{element.line}: manifest-data-extraction-rules")
     elif root.tag == "paths":
         for element in elements[1:]:
             if element.tag in SHARED_PATHS:
@@ -160,6 +169,13 @@ def scan_xml(relative: str, text: str) -> list[str]:
                 problems.append(f"{relative}:{element.line}: backup-include")
         sections = [root] if root.tag == "full-backup-content" else [
             element for element in elements[1:] if element.tag in BACKUP_SECTIONS]
+        # The platform fully enables a mode that has no section, so a rules file must name both
+        # cloud backup and device transfer. Its cross-platform-transfer default is not documented.
+        if root.tag == "data-extraction-rules":
+            present = {section.tag for section in sections}
+            for required in REQUIRED_SECTIONS:
+                if required not in present:
+                    problems.append(f"{relative}:{root.line}: backup-without-exclude")
         for section in sections:
             if not _has_exclude(elements, section):
                 problems.append(f"{relative}:{section.line}: backup-without-exclude")

@@ -245,12 +245,19 @@ legacy external storage (`manifest-legacy-storage`), declares a `sharedUserId`
 (`manifest-storage-permission`; one stripped with `tools:node="remove"` is allowed) or
 sets `android:allowBackup` to anything but literal `false` (`manifest-backup`). The
 platform default is `true`, so a `<module>/src/main` manifest with an `<application>`
-must also set it to `false` itself; build-type overlays inherit it. A FileProvider
+must also set it to `false` itself, and must set `android:dataExtractionRules`
+(`manifest-data-extraction-rules`), since `allowBackup="false"` does not stop
+device-to-device transfer for apps that target Android 12 or later; build-type overlays
+inherit both. A FileProvider
 `<paths>` file fails when it shares external, media or root paths
 (`shared-file-provider-path`); a `<data-extraction-rules>` or `<full-backup-content>` file
 fails on any `<include>` (`backup-include`), and when it, or one of its cloud-backup,
 device-transfer or cross-platform-transfer modes, excludes nothing
-(`backup-without-exclude`), since such a mode backs up everything it can reach.
+(`backup-without-exclude`), since such a mode backs up everything it can reach. A
+`<data-extraction-rules>` file that leaves out its cloud-backup or device-transfer
+section fails the same way, because the platform fully enables a missing mode for all
+content but `no-backup` and `cache`. A missing cross-platform-transfer section is
+allowed, since the platform does not document its default.
 
 Comments, string literals, test source sets and failure handling work as for the
 certificate guard, which this guard reuses for shipped XML and line numbers.

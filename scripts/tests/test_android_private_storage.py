@@ -290,6 +290,41 @@ class PrivateStorageTest(unittest.TestCase):
         ok = "<full-backup-content>\n    <exclude domain=\"root\" path=\".\" />\n</full-backup-content>\n"
         self.assertEqual(run(self.tree({CORE_FILE: CLEAN, relative: ok})).returncode, 0)
 
+    def test_a_rules_file_may_not_leave_out_cloud_backup_or_device_transfer(self) -> None:
+        # The platform fully enables a mode that has no section, for all content but no-backup and cache.
+        cloud_only = BACKUP_OK.replace('    <device-transfer>\n        <exclude domain="root" path="." />\n'
+                                       '    </device-transfer>\n', "")
+        transfer_only = BACKUP_OK.replace('    <cloud-backup>\n        <exclude domain="root" path="." />\n'
+                                          '        <exclude domain="file" path="." />\n    </cloud-backup>\n', "")
+        self.assertNotIn("device-transfer", cloud_only)
+        self.assertNotIn("cloud-backup", transfer_only)
+        for label, text in (("empty root", '<?xml version="1.0" encoding="utf-8"?>\n<data-extraction-rules />\n'),
+                            ("cloud backup only", cloud_only), ("device transfer only", transfer_only)):
+            with self.subTest(label=label):
+                result = run(self.tree({CORE_FILE: CLEAN, BACKUP: text}))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"{BACKUP}:{line_of(text, '<data-extraction-rules')}: backup-without-exclude",
+                              result.stderr)
+        # Cross-platform transfer has no documented default, so leaving it out is allowed.
+        self.assertNotIn("cross-platform-transfer", BACKUP_OK)
+        self.assertEqual(run(self.tree({CORE_FILE: CLEAN, BACKUP: BACKUP_OK})).returncode, 0)
+
+    def test_a_main_manifest_must_name_its_data_extraction_rules(self) -> None:
+        # allowBackup="false" does not stop device-to-device transfer when targeting Android 12 or later.
+        missing = MANIFEST_OK.replace('\n        android:dataExtractionRules="@xml/backup_rules"', "")
+        self.assertNotIn("dataExtractionRules", missing)
+        for relative in (MANIFEST, "other/src/main/AndroidManifest.xml"):
+            with self.subTest(relative=relative):
+                result = run(self.tree({CORE_FILE: CLEAN, relative: missing}))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"{relative}:2: manifest-data-extraction-rules", result.stderr)
+                self.assertNotIn("manifest-backup", result.stderr)
+        empty = MANIFEST_OK.replace('"@xml/backup_rules"', '""')
+        self.assert_finding({CORE_FILE: CLEAN, MANIFEST: empty}, f"{MANIFEST}:2", "manifest-data-extraction-rules")
+        # A build-type overlay inherits the main manifest's rules file.
+        overlay = {CORE_FILE: CLEAN, MANIFEST: MANIFEST_OK, "preview/src/debug/AndroidManifest.xml": missing}
+        self.assertEqual(run(self.tree(overlay)).returncode, 0)
+
     def test_file_provider_paths_may_not_share_external_or_root_storage(self) -> None:
         self.assertEqual(run(self.tree({CORE_FILE: CLEAN, PATHS: PATHS_OK})).returncode, 0)
         for tag in ("external-path", "external-files-path", "external-cache-path", "external-media-path",
