@@ -44,7 +44,7 @@ class RealRunbookPassesTest(unittest.TestCase):
         total += check.check_absence_statements(_runbook_text(ROOT))
         total += check.check_owner_questions(_runbook_text(ROOT))
         # Exact count: a check that silently returns 0 cannot pass.
-        self.assertEqual(67, total)
+        self.assertEqual(69, total)
 
 
 class RedCaseTest(unittest.TestCase):
@@ -197,6 +197,22 @@ class RedCaseTest(unittest.TestCase):
         text = _runbook_text(self.tmp)
         self.assertEqual(check.check_runbook_citations(self.tmp, text),
                          check.check_runbook_citations(self.tmp, text + "\nNote:1 and step:2 are prose.\n"))
+
+    def test_b16_a_citation_moved_to_another_line_is_caught(self):
+        # Both lines exist and are in approved files; only the pinned set can tell they are wrong.
+        text = _runbook_text(self.tmp)
+        for old, new in (("modules.toml:39", "modules.toml:12"),
+                         ("PreviewDraftAnalysis.kt:106", "PreviewDraftAnalysis.kt:20")):
+            self.assertIn(old, text)
+            with self.subTest(old=old), self.assertRaisesRegex(check.RunbookCheckFailure, "not a pinned row"):
+                check.check_runbook_citations(self.tmp, text.replace(old, new))
+
+    def test_b16b_a_pinned_row_that_is_never_cited_is_caught(self):
+        text = _runbook_text(self.tmp)
+        pinned = [(f, n) for f, n, *_ in check.QUALITATIVE_ROWS + check.LABEL_VALUE_ROWS]
+        pinned.append(("docs/EVIDENCE_POLICY.md", 1))
+        with self.assertRaisesRegex(check.RunbookCheckFailure, "never cited"):
+            check.check_runbook_citations(self.tmp, text, pinned=pinned)
 
     def test_b12_range_end_out_of_bounds_is_caught(self):
         # The end of a cited range must resolve, not only its start.

@@ -27,9 +27,11 @@ class CatalogMaintenanceReopenPinnedFixtureTest {
         val cache = store()
         assertEquals(CacheInstall.Activated(hash(older)), cache.install(hash(older), older.inputStream()))
         assertEquals(CacheInstall.Activated(hash(newer)), cache.install(hash(newer), newer.inputStream()))
+        // A new cache over the same directory is a real reopen: nothing is carried in memory.
+        val reopened = store()
         // The newer bundle is now the active pointer.
-        assertArrayEquals(newer, bytes(cache.active()))
+        assertArrayEquals(newer, bytes(reopened.active()))
         // The older pinned hash is still readable: reopening keeps history (VerifiedArtifactCache.kt:103).
-        assertArrayEquals(older, bytes(cache.pinned(hash(older))))
+        assertArrayEquals(older, bytes(reopened.pinned(hash(older))))
     }
 }

@@ -25,9 +25,9 @@ class CatalogMaintenanceRecordedCostFixtureTest {
         // Control: the estimate recorded against the pinned pricebook is inspected.
         assertTrue(adapter.inspect(build.toString().byteInputStream(), estimate.toString().byteInputStream()) is CostReception.Inspected)
         // The build has moved to a newer pricebook; the estimate still names the old one.
-        val superseded = estimate.deepCopy()
-        superseded.put("pricebook_id", pinned.dropLast(1) + if (pinned.last() == 'a') "b" else "a")
-        val result = adapter.inspect(build.toString().byteInputStream(), superseded.toString().byteInputStream())
+        val moved = build.deepCopy()
+        (moved["locks"] as ObjectNode).put("pricebook_id", pinned.dropLast(1) + if (pinned.last() == 'a') "b" else "a")
+        val result = adapter.inspect(moved.toString().byteInputStream(), estimate.toString().byteInputStream())
         assertEquals(CostRejection.BINDING_MISMATCH, (result as CostReception.Rejected).reason)
     }
 }

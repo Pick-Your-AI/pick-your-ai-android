@@ -28,8 +28,8 @@ RUNBOOK = ROOT / "docs" / "CATALOG_MAINTENANCE_RUNBOOK.md"
 # The baseline commit every citation is measured at.
 BASELINE = "3d04c93056d2a7db6e5ea119f97dc8f26fee01d6"
 
-# The runbook carries exactly 25 distinct approved file:line pairs (measured at 3d04c930,
-# enumerated by the checker's own citation scan: no repeats, no skips, nothing outside the
+# The runbook carries exactly 25 distinct approved named file:line pairs (measured at 3d04c930,
+# enumerated by the checker's own citation scan: distinct pairs, no skips, nothing outside the
 # approved set). The floor is that exact count, so losing even one citation drops below it
 # and fails; a runbook that lost all its citations would otherwise pass silently because
 # nothing resolves and nothing fails.
@@ -48,19 +48,21 @@ QUALITATIVE_ROWS = [
     ("core/src/main/kotlin/ai/pickyour/core/evidence/EvidencePresentationPolicy.kt", 17, "VERSION_PINNED, CURRENT_STATE"),
     ("core/src/main/kotlin/ai/pickyour/core/evidence/EvidencePresentationPolicy.kt", 46, "sealed interface EvidenceFreshness"),
     ("core/src/main/kotlin/ai/pickyour/core/evidence/EvidencePresentationPolicy.kt", 50, "DateUnavailable"),
+    ("core/src/main/kotlin/ai/pickyour/core/evidence/EvidencePresentationPolicy.kt", 84, "when (claim.factClass)"),
     ("core/src/main/kotlin/ai/pickyour/core/evidence/EvidencePresentationPolicy.kt", 86, "FactClass.CURRENT_STATE"),
     ("core/src/main/kotlin/ai/pickyour/core/pricing/CostEstimateAdapter.kt", 62, "CostEvidence.NOT_ESTABLISHED"),
     ("core/src/main/kotlin/ai/pickyour/core/preview/PreviewCatalogPinResolver.kt", 27, "never its active pointer or a latest-version match"),
     ("core/src/main/kotlin/ai/pickyour/core/preview/PreviewCatalogPinResolver.kt", 80, "EXACT_VERSION_MISSING"),
-    ("core/src/main/kotlin/ai/pickyour/core/cache/VerifiedArtifactCache.kt", 22, "Identifies bytes only, not publisher authenticity, rights, freshness"),
-    ("core/src/main/kotlin/ai/pickyour/core/cache/VerifiedArtifactCache.kt", 60, "responsible for schema/rights/freshness checks"),
     ("core/src/main/kotlin/ai/pickyour/core/cache/VerifiedArtifactCache.kt", 62, "pinned hashes remain readable after activation of newer bytes"),
     ("core/src/main/kotlin/ai/pickyour/core/cache/VerifiedArtifactCache.kt", 103, "Ordinary install/pinned never reclaim old pins"),
     ("core/src/main/kotlin/ai/pickyour/core/preview/PreviewDraftAnalysis.kt", 95, "explicitly stale while it is not the current result"),
+    ("core/src/main/kotlin/ai/pickyour/core/preview/PreviewDraftAnalysis.kt", 96, "val stale: PreviewAnalysisReport"),
     ("core/src/main/kotlin/ai/pickyour/core/preview/PreviewDraftAnalysis.kt", 106, "superseding/closing discards their callbacks"),
+    ("docs/SOURCE_USE_REGISTER.md", 3, "versioned register"),
     ("docs/SOURCE_USE_REGISTER.md", 6, "Not approved for integration"),
     ("docs/SOURCE_USE_REGISTER.md", 9, "Checking the register itself never approves a source"),
     ("modules.toml", 39, "frozen = true"),
+    ("docs/API_CONSUMER_INTAKE.md", 96, "retraction/freshness"),
     ("docs/EVIDENCE_POLICY.md", 50, "retractions, supersession and notifications"),
     ("docs/ANDROID_PREVIEW.md", 227, "retractions, supersession and change notification"),
     ("docs/CONTRACT_ADOPTION.md", 3, "43-file"),
@@ -194,13 +196,16 @@ def check_qualitative(root: Path, rows=None) -> int:
     return n
 
 
-def check_runbook_citations(root: Path, text: str) -> int:
+def check_runbook_citations(root: Path, text: str, pinned=None) -> int:
     """Every file:line the runbook cites must resolve and be in the approved set.
 
     Both ends of a range are resolved, and a bare ':N' is resolved against the file named just
-    before it. The floor counts distinct named (file, start line) pairs.
+    before it. The floor counts distinct named (file, start line) pairs. Every cited (file, start
+    line) must also be a pinned row (QUALITATIVE_ROWS or LABEL_VALUE_ROWS, whose source line is
+    checked), and every pinned row must be cited, so a citation moved to another line fails.
     """
     cited = set()
+    pairs = set()  # every resolved (file, start line), bare ':N' included
     last = None
     for match in REFERENCE_PATTERN.finditer(text):
         rel, start, end = match.group(1), int(match.group(2)), match.group(3)
@@ -222,6 +227,7 @@ def check_runbook_citations(root: Path, text: str) -> int:
             if int(end) < start:
                 raise RunbookCheckFailure(f"runbook cites a reversed range: {match.group(0)}")
             _read_line(root, resolved, int(end))
+        pairs.add((resolved, start))
         if rel:
             cited.add((rel, start))
             last = resolved
@@ -229,6 +235,13 @@ def check_runbook_citations(root: Path, text: str) -> int:
     if n < MIN_CITATIONS:
         raise RunbookCheckFailure(
             f"runbook cites {n} approved file:line references; expected at least {MIN_CITATIONS}")
+    if pinned is None:
+        pinned = [(rel, lineno) for rel, lineno, *_ in QUALITATIVE_ROWS + LABEL_VALUE_ROWS]
+    pinned = set(pinned)
+    for rel, lineno in sorted(pairs - pinned):
+        raise RunbookCheckFailure(f"runbook cites {rel}:{lineno}, which is not a pinned row")
+    for rel, lineno in sorted(pinned - pairs):
+        raise RunbookCheckFailure(f"pinned row {rel}:{lineno} is never cited by the runbook")
     return n
 
 

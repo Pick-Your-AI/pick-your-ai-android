@@ -19,8 +19,5 @@ class CatalogMaintenanceStalePriceFixtureTest {
         val result = EvidencePresentationPolicy.present(claim().copy(factClass = FactClass.CURRENT_STATE))
         assertEquals(EvidenceFreshness.DateUnavailable(identity), result.freshness)
         assertNull(result.capturedAt)
-        // It is neither an AsOf (dated) nor a VersionPinned answer.
-        assertFalse(result.freshness is EvidenceFreshness.AsOf)
-        assertFalse(result.freshness is EvidenceFreshness.VersionPinned)
     }
 }
