@@ -61,6 +61,39 @@ during work, stale cancels, `close`, a rejected worker, and both execution-conte
 pinned contract examples through the existing decoders and checks rejection, stream closing,
 storage errors, a stream that fails mid-read, and cancellation.
 
+## Network primitives stay behind the transport boundary
+
+`core/src/main/kotlin/ai/pickyour/core/network/` holds the only network transport,
+`PolicyHttpsClient` (#89). It admits each request and redirect through `EndpointPolicy` and
+`RedirectPolicy`, applies the timeouts, and returns every failure as a typed `TransportResult`.
+A remote adapter for this boundary has to go through it, so its failures reach the table above
+as typed values and its work runs on the dispatcher's worker, not wherever a screen calls it.
+
+`scripts/check_network_boundary.py` keeps that true. Outside that one package it rejects, in
+`core/src/main` and `preview/src/main`:
+
+| Rule | Rejected |
+| --- | --- |
+| `url-connection` | `URLConnection` and its HTTP/HTTPS/JAR forms, `openConnection`, `openStream`, `toURL()`, `java.net.URL` |
+| `socket` | Sockets, socket factories, `SSLContext`/`SSLEngine`, socket and datagram channels |
+| `dns-or-address` | `InetAddress` (and its v4/v6 forms), `InetSocketAddress` |
+| `http-client-library` | `java.net.http`, `android.net.http`, OkHttp, Retrofit, Ktor client, Volley, Apache HTTP, Cronet, gRPC, any `HttpClient` |
+| `webview-or-download` | `android.webkit`, `WebView`, `DownloadManager` |
+| `process-network-default` | `CookieHandler`, `CookieManager`, `ResponseCache`, `ProxySelector`, `java.net.Authenticator`, and the process-wide URL handler, TLS socket factory and hostname verifier setters the client relies on |
+
+Exception types used for failure mapping (`SocketTimeoutException`, `UnknownHostException`,
+`ConnectException`, `NoRouteToHostException`) and text-only types (`java.net.URI`,
+`URLEncoder`, `URLDecoder`, `android.net.Uri`) stay allowed. The allowance is the exact
+directory, so a `network2` package or a Preview package named `network` gets none. Comments
+and string literals are ignored, but code inside a `${...}` template is checked. Findings name
+only the file, line and rule, and an empty or unreadable tree fails closed.
+`scripts/tests/test_android_network_boundary.py` proves each rule by running the script against
+fixture trees and the real repository, and runs in the existing `test_android*.py` CI step.
+
+This is a source check only. It does not inspect third-party libraries, reflection, the
+platform, a release build or a device, and it does not show that network work stays off the
+UI thread at runtime. That still needs the screen wiring and execution-context checks below.
+
 ## Still open for #58
 
 - Draft and library adapters over `LocalDraftStore` and the saved-draft analysis path.
