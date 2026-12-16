@@ -1,5 +1,7 @@
 # Privacy and data in the synthetic preview
 
+**Branded copies:** [PDF, Word and web page](https://github.com/Pick-Your-AI/Knowledge-Base/tree/main/documents/product-information/android-privacy)
+
 **Privacy & data** is available beside Help in the admitted guest-local preview.
 It explains the current storage and external handoffs without reading a draft or
 creating a diagnostic report. This is a bounded implementation contribution to
