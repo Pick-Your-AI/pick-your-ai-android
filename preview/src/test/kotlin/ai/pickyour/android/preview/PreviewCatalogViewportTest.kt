@@ -72,7 +72,7 @@ class PreviewCatalogViewportTest {
         row.getLocationInWindow(item); scroll.getLocationInWindow(viewport)
         return item[1] - viewport[1]
     }
-    /** The saved draft's current check grows the summary above the catalog when it completes, so measure after it. */
+    /** The saved draft's current check grows the summary above the catalog when it completes, so scroll after it. */
     private fun checkSettled(): Boolean {
         val section = PreviewActivity::class.java.getDeclaredField("currentChecks").apply { isAccessible = true }.get(activity)
         val analysis = CurrentDraftCheckSection::class.java.getDeclaredField("analysis").apply { isAccessible = true }
@@ -103,7 +103,7 @@ class PreviewCatalogViewportTest {
         val state = Bundle()
         controller.pause().saveInstanceState(state).stop().destroy()
         controller = Robolectric.buildActivity(PreviewActivity::class.java).create(state).start().resume().visible()
-        await { hasText(R.string.draft_saved) && hasText(R.string.catalog_ready) && checkSettled() }
+        await { hasText(R.string.draft_saved) && hasText(R.string.catalog_ready) }
         scroll = layout()
         val restored = views().filterIsInstance<Button>().single { it.text.toString() == rowText }
         assertEquals("fictional", search().text.toString())
