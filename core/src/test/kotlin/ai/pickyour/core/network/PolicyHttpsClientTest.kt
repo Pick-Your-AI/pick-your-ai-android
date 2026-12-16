@@ -116,7 +116,7 @@ class PolicyHttpsClientTest {
         crossOrigin: Boolean = false,
     ): PolicyHttpsClient {
         val endpoints = EndpointPolicy(ports.map { HttpsOrigin.of("localhost", it) }.toSet())
-        return PolicyHttpsClient(endpoints, RedirectPolicy(endpoints, maxRedirects, crossOrigin), timeouts, maxBytes, trust, System::nanoTime)
+        return PolicyHttpsClient(endpoints, timeouts, maxBytes, maxRedirects, crossOrigin, trust, System::nanoTime)
     }
 
     @Test fun `trusted certificate for the requested name succeeds with a bounded body`() {
@@ -131,7 +131,7 @@ class PolicyHttpsClientTest {
     @Test fun `an untrusted self-signed certificate fails closed under the platform trust store`() {
         val server = https(localhostIdentity) { exchange, _ -> respond(exchange, 200, "reached".toByteArray()) }
         val endpoints = EndpointPolicy(setOf(HttpsOrigin.of("localhost", server.port)))
-        val result = PolicyHttpsClient(endpoints, RedirectPolicy(endpoints)).get("https://localhost:${server.port}/")
+        val result = PolicyHttpsClient(endpoints).get("https://localhost:${server.port}/")
         assertEquals(TransportResult.Failed(TransportFailure.TLS_REJECTED), result)
         assertEquals(0, server.hits.get())
     }
@@ -200,6 +200,15 @@ class PolicyHttpsClientTest {
         assertEquals("other", String(followed.response.body()))
     }
 
+    @Test fun `every redirect hop is checked against the client's own allowlist`() {
+        val other = https(localhostIdentity) { exchange, _ -> respond(exchange, 200, "other".toByteArray()) }
+        val server = https(localhostIdentity) { exchange, _ -> respond(exchange, 302, location = "https://localhost:${other.port}/") }
+        // Cross-origin hops are allowed, but the target is not on this client's allowlist.
+        val result = client(server.port, crossOrigin = true).get("https://localhost:${server.port}/")
+        assertEquals(TransportResult.Failed(TransportFailure.REDIRECT_REFUSED, redirectRejection = RedirectRejection.DISALLOWED_TARGET), result)
+        assertEquals(0, other.hits.get())
+    }
+
     @Test fun `redirect loops stop at the configured bound`() {
         val server = https(localhostIdentity) { exchange, hit -> respond(exchange, 302, location = "/loop/$hit") }
         val result = client(server.port, maxRedirects = 2).get("https://localhost:${server.port}/loop")
@@ -232,6 +241,17 @@ class PolicyHttpsClientTest {
         }
     }
 
+    @Test fun `a fixed-length body cut short by a clean close fails like a truncated chunked body`() {
+        val server = https(localhostIdentity) { exchange, _ ->
+            exchange.sendResponseHeaders(200, 100) // declares 100 bytes
+            exchange.responseBody.write(ByteArray(10))
+            exchange.responseBody.flush()
+            // Ending the exchange early closes the connection, so the client sees end of stream after 10 bytes.
+            throw java.io.IOException("abort after short body")
+        }
+        assertEquals(TransportResult.Failed(TransportFailure.IO), client(server.port).get("https://localhost:${server.port}/"))
+    }
+
     @Test fun `error statuses return a bounded body without exception text`() {
         val server = https(localhostIdentity) { exchange, _ -> respond(exchange, 503, "busy".toByteArray()) }
         val result = client(server.port).get("https://localhost:${server.port}/") as TransportResult.Success
@@ -246,7 +266,7 @@ class PolicyHttpsClientTest {
         }
         val endpoints = EndpointPolicy(emptySet())
         listOf(0, (64 shl 20) + 1).forEach {
-            assertThrows(IllegalArgumentException::class.java) { PolicyHttpsClient(endpoints, RedirectPolicy(endpoints), TransportTimeouts(), it) }
+            assertThrows(IllegalArgumentException::class.java) { PolicyHttpsClient(endpoints, TransportTimeouts(), it) }
         }
     }
 }

@@ -10,8 +10,8 @@ class RedirectPolicyTest {
     private val redirects = RedirectPolicy(endpoints)
     private val from = (endpoints.inspect("https://api.example.com/v1/builds?page=1") as EndpointDecision.Admitted).endpoint
 
-    private fun refusal(location: String?, status: Int = 302, method: String = "GET", hops: Int = 0, policy: RedirectPolicy = redirects) =
-        (policy.decide(from, method, status, location, hops) as? RedirectDecision.Refuse)?.reason
+    private fun refusal(location: String?, status: Int = 302, hops: Int = 0, policy: RedirectPolicy = redirects) =
+        (policy.decide(from, status, location, hops) as? RedirectDecision.Refuse)?.reason
 
     @Test fun `same origin relative and absolute targets are re-admitted`() {
         mapOf(
@@ -20,12 +20,11 @@ class RedirectPolicyTest {
             "https://api.example.com/v3" to "https://api.example.com/v3",
         ).forEach { (location, expected) ->
             listOf(301, 302, 303, 307, 308).forEach { status ->
-                val follow = redirects.decide(from, "GET", status, location, 0) as RedirectDecision.Follow
+                val follow = redirects.decide(from, status, location, 0) as RedirectDecision.Follow
                 assertEquals(expected, follow.endpoint.uri.toString())
-                assertEquals("GET", follow.method)
             }
         }
-        assertEquals("HEAD", (redirects.decide(from, "HEAD", 307, "/v2", 2) as RedirectDecision.Follow).method)
+        assertEquals("https://api.example.com/v2", (redirects.decide(from, 307, "/v2", 2) as RedirectDecision.Follow).endpoint.uri.toString())
     }
 
     @Test fun `downgrade foreign origin user info and fragment targets are refused`() {
@@ -40,14 +39,13 @@ class RedirectPolicyTest {
         assertEquals(RedirectRejection.CROSS_ORIGIN, refusal("https://files.example.com/a"))
         val crossing = RedirectPolicy(endpoints, allowCrossOrigin = true)
         assertEquals("https://files.example.com/a",
-            (crossing.decide(from, "GET", 302, "https://files.example.com/a", 0) as RedirectDecision.Follow).endpoint.uri.toString())
+            (crossing.decide(from, 302, "https://files.example.com/a", 0) as RedirectDecision.Follow).endpoint.uri.toString())
         assertEquals(RedirectRejection.DISALLOWED_TARGET, refusal("https://attacker.test/", policy = crossing))
     }
 
-    @Test fun `hop count methods statuses and missing locations are bounded`() {
+    @Test fun `hop count statuses and missing locations are bounded`() {
         assertEquals(RedirectRejection.TOO_MANY_REDIRECTS, refusal("/v2", hops = 3))
         assertEquals(RedirectRejection.TOO_MANY_REDIRECTS, refusal("/v2", policy = RedirectPolicy(endpoints, maxRedirects = 0)))
-        listOf("POST", "PUT", "PATCH", "DELETE", "get").forEach { assertEquals(RedirectRejection.METHOD_NOT_REPLAYABLE, refusal("/v2", method = it), it) }
         listOf(200, 300, 304, 305, 306, 309, 404).forEach { assertEquals(RedirectRejection.NOT_A_REDIRECT, refusal("/v2", status = it), "$it") }
         assertEquals(RedirectRejection.MISSING_LOCATION, refusal(null))
         assertEquals(RedirectRejection.MISSING_LOCATION, refusal(""))
@@ -55,8 +53,8 @@ class RedirectPolicyTest {
     }
 
     @Test fun `decisions never print the target`() {
-        val follow = redirects.decide(from, "GET", 302, "/v2?token=secret", 0)
+        val follow = redirects.decide(from, 302, "/v2?token=secret", 0)
         assertFalse(follow.toString().contains("secret"))
-        assertFalse(redirects.decide(from, "GET", 302, "https://attacker.test/?token=secret", 0).toString().contains("secret"))
+        assertFalse(redirects.decide(from, 302, "https://attacker.test/?token=secret", 0).toString().contains("secret"))
     }
 }

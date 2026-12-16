@@ -44,26 +44,44 @@ sealed interface TransportResult {
  * It uses [HttpsURLConnection], which exists on both the JVM and Android, with the platform's default
  * certificate validation and hostname verification. There is deliberately no public way to replace the
  * trust manager or hostname verifier, disable checks, add headers or send cookies or credentials.
- * Automatic redirects are off; each hop is re-admitted by [RedirectPolicy]. Caches are off.
+ * Automatic redirects are off; each hop is re-admitted by a [RedirectPolicy] built from this client's
+ * own [EndpointPolicy], so the first request and every hop share one allowlist. Caches are off.
+ *
+ * Process-wide preconditions: [HttpsURLConnection] still consults `java.net.CookieHandler.getDefault()`
+ * and `java.net.Authenticator.setDefault(...)`. The "no cookies or credentials" guarantee holds only
+ * while neither is installed in the process (for example, no default `CookieManager`). An adapter that
+ * installs one must not rely on this client to keep cookies or credentials off its requests.
+ *
+ * Deadlines: the connect and per-read timeouts are bounded by the remaining whole-request budget when
+ * each hop starts, and the budget is checked before every read. A server that stalls inside the final
+ * read can therefore overrun the total by at most one per-read timeout ([TransportTimeouts.readMillis]).
+ *
+ * A body shorter or longer than its declared `Content-Length` fails with [TransportFailure.IO], the same
+ * as a truncated chunked body.
  *
  * Nothing in the preview app calls this yet: the app has no INTERNET permission and no real endpoints
- * until the #35/#57 handoffs. This is the transport boundary those adapters must use.
+ * until the #35/#57 handoffs. Whether this transport stays in `core` or moves to a future `:data`
+ * module (see modules.toml and the #34 decision) is left to the maintainers.
  */
 class PolicyHttpsClient internal constructor(
     private val endpoints: EndpointPolicy,
-    private val redirects: RedirectPolicy,
     private val timeouts: TransportTimeouts,
     private val maxResponseBytes: Int,
+    maxRedirects: Int,
+    allowCrossOriginRedirects: Boolean,
     // Test seam that can only narrow trust to supplied anchors; chain and hostname checks still run.
     private val narrowedTrust: SSLSocketFactory?,
     private val clock: () -> Long,
 ) {
     constructor(
         endpoints: EndpointPolicy,
-        redirects: RedirectPolicy,
         timeouts: TransportTimeouts = TransportTimeouts(),
         maxResponseBytes: Int = 1 shl 20,
-    ) : this(endpoints, redirects, timeouts, maxResponseBytes, null, System::nanoTime)
+        maxRedirects: Int = 3,
+        allowCrossOriginRedirects: Boolean = false,
+    ) : this(endpoints, timeouts, maxResponseBytes, maxRedirects, allowCrossOriginRedirects, null, System::nanoTime)
+
+    private val redirects = RedirectPolicy(endpoints, maxRedirects, allowCrossOriginRedirects)
 
     init {
         require(maxResponseBytes in 1..(64 shl 20)) { "Response bound is out of range" }
@@ -83,7 +101,7 @@ class PolicyHttpsClient internal constructor(
             }
             when (hop) {
                 is Hop.Done -> return TransportResult.Success(hop.response)
-                is Hop.Redirect -> when (val next = redirects.decide(endpoint, "GET", hop.status, hop.location, hops)) {
+                is Hop.Redirect -> when (val next = redirects.decide(endpoint, hop.status, hop.location, hops)) {
                     is RedirectDecision.Follow -> { endpoint = next.endpoint; hops++ }
                     is RedirectDecision.Refuse -> return TransportResult.Failed(TransportFailure.REDIRECT_REFUSED, redirectRejection = next.reason)
                 }
@@ -120,6 +138,8 @@ class PolicyHttpsClient internal constructor(
             if (declared > maxResponseBytes) throw TransportFailureSignal(TransportFailure.RESPONSE_TOO_LARGE)
             val stream = if (status >= 400) connection.errorStream else connection.inputStream
             val bytes = stream?.use { readBounded(it, deadline) } ?: ByteArray(0)
+            // A clean close before the declared length is a truncated body, not a complete response.
+            if (declared >= 0 && bytes.size.toLong() != declared) throw TransportFailureSignal(TransportFailure.IO)
             return Hop.Done(HttpsResponse(status, connection.contentType, bytes))
         } catch (signal: TransportFailureSignal) {
             throw signal
