@@ -108,6 +108,7 @@ internal sealed interface ComponentFormRecovery {
     class TypedMonitoringStackPending(val form: MonitoringStackFormCheckpoint) : ComponentFormRecovery
     class TypedInferencePending(val form: InferenceFormCheckpoint) : ComponentFormRecovery
     class TypedAcceleratorPending(val form: AcceleratorFormCheckpoint) : ComponentFormRecovery
+    class TypedAgentFrameworkPending(val form: AgentFrameworkFormCheckpoint) : ComponentFormRecovery
     class TypedRagPipelinePending(val form: RagPipelineFormCheckpoint) : ComponentFormRecovery
 
     fun save(outState: Bundle) {
@@ -133,6 +134,7 @@ internal sealed interface ComponentFormRecovery {
             is TypedMonitoringStackPending -> outState.putBundle(KEY, form.bundle() ?: unavailable())
             is TypedInferencePending -> outState.putBundle(KEY, form.bundle() ?: unavailable())
             is TypedAcceleratorPending -> outState.putBundle(KEY, form.bundle() ?: unavailable())
+            is TypedAgentFrameworkPending -> outState.putBundle(KEY, form.bundle() ?: unavailable())
             is TypedRagPipelinePending -> outState.putBundle(KEY, form.bundle() ?: unavailable())
         }
     }
@@ -184,6 +186,8 @@ internal sealed interface ComponentFormRecovery {
                     InferenceFormCheckpoint.read(value)?.let(::TypedInferencePending) ?: Unavailable
                 } else if (value.get("version") == AcceleratorFormCheckpoint.VERSION) {
                     AcceleratorFormCheckpoint.read(value)?.let(::TypedAcceleratorPending) ?: Unavailable
+                } else if (value.get("version") == AgentFrameworkFormCheckpoint.VERSION) {
+                    AgentFrameworkFormCheckpoint.read(value)?.let(::TypedAgentFrameworkPending) ?: Unavailable
                 } else if (value.get("version") == RagPipelineFormCheckpoint.VERSION) {
                     RagPipelineFormCheckpoint.read(value)?.let(::TypedRagPipelinePending) ?: Unavailable
                 } else ComponentFormCheckpoint.read(value)?.let(::Pending) ?: Unavailable
