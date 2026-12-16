@@ -4,6 +4,7 @@ import ai.pickyour.core.importing.JsonRejection
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ArrayNode
 import com.fasterxml.jackson.databind.node.ObjectNode
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
@@ -48,6 +49,32 @@ class FrozenApiBoundaryTest {
         assertEquals(14, declared.size)
         assertEquals(declared, table)
         assertEquals(FrozenApiOperation.entries.size, FrozenApiOperation.entries.map { it.operationId }.toSet().size)
+    }
+
+    @Test fun `each inline schema transcription equals its block in the pinned frozen OpenAPI`() {
+        val spec = YAMLMapper().readTree(frozenOpenApi())
+        fun operation(operationId: String) = spec["paths"].properties().asSequence()
+            .flatMap { (_, item) -> item.properties().asSequence().map { it.value } }
+            .single { it["operationId"]?.asText() == operationId }
+        val json = "application/json"
+        val expected = mapOf(
+            "Error" to spec["components"]["schemas"]["Error"],
+            "listComponentKinds 200" to operation("listComponentKinds")["responses"]["200"]["content"][json]["schema"],
+            "listCompatibleOptions 200" to operation("listCompatibleOptions")["responses"]["200"]["content"][json]["schema"],
+            "evaluateBuild request" to operation("evaluateBuild")["requestBody"]["content"][json]["schema"],
+            "estimateCost request" to operation("estimateCost")["requestBody"]["content"][json]["schema"],
+        )
+        val transcribed = mapOf(
+            "Error" to FrozenApiBoundary.ERROR_SCHEMA,
+            "listComponentKinds 200" to FrozenApiBoundary.COMPONENT_KINDS_SCHEMA,
+            "listCompatibleOptions 200" to FrozenApiBoundary.COMPATIBLE_OPTIONS_SCHEMA,
+            "evaluateBuild request" to FrozenApiBoundary.EVALUATE_REQUEST_SCHEMA,
+            "estimateCost request" to FrozenApiBoundary.ESTIMATE_COST_REQUEST_SCHEMA,
+        )
+        expected.forEach { (name, block) ->
+            assertNotNull(block, name)
+            assertEquals(block, mapper.readTree(transcribed.getValue(name)), name)
+        }
     }
 
     @Test fun `every declared document response admits its frozen example and keeps exact values`() {
@@ -360,13 +387,15 @@ class FrozenApiBoundaryTest {
         fun requestTarget(body: FrozenApiRequestBody?): String = when (body) {
             null -> "none"
             is FrozenApiRequestBody.Document -> "doc:${body.document.schemaName}"
-            FrozenApiRequestBody.Evaluate, FrozenApiRequestBody.EstimateCost -> "inline"
+            FrozenApiRequestBody.Evaluate -> "inline:evaluateBuild"
+            FrozenApiRequestBody.EstimateCost -> "inline:estimateCost"
         }
 
         fun responseTarget(body: FrozenApiResponseBody): String = when (body) {
             is FrozenApiResponseBody.Document -> "doc:${body.document.schemaName}"
             FrozenApiResponseBody.Error -> "error"
-            FrozenApiResponseBody.ComponentKinds, FrozenApiResponseBody.CompatibleOptions -> "inline"
+            FrozenApiResponseBody.ComponentKinds -> "inline:listComponentKinds"
+            FrozenApiResponseBody.CompatibleOptions -> "inline:listCompatibleOptions"
         }
 
         /**
@@ -390,7 +419,7 @@ class FrozenApiBoundaryTest {
             fun target(line: String): String? {
                 Regex("""\${'$'}ref: '\.\./schemas/([a-z-]+)\.schema\.json'""").find(line)?.let { return "doc:${it.groupValues[1]}" }
                 if (Regex("""\${'$'}ref: '#/components/responses/(NotFound|Invalid|Conflict)'""").containsMatchIn(line)) return "error"
-                if (line.trim() == "schema:") return "inline"
+                if (line.trim() == "schema:") return "inline:$operationId"
                 return null
             }
             for (line in yaml.lines()) {

@@ -249,7 +249,8 @@ class FrozenApiBoundary {
             Collections.unmodifiableSet(LinkedHashSet(root["kinds"].fieldNames().asSequence().toList()))
         }
 
-        // JSON transcriptions of the frozen OpenAPI inline schemas; FrozenApiBoundaryTest pins the source bytes.
+        // JSON transcriptions of the frozen OpenAPI inline schemas. FrozenApiBoundaryTest pins the source bytes and
+        // checks that each constant equals its block in that file.
         const val ERROR_SCHEMA = """{"type":"object","additionalProperties":false,"required":["code","message"],
             "properties":{"code":{"type":"string"},"message":{"type":"string"},
             "correlation_id":{"type":"string"},"field_path":{"type":"string"}}}"""

@@ -20,7 +20,10 @@ path (under the frozen `/v1` server value), declared request body and declared
 response statuses. `FrozenApiBoundaryTest` pins the source file to its imported
 SHA-256 `6a08d7230c23576889167da6cff48d95093da9dc04d4bfa6ece443ff35089a79` and
 compares the table with that file line by line, so a changed contract cannot
-silently leave the table behind.
+silently leave the table behind. It also reads that file as YAML and checks that
+each of the five inline schemas the boundary carries (`Error`, the
+`listComponentKinds` and `listCompatibleOptions` responses, and the
+`evaluateBuild` and `estimateCost` requests) equals its block there.
 
 | Body | Checked against |
 | --- | --- |
@@ -39,18 +42,20 @@ are compiled by the same validator configuration as the bundled schemas: the
 
 | Result | When |
 | --- | --- |
-| `Document` | The status declares a frozen document, `schema_version` is `"1.0.0"` and the fixed schema passes. The retained `json` keeps exact numbers and decimal-string money; decode it with the document's typed decoder when typed values are needed. |
+| `Document` | The status declares a frozen document, `schema_version` is `"1.0.0"` and the fixed schema passes. The retained `json` keeps exact numeric values (not byte-identical number text) and decimal-string money; decode it with the document's typed decoder when typed values are needed. |
 | `ErrorResponse` | A declared error status carries a valid closed `Error` object. Its `code`, `message`, `correlation_id` and `field_path` are server text, not product copy or a retry policy. |
 | `ComponentKinds` | The registry response is valid and names exactly the 29 kinds of the bundled frozen registry. Kind metadata stays recorded JSON. |
 | `CompatibleOptions` | The ranking response is valid, its `kind` is a canonical registry kind, verdicts are one of `compatible`, `incompatible` or `unknown`, and `build_revision` is kept as an exact `BigInteger`. |
 | `UndeclaredStatus` | The operation declares no response for that status. The body is not read. |
 | `InvalidInput` | The bounded reader rejected the bytes: malformed or duplicate-key JSON, invalid UTF-8, a non-object root, trailing content, a read failure or a size, depth or number budget. |
-| `UnsupportedVersion` | A textual `schema_version` other than `"1.0.0"` is present. |
+| `UnsupportedVersion` | A textual `schema_version` other than `"1.0.0"` is present in a frozen document body or the `listComponentKinds` 200 body. The closed `Error`, `listCompatibleOptions` and inline request bodies treat any `schema_version` field as `SchemaMismatch`. |
 | `SchemaMismatch` | Any other schema failure, including a missing or non-text `schema_version`, unknown fields, unknown enum members, unknown catalog kinds and binary-number money. |
 | `NonCanonicalKind` | A schema-valid response names a kind outside the pinned registry, or the registry response omits one. |
 
-`admitRequest(operation, body)` applies the same version and schema checks to an
-outbound body and returns `Valid`, `NoRequestBody`, `InvalidInput`,
+`admitRequest(operation, body)` applies the same schema checks to an outbound
+body, and the same version check to frozen document bodies (the inline
+`evaluateBuild` and `estimateCost` bodies treat any `schema_version` field as
+`SchemaMismatch`). It returns `Valid`, `NoRequestBody`, `InvalidInput`,
 `UnsupportedVersion` or `SchemaMismatch`. A valid request is only well formed. It
 grants no write, approval or deployment authority.
 
