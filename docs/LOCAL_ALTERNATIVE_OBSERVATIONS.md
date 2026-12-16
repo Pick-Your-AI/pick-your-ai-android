@@ -56,6 +56,42 @@ directional formatting characters and split surrogate units. Empty text and abse
 distinct. Part controls and the entire value remain available; titles and counts do not stand in
 for a silently truncated tail. Literal URIs are not linkified, resolved, fetched or launched.
 
+## Introduced, resolved and inherited findings
+
+Each rule observation also carries one literal attribution, computed only from the three
+captured outcomes (current, alternative, slot empty). The table is total over the four frozen
+outcomes; every combination has exactly one attribution.
+
+| Attribution | Current | Alternative | Slot empty |
+| --- | --- | --- | --- |
+| `INHERITED_FAILURE` | fail | fail | fail |
+| `INHERITED_FAILURE_NOT_RESOLVED` | not fail | fail | fail |
+| `RETAINED_FAILURE` | fail | fail | not fail |
+| `INTRODUCED_FAILURE` | not fail | fail | not fail |
+| `RESOLVED_FAILURE` | fail | pass | any |
+| `REMAINING_UNKNOWN` | unknown | unknown | any |
+| `INTRODUCED_UNKNOWN` | not unknown | unknown | any |
+| `RESOLVED_UNKNOWN` | unknown | pass | any |
+| `OTHER_OUTCOME_CHANGE` | any other change, such as to or from skipped | | |
+| `UNCHANGED` | pass or skipped | same as current | any |
+
+A failure that also occurs with the slot empty comes from the rest of the saved draft. It is
+never counted as introduced by the alternative, even when the current choice happens to avoid
+it. An unknown alternative outcome is never counted as resolved, and a change involving skipped
+makes no improvement claim. The attribution is an observation of literal outcomes; it does not
+establish cause beyond the slot-empty comparison, measured improvement or readiness.
+
+`DraftAlternativeOutcome.Completed.tradeoffs` counts every attribution in declaration order, and
+the counts sum to the number of rule observations. The browser shows introduced, resolved,
+inherited and alternative-unknown counts beside the captured basis, labels every rule row with
+its attribution and offers a list, "All rules not marked unchanged", of every row whose
+attribution is not `UNCHANGED` (`tradeoffs.differenceIndices`), so retained failures and other
+outcome changes appear there too, not only introduced, resolved, inherited and unknown rows. That
+list keeps each row's position in the full rule order, and every row still opens the complete
+current, alternative and slot-empty findings with the attribution and its explanation. The counts
+are not a score, ranking, cost, resource or readiness comparison, and the complete rule list
+remains available.
+
 ## Limits kept visible
 
 The same captured private source binds both choices, including free-text objective and context.

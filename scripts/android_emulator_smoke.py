@@ -815,13 +815,23 @@ class Device:
                 "Activity did not launch; inspect activity_launches in the receipt")
         attempt["check_passed"] = True
 
+    FORCE_STOP_REAP_SECONDS = 15
+    FORCE_STOP_POLL_SECONDS = 0.25
+
+    def wait_for_process_exit(self):
+        """am force-stop returns before the process is reaped, so allow a bounded wait for it to go."""
+        deadline = time.monotonic() + self.FORCE_STOP_REAP_SECONDS
+        while self.shell("pidof", PACKAGE, check=False):
+            require(time.monotonic() < deadline, "Force-stop did not terminate the preview")
+            time.sleep(self.FORCE_STOP_POLL_SECONDS)
+
     def cold_restart(self):
         self.verify_identity()
         old_pid = self.shell("pidof", PACKAGE)
         require(re.fullmatch(r"[0-9]+", old_pid) is not None, "Expected one running preview process")
         self.shell("input", "keyevent", "KEYCODE_HOME")
         self.shell("am", "force-stop", PACKAGE)
-        require(not self.shell("pidof", PACKAGE, check=False), "Force-stop did not terminate the preview")
+        self.wait_for_process_exit()
         self.launch()
         new_pid = self.shell("pidof", PACKAGE)
         require(re.fullmatch(r"[0-9]+", new_pid) is not None and new_pid != old_pid,

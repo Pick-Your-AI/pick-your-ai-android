@@ -47,7 +47,10 @@ enum class BuildForkNoteKind {
     BELOW_MINIMUM,
 }
 
-data class BuildForkNote(val kind: BuildForkNoteKind, val path: String)
+data class BuildForkNote(val kind: BuildForkNoteKind, val path: String) {
+    // Printing must not disclose private draft or saved content.
+    override fun toString(): String = "BuildForkNote"
+}
 
 /** The four pinned artifact kinds a Build lock can name. A held artifact is matched by kind as well as id. */
 enum class BuildForkArtifact { CATALOG_SNAPSHOT, RULESET, DEPENDENCY_GRAPH, PRICEBOOK }

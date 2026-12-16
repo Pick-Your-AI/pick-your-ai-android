@@ -343,4 +343,162 @@ class DraftAlternativeInspectionTest {
         assertEquals(rule["remediation"].asText(), row.candidate.remediation); assertNull(row.candidateReason)
         assertEquals(CompatibleOptionVerdict.COMPATIBLE, request.verdict)
     }
+
+    private fun attributed(inspected: DraftAlternativeOutcome.Completed, id: String) =
+        inspected.observations.single { it.ruleId == id }.attribution
+    private fun assertTradeoffsSum(inspected: DraftAlternativeOutcome.Completed) {
+        val t = inspected.tradeoffs
+        assertEquals(DraftAlternativeAttribution.entries, t.counts.keys.toList())
+        assertEquals(inspected.observations.size, t.total); assertEquals(t.total, t.counts.values.sum())
+        DraftAlternativeAttribution.entries.forEach { kind ->
+            assertEquals(inspected.observations.count { it.attribution == kind }, t.count(kind))
+        }
+    }
+
+    @Test fun everyOutcomeTripleHasOneAttributionAndInheritedFailuresAreNeverIntroduced() {
+        val outcomes = listOf("pass", "fail", "unknown", "skipped")
+        for (current in outcomes) for (candidate in outcomes) for (empty in outcomes) {
+            val kind = DraftAlternativeAttribution.of(current, candidate, empty)
+            val label = "$current/$candidate/$empty -> $kind"
+            when (kind) {
+                DraftAlternativeAttribution.INHERITED_FAILURE ->
+                    assertTrue(current == "fail" && candidate == "fail" && empty == "fail", label)
+                DraftAlternativeAttribution.INHERITED_FAILURE_NOT_RESOLVED ->
+                    assertTrue(current != "fail" && candidate == "fail" && empty == "fail", label)
+                DraftAlternativeAttribution.RETAINED_FAILURE ->
+                    assertTrue(current == "fail" && candidate == "fail" && empty != "fail", label)
+                DraftAlternativeAttribution.INTRODUCED_FAILURE ->
+                    assertTrue(current != "fail" && candidate == "fail" && empty != "fail", label)
+                DraftAlternativeAttribution.RESOLVED_FAILURE -> assertTrue(current == "fail" && candidate == "pass", label)
+                DraftAlternativeAttribution.REMAINING_UNKNOWN -> assertTrue(current == "unknown" && candidate == "unknown", label)
+                DraftAlternativeAttribution.INTRODUCED_UNKNOWN -> assertTrue(current != "unknown" && candidate == "unknown", label)
+                DraftAlternativeAttribution.RESOLVED_UNKNOWN -> assertTrue(current == "unknown" && candidate == "pass", label)
+                DraftAlternativeAttribution.OTHER_OUTCOME_CHANGE ->
+                    assertTrue(current != candidate && candidate !in setOf("fail", "unknown") &&
+                        !(current in setOf("fail", "unknown") && candidate == "pass"), label)
+                DraftAlternativeAttribution.UNCHANGED -> assertTrue(current == candidate && current in setOf("pass", "skipped"), label)
+            }
+            // An unknown alternative is never resolved, and any alternative failure is a failure category.
+            if (candidate == "unknown") assertTrue(kind == DraftAlternativeAttribution.REMAINING_UNKNOWN ||
+                kind == DraftAlternativeAttribution.INTRODUCED_UNKNOWN, label)
+            if (candidate == "fail") assertTrue(kind.name.endsWith("FAILURE") || kind == DraftAlternativeAttribution.INHERITED_FAILURE_NOT_RESOLVED, label)
+            if (candidate != "fail") assertFalse(kind == DraftAlternativeAttribution.INTRODUCED_FAILURE, label)
+        }
+        // Each attribution is reachable from some literal triple.
+        val reached = outcomes.flatMap { c -> outcomes.flatMap { a -> outcomes.map { e -> DraftAlternativeAttribution.of(c, a, e) } } }.toSet()
+        assertEquals(DraftAlternativeAttribution.entries.toSet(), reached)
+    }
+
+    @Test fun modelProviderConflictIsAttributedAsIntroducedAndItsRepairAsResolved() {
+        val i = inputs(); val bad = conflictingModel(i)
+        val (_, clean) = saved(content(i)); val before = files()
+        val conflicting = parent(i, clean, modelSlot, listOf(bad)); val introduced = observations(capture(conflicting, options(conflicting)))
+        for (id in listOf("rule.model.provider.match", "rule.api.model.access"))
+            assertEquals(DraftAlternativeAttribution.INTRODUCED_FAILURE, attributed(introduced, id))
+        assertEquals(2, introduced.tradeoffs.introducedFailures); assertEquals(0, introduced.tradeoffs.resolvedFailures)
+        assertTradeoffsSum(introduced)
+
+        val original = content(i); val badSelection = LocalSelection.fromJson(bad)
+        val (_, broken) = saved(original.withComponents(DraftSelections(original.components.selections.map {
+            if (it.id == badSelection.id) badSelection else it
+        }, original.components.links)))
+        val repair = parent(i, broken, modelSlot, listOf(selection(i, "model"))); val resolved = observations(capture(repair, options(repair)))
+        for (id in listOf("rule.model.provider.match", "rule.api.model.access"))
+            assertEquals(DraftAlternativeAttribution.RESOLVED_FAILURE, attributed(resolved, id))
+        assertEquals(2, resolved.tradeoffs.resolvedFailures); assertEquals(0, resolved.tradeoffs.introducedFailures)
+        assertTradeoffsSum(resolved)
+        assertEquals(before, files().filterKeys { it in before })
+    }
+
+    @Test fun partialFoundationFailureStaysInheritedForEveryCandidateVerdict() {
+        val i = inputs(); workloadRule(i)
+        val bad = workloadVariant(i, "cat.workload.bad", 3); val unknown = workloadVariant(i, "cat.workload.unknown", null)
+        val (_, source) = saved(); val before = files()
+        val p = parent(i, source, candidates = listOf(selection(i), bad, unknown)); val result = options(p)
+        for (option in result.options) {
+            val inspected = observations(capture(p, result, option))
+            assertEquals(DraftAlternativeAttribution.INHERITED_FAILURE, attributed(inspected, "rule.required.foundation"))
+            assertTrue(inspected.tradeoffs.inheritedFailures >= 1)
+            val workload = attributed(inspected, "rule.fixture.workload")
+            assertEquals(when (option.verdict) {
+                CompatibleOptionVerdict.COMPATIBLE -> DraftAlternativeAttribution.OTHER_OUTCOME_CHANGE // skipped -> pass
+                CompatibleOptionVerdict.INCOMPATIBLE -> DraftAlternativeAttribution.INTRODUCED_FAILURE
+                CompatibleOptionVerdict.UNKNOWN -> DraftAlternativeAttribution.INTRODUCED_UNKNOWN
+            }, workload)
+            // The inherited foundation failure is never counted against the alternative.
+            assertEquals(if (option.verdict == CompatibleOptionVerdict.INCOMPATIBLE) 1 else 0, inspected.tradeoffs.introducedFailures)
+            assertTradeoffsSum(inspected)
+        }
+        assertEquals(before, files())
+    }
+
+    @Test fun capacityUnknownAlternativeKeepsItsUnknownVisibleAndNeverResolved() {
+        val i = inputs(); workloadRule(i)
+        val unknown = workloadVariant(i, "cat.workload.unknown", null); val also = workloadVariant(i, "cat.workload.also", null)
+        val current = LocalSelection.fromJson(unknown.deepCopy())
+        val (_, source) = saved(DraftContent(components = DraftSelections(listOf(current)))); val before = files()
+        val p = parent(i, source, workloadSlot.copy(replacing = true), listOf(also, selection(i))); val result = options(p)
+        val remaining = observations(capture(p, result, result.options[0]))
+        assertEquals("unknown", remaining.observations.single { it.ruleId == "rule.fixture.workload" }.current.outcome)
+        assertEquals(DraftAlternativeAttribution.REMAINING_UNKNOWN, attributed(remaining, "rule.fixture.workload"))
+        assertTrue(remaining.tradeoffs.unknownForAlternative >= 1)
+        val resolved = observations(capture(p, result, result.options[1]))
+        assertEquals(DraftAlternativeAttribution.RESOLVED_UNKNOWN, attributed(resolved, "rule.fixture.workload"))
+        // Only the capacity rule changes; any other unknown for the alternative stays counted.
+        assertEquals(remaining.tradeoffs.unknownForAlternative - 1, resolved.tradeoffs.unknownForAlternative)
+        listOf(remaining, resolved).forEach(::assertTradeoffsSum)
+        assertEquals(before, files())
+    }
+
+    @Test fun unchangedAlwaysFailingRuleIsInheritedAndTradeoffCountsAreImmutable() {
+        val i = inputs(); val rule = i.rules["rules"][0].deepCopy<ObjectNode>().put("id", "rule.fixture.always")
+        rule.putArray("affected_kinds").add("workload")
+        rule.set<JsonNode>("applies_when", mapper.readTree("""{"op":"eq","left":{"literal":1},"right":{"literal":1}}"""))
+        rule.set<JsonNode>("assert", mapper.readTree("""{"op":"eq","left":{"literal":1},"right":{"literal":2}}"""))
+        (i.rules["rules"] as ArrayNode).add(rule)
+        val (_, source) = saved(DraftContent(components = DraftSelections(listOf(LocalSelection.fromJson(selection(i))))))
+        val p = parent(i, source, workloadSlot.copy(replacing = true)); val inspected = observations(capture(p, options(p)))
+        assertEquals(DraftAlternativeAttribution.INHERITED_FAILURE, attributed(inspected, "rule.fixture.always"))
+        assertEquals(0, inspected.tradeoffs.introducedFailures)
+        assertThrows(UnsupportedOperationException::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            (inspected.tradeoffs.counts as MutableMap<DraftAlternativeAttribution, Int>).clear()
+        }
+        assertTradeoffsSum(inspected)
+    }
+
+    private fun assertDifferencesAreEveryRowNotUnchanged(inspected: DraftAlternativeOutcome.Completed) {
+        val expected = inspected.observations.withIndex().filter { it.value.attribution != DraftAlternativeAttribution.UNCHANGED }.map { it.index }
+        assertEquals(expected, inspected.tradeoffs.differenceIndices)
+        assertEquals(inspected.tradeoffs.total - inspected.tradeoffs.count(DraftAlternativeAttribution.UNCHANGED),
+            inspected.tradeoffs.differenceIndices.size)
+    }
+
+    @Test fun differencesListEveryRowNotUnchangedIncludingRetainedFailuresAndOtherOutcomeChanges() {
+        // A compatible workload alternative turns the fixture workload rule from skipped to pass.
+        val i = inputs(); workloadRule(i)
+        val (_, source) = saved(); val before = files()
+        val p = parent(i, source); val compatible = observations(capture(p, options(p)))
+        val other = compatible.observations.indexOfFirst { it.ruleId == "rule.fixture.workload" }
+        assertEquals(DraftAlternativeAttribution.OTHER_OUTCOME_CHANGE, compatible.observations[other].attribution)
+        assertTrue(other in compatible.tradeoffs.differenceIndices)
+        assertDifferencesAreEveryRowNotUnchanged(compatible)
+
+        // Keeping a conflicting model that the empty slot does not fail is a retained failure.
+        val j = inputs(); val bad = conflictingModel(j); val original = content(j); val badSelection = LocalSelection.fromJson(bad)
+        val (_, broken) = saved(original.withComponents(DraftSelections(original.components.selections.map {
+            if (it.id == badSelection.id) badSelection else it
+        }, original.components.links)))
+        val keep = parent(j, broken, modelSlot, listOf(bad)); val retained = observations(capture(keep, options(keep)))
+        for (id in listOf("rule.model.provider.match", "rule.api.model.access")) {
+            val index = retained.observations.indexOfFirst { it.ruleId == id }
+            assertEquals(DraftAlternativeAttribution.RETAINED_FAILURE, retained.observations[index].attribution)
+            assertTrue(index in retained.tradeoffs.differenceIndices)
+        }
+        assertDifferencesAreEveryRowNotUnchanged(retained)
+        assertThrows(UnsupportedOperationException::class.java) {
+            (retained.tradeoffs.differenceIndices as MutableList<Int>).clear()
+        }
+        assertEquals(before, files().filterKeys { it in before })
+    }
 }
