@@ -244,7 +244,8 @@ Remaining #87 criteria: OS background scheduling/battery/network constraints,
 complete manifest authentication and atomic multi-artifact snapshot policy,
 rights/freshness acceptance, configured total retention and UI degraded states.
 Remaining #104 criteria: integrated browse/edit/save behavior, reconciliation and
-current-versus-cached display. This primitive does not supply network transport,
+current-versus-cached display. The browse section now discloses the exact
+[on-device snapshot identity and local coverage](LOCAL_SNAPSHOT_DISCLOSURE.md). This primitive does not supply network transport,
 authenticity, rights, catalog semantics or a production retention policy. Retained
 total bytes can grow with the original constructors. Explicit optional
 [artifact retention budgets](CACHE_RETENTION_LIMITS.md) now refuse new payloads
