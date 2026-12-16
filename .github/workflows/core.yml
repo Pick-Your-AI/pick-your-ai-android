@@ -125,6 +125,11 @@ jobs:
                   'sourceWorkOnTheUiContextFailsFastBeforeAnyIo()',
                   'dispatcherCallsOffTheUiContextAreRefused()',
                   'aShutDownWorkerBecomesATypedFailureInsteadOfAHungPendingState()',
+                  'anAdapterErrorEndsTheAttemptAndStillReachesTheWorker()',
+                  'aCancelledAttemptWhoseAdapterErrorsDeliversNothing()',
+                  'anInlineWorkerThatThrowsOtherThanRejectionStillEndsTheAttempt()',
+                  'aThrowingObserverDoesNotLeaveTheRequestUnscheduled()',
+                  'anObserverCanStartTheNextRequestFromADelivery()',
               },
               'ai.pickyour.core.analysis.AnalysisFailureBoundaryTest': {
                   'transportFailuresMapToTypedRecoverableStates()',
@@ -141,6 +146,7 @@ jobs:
                   'aCancelledAttemptOpensNothingAndACancelDuringReadIsNotAResult()',
                   'aStreamThatFailsMidReadIsUnavailableNotInvalidInput()',
                   'aCancelHookThatBreaksTheStreamIsCancellationNotAnOutage()',
+                  'creatingAnAdapterDoesNoSchemaWorkUntilTheFirstLoad()',
               },
           }
           for qualified, expected in required.items():

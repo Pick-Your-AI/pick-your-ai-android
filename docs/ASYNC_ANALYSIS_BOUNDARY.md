@@ -26,10 +26,11 @@ remote transport, or change frozen v1.
   makes every older result invisible, even when the adapter ignores its cancellation.
 - A newer request signals the older attempt's `AnalysisCancellation`. Its `onCancel` hooks run
   on the delivery context, so they must be quick and non-blocking.
-- The observer only sees accepted transitions, only on the delivery context, and never after
-  `close`.
-- A rejected worker, a stray adapter cancellation or an unexpected exception ends in a typed
-  `Failed` state rather than leaving `Pending` forever. There are no automatic retries: a retry
+- The observer only sees accepted transitions, only on the delivery context, outside the
+  dispatcher's lock, and never after `close`.
+- A rejected or inline worker, a stray adapter cancellation, an unexpected exception, an adapter
+  `Error` (rethrown on the worker afterwards) or a throwing observer ends in a typed `Failed`
+  state or a scheduled attempt rather than leaving `Pending` forever. There are no automatic retries: a retry
   is a new request with a fresh ticket.
 
 ## Failure mapping
@@ -37,12 +38,12 @@ remote transport, or change frozen v1.
 | Adapter error | STORAGE adapter | TRANSPORT adapter |
 | --- | --- | --- |
 | `ClassifiedFailureException(f)` | `f` | `f` |
-| Socket or other timeout | `TIMED_OUT` | `TIMED_OUT` |
+| `SocketTimeoutException`, `TimeoutException` | `TIMED_OUT` | `TIMED_OUT` |
 | Unknown host, connect, no route | `STORAGE_UNAVAILABLE` | `OFFLINE` |
 | Missing file (`NoSuchFileException`, `FileNotFoundException`) | `NOT_FOUND` | `NOT_FOUND` |
 | Character decoding | `INVALID_INPUT` | `INVALID_INPUT` |
 | `SecurityException` | `STORAGE_UNAVAILABLE` | `UNAUTHORIZED` |
-| Any other `IOException` or exception | `STORAGE_UNAVAILABLE` | `SERVICE_UNAVAILABLE` |
+| Any other `IOException` or exception, including other timeout types | `STORAGE_UNAVAILABLE` | `SERVICE_UNAVAILABLE` |
 
 A frozen document that is malformed, has an unsupported version or does not match its schema
 crosses the boundary as `INVALID_INPUT`, with no parser text. A stream that fails partway

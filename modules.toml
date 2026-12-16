@@ -255,7 +255,7 @@ description = "Unregistered single-file leaf packages inside core (no module of 
 packages = ["analysis", "cache", "configuration", "invalidation", "navigation", "resources"]
 # analysis is no longer single-file: it holds AnalysisCoordinator plus the #58 asynchronous
 # boundary (AnalysisDispatcher, AnalysisFailureBoundary, AnalysisCancellation and
-# FrozenDocumentSources). See docs/ASYNC_ANALYSIS_BOUNDARY.md. It imports core.contracts.
+# FrozenDocumentSources). See docs/ASYNC_ANALYSIS_BOUNDARY.md. It imports core.contracts and core.importing.
 
 # core.preview — the preview-logic helpers that live INSIDE :core (43 files).
 # NOTE the naming hazard: this package (ai.pickyour.core.preview) shares the word "preview"

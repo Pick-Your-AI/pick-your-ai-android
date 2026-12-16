@@ -25,7 +25,9 @@ fun interface AnalysisSource<R> {
  * - A newer request cancels the older attempt's [AnalysisCancellation], so transports can abort.
  *   Its hooks run on the delivery context, so they must not block.
  * - [observer] receives a coordinator snapshot on the delivery context after every accepted
- *   transition and never after [close].
+ *   transition, outside the dispatcher's lock, and never after [close]. An observer that throws
+ *   does not stop the request from being scheduled.
+ * - An adapter Error is rethrown on the worker after the attempt is ended as a typed failure.
  *
  * The dispatcher performs no retries, scheduling of its own, persistence or logging.
  */
@@ -48,22 +50,34 @@ class AnalysisDispatcher<R>(
         val cancellation = AnalysisCancellation()
         val ticket: AnalysisTicket
         val superseded: List<AnalysisCancellation>
+        val pending: AnalysisState<R>
         synchronized(lock) {
             if (closed) return null
             ticket = coordinator.start(identity)
             superseded = inFlight.values.toList()
             inFlight.clear()
             inFlight[ticket] = cancellation
-            observer(coordinator.snapshot())
+            pending = coordinator.snapshot()
         }
         superseded.forEach { it.cancel() }
+        // Scheduling still happens when the observer throws, so the ticket cannot stay Pending.
         try {
-            worker.execute { work(ticket, cancellation) }
-        } catch (_: RejectedExecutionException) {
-            // A shut-down worker is an unavailable adapter, never a hung Pending state.
-            complete(ticket, cancellation, Outcome.Failed(unavailable(kind)))
+            observer(pending)
+        } finally {
+            schedule(ticket, cancellation)
         }
         return ticket
+    }
+
+    private fun schedule(ticket: AnalysisTicket, cancellation: AnalysisCancellation) {
+        try {
+            worker.execute { work(ticket, cancellation) }
+        } catch (error: RuntimeException) {
+            // A shut-down worker, or one that ran the work inline and tripped the context guard,
+            // ends as a typed failure, never a hung Pending state. The guard still fails fast.
+            complete(ticket, cancellation, Outcome.Failed(unavailable(kind)))
+            if (error !is RejectedExecutionException) throw error
+        }
     }
 
     /** Cancels [ticket] when it is still the current attempt. A stale ticket changes nothing. */
@@ -71,13 +85,15 @@ class AnalysisDispatcher<R>(
         requireDeliveryContext()
         val cancellation: AnalysisCancellation
         val accepted: Boolean
+        val state: AnalysisState<R>
         synchronized(lock) {
             if (closed) return false
             cancellation = inFlight.remove(ticket) ?: return false
             accepted = coordinator.cancel(ticket)
-            if (accepted) observer(coordinator.snapshot())
+            state = coordinator.snapshot()
         }
         cancellation.cancel()
+        if (accepted) observer(state)
         return accepted
     }
 
@@ -111,6 +127,12 @@ class AnalysisDispatcher<R>(
         } catch (error: Exception) {
             if (cancellation.isCancelled) return
             Outcome.Failed(AnalysisFailureBoundary.classify(kind, error))
+        } catch (error: Throwable) {
+            // An Error is not classified or swallowed, but the attempt must still end.
+            if (!cancellation.isCancelled) runCatching {
+                delivery.execute { complete(ticket, cancellation, Outcome.Failed(unavailable(kind))) }
+            }
+            throw error
         }
         if (cancellation.isCancelled) return
         try {
@@ -121,15 +143,18 @@ class AnalysisDispatcher<R>(
     }
 
     private fun complete(ticket: AnalysisTicket, cancellation: AnalysisCancellation, outcome: Outcome<R>) {
-        synchronized(lock) {
+        val state = synchronized(lock) {
             if (closed || inFlight[ticket] !== cancellation) return
             inFlight.remove(ticket)
             val accepted = when (outcome) {
                 is Outcome.Succeeded -> coordinator.succeed(ticket, outcome.report)
                 is Outcome.Failed -> coordinator.fail(ticket, outcome.failure)
             }
-            if (accepted) observer(coordinator.snapshot())
+            if (!accepted) return
+            coordinator.snapshot()
         }
+        // Outside the lock, so an observer may call request, cancel or close.
+        observer(state)
     }
 
     private fun requireDeliveryContext() =

@@ -213,6 +213,9 @@ class AnalysisDispatcherTest {
 
         assertThrows(IllegalStateException::class.java) { dispatcher.request(identity(1)) }
         assertTrue(source.threads.isEmpty())
+        val failed = observed.last()
+        assertTrue(failed is AnalysisState.Failed, "the guard ends the attempt instead of leaving it Pending")
+        assertEquals(AnalysisFailure.STORAGE_UNAVAILABLE, (failed as AnalysisState.Failed).failure)
     }
 
     @Test
@@ -232,6 +235,111 @@ class AnalysisDispatcherTest {
 
         val ticket = dispatcher.request(identity(1))!!
         assertEquals(AnalysisState.Failed(ticket, AnalysisFailure.STORAGE_UNAVAILABLE), observed.last())
+    }
+
+    @Test
+    fun anAdapterErrorEndsTheAttemptAndStillReachesTheWorker() {
+        val dispatcher = dispatcher(ControlledSource { _, _ -> throw NotImplementedError("adapter.internal stub") })
+        val ticket = dispatcher.request(identity(1))!!
+
+        assertThrows(NotImplementedError::class.java) { drainWorker() }
+        delivery.runAll()
+
+        assertEquals(AnalysisState.Failed(ticket, AnalysisFailure.STORAGE_UNAVAILABLE), observed.last())
+        assertSame(ui, observerThreads.last())
+    }
+
+    @Test
+    fun aCancelledAttemptWhoseAdapterErrorsDeliversNothing() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val escaped = AtomicReference<Throwable>()
+        val source = ControlledSource { _, _ ->
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            throw NotImplementedError()
+        }
+        val running = Executor { command ->
+            pool.execute {
+                try {
+                    command.run()
+                } catch (error: Throwable) {
+                    escaped.set(error)
+                } finally {
+                    finished.countDown()
+                }
+            }
+        }
+        val dispatcher = dispatcher(source, worker = running)
+        val ticket = dispatcher.request(identity(1))!!
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        assertTrue(dispatcher.cancel(ticket))
+        release.countDown()
+
+        assertTrue(finished.await(5, TimeUnit.SECONDS))
+        assertTrue(escaped.get() is NotImplementedError, "the Error still reaches the worker")
+        assertEquals(0, delivery.size())
+        assertEquals(AnalysisState.Cancelled(ticket), observed.last())
+    }
+
+    @Test
+    fun anInlineWorkerThatThrowsOtherThanRejectionStillEndsTheAttempt() {
+        val broken = Executor { throw IllegalArgumentException("executor.internal misconfigured") }
+        val dispatcher = dispatcher(ControlledSource { _, _ -> "unused" }, worker = broken)
+
+        assertThrows(IllegalArgumentException::class.java) { dispatcher.request(identity(1)) }
+        val failed = observed.last()
+        assertTrue(failed is AnalysisState.Failed)
+        assertEquals(AnalysisFailure.STORAGE_UNAVAILABLE, (failed as AnalysisState.Failed).failure)
+    }
+
+    @Test
+    fun aThrowingObserverDoesNotLeaveTheRequestUnscheduled() {
+        var throwOnce = true
+        val dispatcher = AnalysisDispatcher(
+            AnalysisCoordinator(), ControlledSource { _, _ -> "ready" }, AdapterKind.STORAGE, worker, delivery,
+            { Thread.currentThread() === ui },
+        ) {
+            observed += it
+            if (throwOnce) {
+                throwOnce = false
+                throw IllegalStateException("screen.internal render bug")
+            }
+        }
+
+        assertThrows(IllegalStateException::class.java) { dispatcher.request(identity(1)) }
+        assertEquals(1, worker.size())
+        drainWorker()
+        delivery.runAll()
+
+        val done = observed.last()
+        assertTrue(done is AnalysisState.Succeeded)
+        assertEquals("ready", (done as AnalysisState.Succeeded).report)
+    }
+
+    @Test
+    fun anObserverCanStartTheNextRequestFromADelivery() {
+        lateinit var dispatcher: AnalysisDispatcher<String>
+        val started = mutableListOf<AnalysisTicket?>()
+        dispatcher = AnalysisDispatcher(
+            AnalysisCoordinator(), ControlledSource { identity, _ -> "r${identity.revision}" }, AdapterKind.STORAGE,
+            worker, delivery, { Thread.currentThread() === ui },
+        ) {
+            observed += it
+            if (it is AnalysisState.Succeeded && started.isEmpty()) started += dispatcher.request(identity(2))
+        }
+
+        dispatcher.request(identity(1))
+        drainWorker()
+        delivery.runAll()
+        drainWorker()
+        delivery.runAll()
+
+        assertEquals(1, started.size)
+        val done = observed.last()
+        assertTrue(done is AnalysisState.Succeeded)
+        assertEquals("r2", (done as AnalysisState.Succeeded).report)
     }
 
     private fun dispatcher(

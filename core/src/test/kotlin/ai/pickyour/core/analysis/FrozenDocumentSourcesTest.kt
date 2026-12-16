@@ -54,6 +54,31 @@ class FrozenDocumentSourcesTest {
             runCatching { FrozenDocumentSources.catalogSnapshot(tracked).load(identity, AnalysisCancellation()) }
             assertTrue(tracked.closed, name)
         }
+        val failingMidRead = TrackingOpener(FailingAfter(resource("catalog.json"), 16, SocketTimeoutException()))
+        assertThrows(IOException::class.java) {
+            FrozenDocumentSources.catalogSnapshot(failingMidRead).load(identity, AnalysisCancellation())
+        }
+        assertTrue(failingMidRead.closed, "mid-read failure")
+
+        val cancelledDuringRead = TrackingOpener(resource("catalog.json")) { it.cancel() }
+        assertThrows(AnalysisCancelledException::class.java) {
+            FrozenDocumentSources.catalogSnapshot(cancelledDuringRead).load(identity, AnalysisCancellation())
+        }
+        assertTrue(cancelledDuringRead.closed, "cancelled during read")
+    }
+
+    @Test
+    fun creatingAnAdapterDoesNoSchemaWorkUntilTheFirstLoad() {
+        val opened = mutableListOf<String>()
+        val opener = DocumentStreamOpener { _, _ ->
+            opened += "open"
+            resource("catalog.json")
+        }
+        val adapter = FrozenDocumentSources.catalogSnapshot(opener)
+        assertTrue(opened.isEmpty())
+        assertEquals("1.0.0", adapter.load(identity, AnalysisCancellation()).schemaVersion)
+        assertEquals("1.0.0", adapter.load(identity, AnalysisCancellation()).schemaVersion)
+        assertEquals(2, opened.size)
     }
 
     @Test
@@ -156,10 +181,17 @@ class FrozenDocumentSourcesTest {
         override fun close() = input.close()
     }
 
-    private class TrackingOpener(private val input: InputStream) : DocumentStreamOpener {
+    private class TrackingOpener(
+        private val input: InputStream,
+        private val onOpen: (AnalysisCancellation) -> Unit = {},
+    ) : DocumentStreamOpener {
         var closed = false
         override fun open(identity: AnalysisIdentity, cancellation: AnalysisCancellation): InputStream =
             object : InputStream() {
+                init {
+                    onOpen(cancellation)
+                }
+
                 override fun read(): Int = input.read()
                 override fun read(b: ByteArray, off: Int, len: Int): Int = input.read(b, off, len)
                 override fun close() {

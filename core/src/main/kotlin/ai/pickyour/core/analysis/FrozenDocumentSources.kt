@@ -34,7 +34,8 @@ fun interface DocumentStreamOpener {
  */
 object FrozenDocumentSources {
     fun catalogSnapshot(opener: DocumentStreamOpener): AnalysisSource<FrozenCatalogSnapshot> {
-        val decoder = FrozenCatalogDecoder()
+        // Built on the first load (the worker): the validator loads and compiles every schema.
+        val decoder by lazy { FrozenCatalogDecoder() }
         return source(opener) { input ->
             when (val result = decoder.decodeSnapshot(input)) {
                 is FrozenCatalogDecoding.Decoded -> result.value
@@ -45,7 +46,8 @@ object FrozenDocumentSources {
     }
 
     fun buildSnapshot(opener: DocumentStreamOpener): AnalysisSource<FrozenBuildSnapshot> {
-        val decoder = FrozenBuildSnapshotDecoder()
+        // Built on the first load (the worker): the validator loads and compiles every schema.
+        val decoder by lazy { FrozenBuildSnapshotDecoder() }
         return source(opener) { input ->
             when (val result = decoder.decode(input)) {
                 is FrozenBuildDecoding.Decoded -> result.build
@@ -56,7 +58,8 @@ object FrozenDocumentSources {
     }
 
     fun evaluationReport(opener: DocumentStreamOpener): AnalysisSource<FrozenEvaluationReport> {
-        val decoder = FrozenEvaluationReportDecoder()
+        // Built on the first load (the worker): the validator loads and compiles every schema.
+        val decoder by lazy { FrozenEvaluationReportDecoder() }
         return source(opener) { input ->
             when (val result = decoder.decode(input)) {
                 is FrozenEvaluationReportDecoding.Decoded -> result.report
