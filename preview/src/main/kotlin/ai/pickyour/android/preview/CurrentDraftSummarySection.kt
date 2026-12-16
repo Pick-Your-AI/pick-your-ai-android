@@ -7,8 +7,12 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import ai.pickyour.core.preview.PreviewCatalogBrowser
 import ai.pickyour.core.preview.PreviewCurrentFindingSummary
+import ai.pickyour.core.preview.PreviewLocalComponentStorage
 import ai.pickyour.core.preview.PreviewObjectiveGuidance
+import ai.pickyour.core.preview.PreviewSavedComponentReference
+import ai.pickyour.core.preview.PreviewSavedComponentStorage
 import ai.pickyour.core.preview.PreviewStoredDraft
 import ai.pickyour.core.preview.PreviewWorkloadInputs
 import ai.pickyour.core.preview.RequiredObjectiveInput
@@ -22,6 +26,8 @@ internal class CurrentDraftSummarySection(
     private var generation: Any? = null
     private val source: TextView
     private val components: TextView
+    /** Whether the acknowledged references are held in the on-device snapshot (Android #104, partial). */
+    private val localStorage: TextView
     private val componentDetails: LinearLayout
     private var detailsRecord: PreviewStoredDraft? = null
     private var detailsExpanded = false
@@ -53,6 +59,8 @@ internal class CurrentDraftSummarySection(
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }.also(::addView)
         components = TextView(activity).apply { id = R.id.draft_summary_components }.also(::addView)
+        // Attached only while it has something to say, so a hidden line never joins layout or accessibility.
+        localStorage = TextView(activity).apply { id = R.id.draft_summary_local_storage }
         componentDetails = LinearLayout(activity).apply { orientation = VERTICAL }.also(::addView)
         sample = TextView(activity).apply { id = R.id.draft_summary_sample }.also(::addView)
         addView(TextView(activity).apply { setText(R.string.draft_summary_selection_limits) })
@@ -144,10 +152,12 @@ internal class CurrentDraftSummarySection(
         detailsExpanded = false
         detailsToggle = null
         componentDetails.removeAllViews()
+        hideLocalStorage()
     }
 
     /** Inspect only this acknowledged record, including while main-form edits remain pending. */
-    private fun showRecordedComponents(record: PreviewStoredDraft?, token: Any, current: () -> Boolean) {
+    private fun showRecordedComponents(record: PreviewStoredDraft?, storage: PreviewSavedComponentStorage?,
+        token: Any, current: () -> Boolean) {
         if (detailsRecord !== record) detailsExpanded = false
         detailsRecord = record
         detailsToggle = null
@@ -172,12 +182,18 @@ internal class CurrentDraftSummarySection(
             if (!detailsExpanded) return
             text(activity.getString(R.string.draft_summary_components_revision, record.revision.toString()))
             text(activity.getString(R.string.draft_summary_components_unresolved))
-            for (selection in selections) {
+            text(localSnapshotLine(storage))
+            for ((index, selection) in selections.withIndex()) {
                 text(activity.getString(R.string.draft_summary_component_record,
                     literal(selection.id), literal(selection.kind), literal(selection.role),
                     literal(selection.catalogItemId), literal(selection.catalogItemVersion),
                     activity.getString(if (selection.enabled) R.string.draft_summary_component_enabled
                         else R.string.draft_summary_component_disabled)))
+                text(activity.getString(when (storage?.states?.getOrNull(index)) {
+                    PreviewLocalComponentStorage.STORED -> R.string.draft_summary_component_local_stored
+                    PreviewLocalComponentStorage.NOT_STORED -> R.string.draft_summary_component_local_not_stored
+                    PreviewLocalComponentStorage.UNKNOWN, null -> R.string.draft_summary_component_local_unknown
+                }))
             }
         }
         toggle.setOnClickListener {
@@ -187,6 +203,39 @@ internal class CurrentDraftSummarySection(
             }
         }
         render()
+    }
+
+    /** Which local snapshot the expanded records were checked against; its recorded date is metadata only. */
+    private fun localSnapshotLine(storage: PreviewSavedComponentStorage?): String {
+        val snapshot = storage?.snapshot
+        return when {
+            storage == null || !storage.loaded -> activity.getString(R.string.draft_summary_local_unknown)
+            snapshot == null -> activity.getString(R.string.draft_summary_local_checked_unrecorded)
+            else -> activity.getString(R.string.draft_summary_local_checked, literal(snapshot.id),
+                snapshot.revision.toString(), literal(snapshot.capturedAt))
+        }
+    }
+
+    /** Shown without expansion so a reference missing from this device is visible before any inspection. */
+    private fun showLocalStorage(record: PreviewStoredDraft?, storage: PreviewSavedComponentStorage?) {
+        val total = record?.components?.selections?.size ?: 0
+        if (record == null || storage == null || total == 0) {
+            hideLocalStorage()
+            return
+        }
+        localStorage.text = when {
+            !storage.loaded -> activity.getString(R.string.draft_summary_local_unknown)
+            storage.notStored == 0 -> activity.resources.getQuantityString(R.plurals.draft_summary_local_all_stored,
+                total, total)
+            else -> activity.resources.getQuantityString(R.plurals.draft_summary_local_some_missing,
+                storage.notStored, storage.notStored, total)
+        }
+        if (localStorage.parent == null) addView(localStorage, indexOfChild(components) + 1)
+    }
+
+    private fun hideLocalStorage() {
+        localStorage.text = ""
+        if (localStorage.parent === this) removeView(localStorage)
     }
 
     fun update(
@@ -200,6 +249,8 @@ internal class CurrentDraftSummarySection(
         reviewComponents: () -> Unit,
         reviewPlanning: () -> Unit,
         reviewSelection: (String) -> Unit = {},
+        /** The exact validated on-device snapshot, or null while none is loaded; never a substitute catalog. */
+        localCatalog: PreviewCatalogBrowser? = null,
     ) {
         if (closed || activity.isDestroyed) return
         retireActions()
@@ -221,7 +272,13 @@ internal class CurrentDraftSummarySection(
             activity.getString(R.string.draft_summary_component_counts,
                 selected.count { it.enabled }, selected.count { !it.enabled })
         }
-        showRecordedComponents(captured, token, current)
+        val storage = captured?.let { saved ->
+            PreviewSavedComponentStorage.of(localCatalog, saved.components.selections.map {
+                PreviewSavedComponentReference(it.catalogItemId, it.catalogItemVersion)
+            })
+        }
+        showLocalStorage(captured, storage)
+        showRecordedComponents(captured, storage, token, current)
         sample.setText(when {
             !available -> R.string.draft_summary_sample_unavailable
             sampleSelected -> R.string.draft_summary_sample_present
