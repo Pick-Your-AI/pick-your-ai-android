@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
+import os
 import re
 import sys
 
@@ -37,7 +38,8 @@ MOTION_ATTRIBUTE = re.compile(
     r"\bandroid:(animateLayoutChanges|layoutAnimation|stateListAnimator|animationCache|"
     r"enterFadeDuration|exitFadeDuration|windowAnimationStyle|"
     r"window\w*(?:Animation|Transition)\w*|activity\w*Animation|task\w*Animation|"
-    r"wallpaper\w*Animation|fragment\w*Animation)\b")
+    r"wallpaper\w*Animation|fragment\w*Animation|inAnimation|outAnimation|flipInterval|autoStart)\b"
+    r"|@(?:\*?android:)?(anim|animator|transition)/")
 
 # Animation, transition and animated-scroll APIs. Each starts motion that the
 # preview would then have to stop or shorten for reduced-motion users.
@@ -49,13 +51,17 @@ MOTION_API = re.compile(
     r"SpringAnimation|FlingAnimation|Choreographer|ActivityOptions|"
     r"overridePendingTransition|overrideActivityTransition|setLayoutTransition|"
     r"startAnimation|postOnAnimation|postOnAnimationDelayed|setWindowAnimations|"
-    r"smoothScrollTo|smoothScrollBy|smoothScrollToPosition|fullScroll|pageScroll|arrowScroll)\b"
-    r"|\.animate\s*\("
+    r"smoothScrollTo|smoothScrollBy|smoothScrollToPosition|fullScroll|pageScroll|arrowScroll|fling|"
+    r"Scroller|OverScroller|ViewAnimator|ViewFlipper|ViewSwitcher|TextSwitcher|ImageSwitcher|"
+    r"setInAnimation|setOutAnimation|setCustomAnimations|setTransition|setTransitionStyle)\b"
+    r"|\banimate\s*\("
+    r"|\bR\.(anim|animator|transition)\."
     r"|\bandroid\.(animation|transition|view\.animation)\.")
 
 # Bringing a view into its scrolling parent must not ask for an animated scroll.
 IMMEDIATE_SCROLL_CALL = re.compile(r"\b(requestRectangleOnScreen|requestChildRectangleOnScreen)\s*\(")
 IMMEDIATE_ARGUMENTS = {"requestRectangleOnScreen": 2, "requestChildRectangleOnScreen": 3}
+IMMEDIATE_TRUE = re.compile(r"(?:immediate\s*=\s*)?true")
 
 
 @dataclass(frozen=True)
@@ -132,7 +138,9 @@ def call_arguments(code: str, open_paren: int) -> list[str] | None:
             depth -= 1
             if depth == 0:
                 arguments.append(code[start:position].strip())
-                return [] if arguments == [""] else arguments
+                if arguments and arguments[-1] == "":
+                    arguments.pop()  # Kotlin allows a trailing comma.
+                return arguments
         elif character == "," and depth == 1:
             arguments.append(code[start:position].strip())
             start = position + 1
@@ -146,7 +154,7 @@ def check_source(relative: str, text: str) -> tuple[list[Finding], int]:
     for match in IMMEDIATE_SCROLL_CALL.finditer(code):
         arguments = call_arguments(code, match.end() - 1)
         expected = IMMEDIATE_ARGUMENTS[match.group(1)]
-        if arguments is None or len(arguments) != expected or arguments[-1] != "true":
+        if arguments is None or len(arguments) != expected or not IMMEDIATE_TRUE.fullmatch(arguments[-1]):
             findings.append(Finding("ANIMATED_SCROLL_REQUEST", relative, line_of(code, match.start())))
         else:
             immediate += 1
@@ -180,12 +188,18 @@ def inspect(root: Path) -> Report:
         for directory in sorted(resources.iterdir()):
             if directory.is_dir() and MOTION_RESOURCE_DIRECTORY.match(directory.name):
                 findings.append(Finding("MOTION_RESOURCE_DIRECTORY", directory.relative_to(root).as_posix(), 0))
-    for path in sorted(main.rglob("*")):
-        if not path.is_file():
-            continue
+    paths: list[Path] = []
+    for directory, subdirectories, names in os.walk(main, followlinks=False):
+        base = Path(directory)
+        # A symlinked directory is listed here but never entered; report it like a file link.
+        paths += [base / name for name in subdirectories if (base / name).is_symlink()]
+        paths += [base / name for name in names]
+    for path in sorted(paths):
         relative = path.relative_to(root).as_posix()
         if path.is_symlink():
             findings.append(Finding("SYMLINK_NOT_INSPECTED", relative, 0))
+            continue
+        if not path.is_file():
             continue
         if path.suffix in SOURCE_SUFFIXES:
             files += 1

@@ -57,7 +57,12 @@ class PreviewMotionTest(unittest.TestCase):
                      "root.layoutTransition = LayoutTransition()", "view.startAnimation(fade)",
                      "scroll.smoothScrollTo(0, 10)", "scroll.fullScroll(View.FOCUS_DOWN)",
                      "scroll.pageScroll(View.FOCUS_DOWN)", "overridePendingTransition(0, 0)",
-                     "view.postOnAnimation { }", "val fade = android.view.animation.AlphaAnimation(0f, 1f)"):
+                     "view.postOnAnimation { }", "val fade = android.view.animation.AlphaAnimation(0f, 1f)",
+                     "view.apply { animate() }", "with(view) { animate().alpha(0f) }",
+                     "val scroller = OverScroller(context)", "val scroller = Scroller(context)",
+                     "scroll.fling(400)", "val flipper = ViewFlipper(context)",
+                     "switcher.setInAnimation(context, android.R.anim.fade_in)",
+                     "transaction.setCustomAnimations(0, 0)", "val fade = R.anim.fade"):
             with self.subTest(call=call):
                 self.assertIn("MOTION_API", codes({ACTIVITY: f"fun f() {{\n    {call}\n}}\n"}))
 
@@ -81,7 +86,11 @@ class PreviewMotionTest(unittest.TestCase):
                      "target.requestRectangleOnScreen(Rect(0, 0, w, h)"):
             with self.subTest(call=call):
                 self.assertEqual(["ANIMATED_SCROLL_REQUEST"], codes({ACTIVITY: call + "\n"}))
-        self.assertEqual([], codes({ACTIVITY: "scroll.requestChildRectangleOnScreen(child, rect, true)\n"}))
+        for call in ("scroll.requestChildRectangleOnScreen(child, rect, true)",
+                     "target.requestRectangleOnScreen(\n    rect,\n    true,\n)",
+                     "target.requestRectangleOnScreen(rect, immediate = true)"):
+            with self.subTest(call=call):
+                self.assertEqual([], codes({ACTIVITY: call + "\n"}))
 
     def test_motion_resources_and_attributes_are_rejected(self):
         self.assertIn("MOTION_RESOURCE_DIRECTORY", codes({"preview/src/main/res/anim/fade.xml": "<alpha />\n"}))
@@ -94,9 +103,11 @@ class PreviewMotionTest(unittest.TestCase):
                           '<item name="android:windowActivityTransitions">true</item>',
                           '<LinearLayout android:animateLayoutChanges="true" />',
                           '<Button android:stateListAnimator="@null" />',
-                          '<selector android:enterFadeDuration="200" />'):
+                          '<selector android:enterFadeDuration="200" />',
+                          '<ViewFlipper android:inAnimation="@android:anim/fade_in" />',
+                          '<item name="android:windowBackground">@android:anim/fade_in</item>'):
             with self.subTest(attribute=attribute):
-                self.assertEqual(["MOTION_ATTRIBUTE"], codes({STYLES: f"<resources>\n{attribute}\n</resources>\n"}))
+                self.assertEqual({"MOTION_ATTRIBUTE"}, set(codes({STYLES: f"<resources>\n{attribute}\n</resources>\n"})))
 
     def test_static_drawables_comments_and_unrelated_window_attributes_pass(self):
         self.assertEqual([], codes({
@@ -114,6 +125,22 @@ class PreviewMotionTest(unittest.TestCase):
         self.assertEqual((1, ""), (status, out))
         self.assertIn(f"MOTION_API {ACTIVITY}:3", err)
         self.assertIn("FAIL: 1 app-owned motion finding(s)", err)
+
+    def test_symlinked_files_and_directories_are_reported_not_skipped(self):
+        directory, root = tree({ACTIVITY: "fun f() = Unit\n"})
+        with directory, tempfile.TemporaryDirectory() as outside:
+            elsewhere = Path(outside)
+            (elsewhere / "drawable").mkdir()
+            (elsewhere / "drawable/spin.xml").write_text("<animated-vector />\n", encoding="utf-8")
+            (elsewhere / "Moving.kt").write_text("val a = ValueAnimator.ofFloat(0f, 1f)\n", encoding="utf-8")
+            resources = root / "preview/src/main/res"
+            resources.mkdir(parents=True)
+            (resources / "drawable").symlink_to(elsewhere / "drawable", target_is_directory=True)
+            (root / "preview/src/main/kotlin/ai/pickyour/android/preview/Moving.kt").symlink_to(elsewhere / "Moving.kt")
+            findings = check.inspect(root).findings
+        self.assertEqual([("SYMLINK_NOT_INSPECTED", "preview/src/main/kotlin/ai/pickyour/android/preview/Moving.kt"),
+                          ("SYMLINK_NOT_INSPECTED", "preview/src/main/res/drawable")],
+                         sorted((finding.code, finding.path) for finding in findings))
 
     def test_missing_or_empty_preview_fails_closed(self):
         with tempfile.TemporaryDirectory() as empty:

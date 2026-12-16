@@ -33,10 +33,10 @@ as everyone else. There is no motion-only meaning to lose.
 | --- | --- |
 | `MOTION_RESOURCE_DIRECTORY` | An `anim*`, `animator*` or `transition*` resource directory. |
 | `MOTION_ELEMENT` | An animated drawable or motion resource element, such as `<animated-vector>` or `<animation-list>`. |
-| `MOTION_ATTRIBUTE` | A motion attribute, such as `android:animateLayoutChanges`, `android:stateListAnimator`, `android:windowAnimationStyle` or any `android:window…Transition`. |
-| `MOTION_API` | An animation or transition API (`ValueAnimator`, `ObjectAnimator`, `View.animate()`, `TransitionManager`, `startAnimation`, `postOnAnimation`, `overridePendingTransition` and similar) or an animated scroll (`smoothScrollTo/By`, `fullScroll`, `pageScroll`, `arrowScroll`). |
-| `ANIMATED_SCROLL_REQUEST` | A `requestRectangleOnScreen` or `requestChildRectangleOnScreen` call whose last argument is not the literal `true`. |
-| `SYMLINK_NOT_INSPECTED` | A symbolic link under the preview source, which the check does not follow. |
+| `MOTION_ATTRIBUTE` | A motion attribute, such as `android:animateLayoutChanges`, `android:stateListAnimator`, `android:windowAnimationStyle`, any `android:window…Transition` or `android:inAnimation`, or a reference to an animation resource, including the framework's (`@android:anim/…`). |
+| `MOTION_API` | An animation or transition API (`ValueAnimator`, `ObjectAnimator`, `animate()`, `TransitionManager`, `startAnimation`, `postOnAnimation`, `overridePendingTransition`, `setCustomAnimations`, `ViewFlipper`/`ViewSwitcher`, `R.anim.…` and similar) or an animated scroll (`smoothScrollTo/By`, `fullScroll`, `pageScroll`, `arrowScroll`, `fling`, `Scroller`, `OverScroller`). |
+| `ANIMATED_SCROLL_REQUEST` | A `requestRectangleOnScreen` or `requestChildRectangleOnScreen` call whose last argument is not `true` (a trailing comma is allowed). |
+| `SYMLINK_NOT_INSPECTED` | A symbolic link to a file or directory under the preview source, which the check does not follow. |
 
 Comments and string contents are ignored, so documentation that names an API
 does not fail. A missing preview tree, or a tree with no source to inspect,
@@ -63,9 +63,18 @@ and a reviewed update to this check and document.
 | Each supported primary journey can be completed with the agreed assistive/input modes without hidden required controls or color-only meaning. | No control or meaning depends on motion today. | The agreed mode list and a journey-by-journey device record. |
 | Automated checks and manual review evidence cover the release layouts, including error/unknown states and comparison content. | Source-level coverage of all preview code and resources. | Manual review evidence and release-layout coverage. |
 
-Platform-owned motion is outside this check: dialog window transitions, the
-framework `ScrollView`'s own keyboard scrolling, ripples and the system back
-animation follow the device setting and need checking on an installed device.
+Platform-owned motion is outside this check and is unverified: dialog window
+transitions, ripples, the system back animation and the framework `ScrollView`'s
+own keyboard scrolling. Whether each one stops when animations are removed needs
+checking on an installed device. In particular, `ScrollView` D-pad and page
+scrolling runs through `OverScroller`, which does not read the animator duration
+scale, so it may still move smoothly with **Remove animations** on.
+
+Existing partial evidence: the installed emulator smoke run
+(`scripts/android_emulator_smoke.py`) already sets the window, transition and
+animator duration scales to 0 before its journeys. That shows the journeys it
+covers complete with animations off; it does not check TalkBack, font scale or
+keyboard scrolling.
 This is a static source check on the synthetic preview only; it makes no
 installed-device, emulator, release or receiving-review claim and does not close
 #106.
