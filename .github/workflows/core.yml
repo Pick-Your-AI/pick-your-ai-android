@@ -522,6 +522,37 @@ jobs:
               raise SystemExit("Private-draft candidate regression did not pass")
           print(f"Verified {len(cases)} typed private-draft candidate cases; no shared Build admission or native claim")
           PYCANDIDATES
+      - name: Require typed analysis recovery Core regressions
+        run: |
+          python - <<'PYANALYSISRECOVERY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          name = "ai.pickyour.core.analysis.AnalysisRecoveryTest"
+          required = {
+              "every typed failure maps to a usable action or a named missing requirement()",
+              "loading always offers a way out instead of an indefinite spinner()",
+              "no draft not started cancelled and succeeded states are distinct()",
+              "retry repeats the exact inputs with a fresh ticket and never newer sources()",
+              "double tap and stale screens start exactly one retry()",
+              "retry is refused where repeating cannot help()",
+              "changed inputs make an old failure screen unable to retry the old inputs()",
+              "cancel from a stale pending screen cannot cancel the newer attempt()",
+              "concurrent retries from one failure start one request()",
+              "recovery exposes no draft or source identities in diagnostics()",
+          }
+          suite = ET.parse(pathlib.Path("core/build/test-results/test") / f"TEST-{name}.xml").getroot()
+          cases = suite.findall("testcase")
+          names = [case.attrib.get("name", "") for case in cases]
+          if suite.attrib.get("name") != name or any(case.attrib.get("classname") != name for case in cases):
+              raise SystemExit("Foreign analysis recovery results")
+          if set(names) != required or len(names) != len(required):
+              raise SystemExit("Missing, unexpected or repeated analysis recovery regression")
+          if int(suite.attrib["tests"]) != len(cases) or any(int(suite.attrib.get(key, "0")) for key in ("failures", "errors", "skipped")):
+              raise SystemExit("Analysis recovery totals contradict passing execution")
+          if any(case.findall("failure") or case.findall("error") or case.findall("skipped") for case in cases):
+              raise SystemExit("Analysis recovery regression did not pass")
+          print(f"Verified {len(cases)} typed analysis recovery cases; JVM only, no screen or device claim")
+          PYANALYSISRECOVERY
       - name: Require environment admission core regressions
         run: |
           python - <<'PYENVIRONMENT'
