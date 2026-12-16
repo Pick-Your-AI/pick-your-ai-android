@@ -9,6 +9,7 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.math.BigInteger
@@ -36,7 +37,7 @@ class FrozenApiBoundaryTest {
         as ObjectNode
 
     @Test fun `frozen OpenAPI bytes are the pinned import and the operation table matches them exactly`() {
-        val source = resource("/contracts/v1/api/openapi.yaml")
+        val source = frozenOpenApi()
         val digest = MessageDigest.getInstance("SHA-256").digest(source).joinToString("") { "%02x".format(it) }
         assertEquals("6a08d7230c23576889167da6cff48d95093da9dc04d4bfa6ece443ff35089a79", digest)
         val declared = frozenOperations(source.toString(Charsets.UTF_8))
@@ -334,6 +335,20 @@ class FrozenApiBoundaryTest {
     }
 
     private companion object {
+        /**
+         * The build's resource copy rules are pinned by the delivery ledger, so read the imported file from the
+         * checkout itself. Gradle runs tests from the core project directory, below the repository root.
+         */
+        fun frozenOpenApi(): ByteArray {
+            var directory: File? = File(System.getProperty("user.dir")).absoluteFile
+            while (directory != null) {
+                val candidate = File(directory, "contracts/v1/api/openapi.yaml")
+                if (candidate.isFile) return candidate.readBytes()
+                directory = directory.parentFile
+            }
+            error("Frozen OpenAPI import not found above the test working directory")
+        }
+
         val exampleNames = mapOf(
             FrozenDocument.BUILD to "build", FrozenDocument.CATALOG to "catalog", FrozenDocument.COST_ESTIMATE to "cost-estimate",
             FrozenDocument.DEPENDENCY_GRAPH to "dependency-graph", FrozenDocument.DEPLOYMENT_MANIFEST to "deployment-manifest",

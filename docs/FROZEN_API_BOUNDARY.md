@@ -74,6 +74,7 @@ closes them, on success or failure.
   and imported as described in [the revision handoff](CONTRACT_REVISION_HANDOFF.md).
 
 No frozen byte, schema, dependency, parser budget or existing reader changes. The
-only edits outside the new files are an internal hook on `FrozenSchemaValidator`
-that compiles the fixed inline schemas and validates an already-parsed tree, and a
-test-resource copy of the frozen OpenAPI file.
+only edit outside the new files is an internal hook on `FrozenSchemaValidator`
+that compiles the fixed inline schemas and validates an already-parsed tree. The
+test reads the frozen OpenAPI file from the checkout, so the build script, whose
+bytes the delivery ledger pins, is unchanged.
