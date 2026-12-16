@@ -914,7 +914,8 @@ class PreviewActivity : Activity() {
             { workloadSection.reviewObjectiveInputs(pendingInputs) },
             { if (baseline != null) componentSection.reviewCurrentChoices(baseline) },
             { if (::planningSection.isInitialized) planningSection.reviewGuidance() },
-            reviewSelection = { id -> if (baseline != null) componentSection.reviewSelection(baseline, id) })
+            reviewSelection = { id -> if (baseline != null) componentSection.reviewSelection(baseline, id) },
+            localCatalog = catalogFixture?.catalog)
     }
 
     private fun invalidateCurrentChecks(reason: PreviewCurrentUnavailable) {

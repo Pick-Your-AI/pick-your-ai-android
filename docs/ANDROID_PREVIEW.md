@@ -34,6 +34,12 @@ existing selection's optional Top K, maximum chunks and reranking choice. Exact
 integers, explicit false and absence remain distinct through managed save and
 private recovery. Saving these planning settings does not run retrieval or reranking.
 
+The [typed agent-framework editor](AGENT_FRAMEWORK_SETTINGS_EDITOR.md) configures
+an existing selection's optional agent count, maximum iterations and timeout in
+milliseconds. Exact integers and absence retain the existing managed-save and
+private-recovery authority. These planning inputs do not start an agent or grant
+tool permissions.
+
 The launcher is the only exported component. The manifest requests no permissions,
 disables backup and cleartext traffic. Catalog and build structural validation run on a worker thread. A destroyed
 Activity discards worker results. An explicit saved-state Bundle carries bounded
