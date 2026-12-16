@@ -72,6 +72,12 @@ class GradleRulesTest(unittest.TestCase):
             "manifestPlaceholders = [apiKey: 'abc']",
             'manifestPlaceholders = ["clientSecret": "abc"]',
             'manifestPlaceholders += mapOf(\n    "host" to "example.invalid",\n    "API_TOKEN" to "abc",\n)',
+            'buildConfigField("String", "OPENAI_KEY", "\\"abc\\"")',
+            'buildConfigField("String", "openaiKey", "\\"abc\\"")',
+            'resValue("string", "openai.key", "abc")',
+            'buildConfigField("String", "GITHUB_TOKENS", "\\"abc\\"")',
+            'resValue("string", "bearer", "abc")',
+            'manifestPlaceholders["ANTHROPIC_KEY"] = "abc"',
         ]
         for source in cases:
             with self.subTest(source=source):
@@ -95,6 +101,11 @@ class GradleRulesTest(unittest.TestCase):
             'resValue("string", "workload_input_tokens_label", "Input")',
             'resValue("integer", "max_token_count", "4096")',
             'resValue("string", "tokenizer_name", "synthetic")',
+            'resValue("string", "keyAlias", "Alias")',
+            'resValue("string", "monkey", "banana")',
+            'buildConfigField("String", "SORT_KEY_ORDER", "\\"asc\\"")',
+            "manifestPlaceholders = [host: 'my-secret-host.invalid']",
+            'manifestPlaceholders = [host: "a", path: "token-free"]',
             'manifestPlaceholders["appHost"] = "my-token-free-host.invalid"',
             'manifestPlaceholders += mapOf("host" to "secret-sounding-value.invalid")',
             'val passwordPolicy = "documented elsewhere"',
@@ -180,6 +191,12 @@ class TreeTest(unittest.TestCase):
                        '<manifest><meta-data android:name="API_KEY" android:value="abc123"/></manifest>')
             self.write(root, "preview/src/test/AndroidManifest.xml",
                        '<manifest><meta-data android:name="API_KEY" android:value="abc123"/></manifest>')
+            self.write(root, "preview/src/androidTestDebug/AndroidManifest.xml",
+                       '<manifest><meta-data android:name="API_KEY" android:value="abc123"/></manifest>')
+            self.write(root, "preview/src/release/AndroidManifest.xml",
+                       '<manifest><meta-data android:name="OPENAI_KEY" android:value="abc123"/></manifest>')
+            self.write(root, "preview/src/staging/AndroidManifest.xml",
+                       '<manifest>\n<meta-data android:name="sentry.bearer" android:value="abc123"/></manifest>')
             self.write(root, "build/outputs/debug.keystore", b"ignored build output")
             code, output = self.run_scan(root)
         self.assertEqual(1, code)
@@ -192,9 +209,12 @@ class TreeTest(unittest.TestCase):
             "preview/build.gradle.kts:1: literal-signing-value",
             "gradle.properties:1: secret-property",
             "preview/src/main/AndroidManifest.xml:1: secret-manifest-meta-data",
+            "preview/src/release/AndroidManifest.xml:1: secret-manifest-meta-data",
+            "preview/src/staging/AndroidManifest.xml:2: secret-manifest-meta-data",
         ]:
             self.assertIn(expected, output)
         self.assertNotIn("preview/src/test/AndroidManifest.xml", output)
+        self.assertNotIn("preview/src/androidTestDebug/AndroidManifest.xml", output)
         self.assertNotIn("build/outputs", output)
         self.assertNotIn("hunter2", output)
         self.assertNotIn("abc123", output)

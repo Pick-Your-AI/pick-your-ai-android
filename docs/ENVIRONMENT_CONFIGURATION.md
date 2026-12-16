@@ -128,10 +128,14 @@ tracked file and fails CI on:
   `local.properties`), or any file that starts with JKS or JCEKS magic bytes;
 - a Gradle script that gives `storePassword`, `keyPassword`, `keyAlias` or `storeFile`
   a quoted literal, or uses `android.injected.signing.*`;
-- a `buildConfigField`, `resValue`, `manifestPlaceholders` key or main-manifest
-  `<meta-data>` name that looks like a secret (secret, token, password, credential,
-  private key, API, access or auth key, client secret, signing), because those values
-  are compiled into every APK;
+- a `buildConfigField`, `resValue`, `manifestPlaceholders` key or `<meta-data>` name
+  that looks like a secret (secret, bearer, token, password, credential, private key,
+  API, access or auth key, any name ending in a `key` word such as `OPENAI_KEY` or
+  `openaiKey`, client secret, signing), because those values are compiled into every
+  APK. Manifests of every shipped source set are checked (`src/main`, `src/release`,
+  `src/staging`, flavors), not only `src/main`; only `test*` and `androidTest*` sets
+  are skipped. Model "tokens" as product words (`token_count`, `tokens_label`,
+  `tokenizer`) are allowed;
 - a tracked `.properties` key that looks like a secret or a signing setting.
 
 A future signing config reads its values from the CI environment or an untracked file

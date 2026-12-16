@@ -20,12 +20,16 @@ environments arrive, by rejecting:
 - secret-build-config: a `buildConfigField`, `resValue` or `manifestPlaceholders` entry
   whose name looks like a secret (secret, token, password, passphrase, credential,
   private key, API/access/auth key, client secret, signing). Anything placed there is
-  compiled into every APK and readable by anyone who has the file. Model "tokens"
-  (counts, limits, budgets) are ordinary product words and are not treated as secrets.
+  compiled into every APK and readable by anyone who has the file. Names ending in a
+  `key` word (`OPENAI_KEY`, `openai.key`, `openaiKey`) and `bearer` count too. Model
+  "tokens" as product words (`token_count`, `max_token_limit`, `tokens_label`,
+  `tokenizer`) are not treated as secrets.
 - secret-property: a tracked `.properties` file with a key that looks like a secret or
   a signing setting (store file/password, key alias/password).
-- secret-manifest-meta-data: a `<meta-data>` in a main AndroidManifest.xml whose name
-  looks like a secret. Values there ship in the APK as well.
+- secret-manifest-meta-data: a `<meta-data>` whose name looks like a secret in the
+  AndroidManifest.xml of any shipped source set (`src/main`, `src/release`,
+  `src/staging`, a flavor ...; every set except `test*` and `androidTest*`). Those
+  manifests merge into the APK, so their values ship as well.
 
 Comments are removed before matching, so prose and commented-out examples are allowed.
 Findings name only the file, line and rule; no matched text or value is ever echoed.
@@ -51,9 +55,12 @@ KEYSTORE_MAGIC = (b"\xfe\xed\xfe\xed", b"\xce\xce\xce\xce")
 SKIPPED_DIRECTORIES = {".git", ".gradle", "build", ".idea", "__pycache__", ".kotlin"}
 
 SECRET_NAME = re.compile(
-    r"secret|token(?!s|iz|_?(?:count|limit|budget))|passw(?:or)?d|passphrase|credential|private[_.\-]?key|"
-    r"api[_.\-]?key|access[_.\-]?key|auth[_.\-]?key|signing",
+    r"secret|bearer|tokens?(?![a-z]|[_.\-]?(?:count|limit|budget|label))|passw(?:or)?d|passphrase|"
+    r"credential|private[_.\-]?key|api[_.\-]?key|access[_.\-]?key|auth[_.\-]?key|signing|"
+    r"(?:^|[_.\-])key$|(?-i:[a-z0-9]Key$)",
     re.IGNORECASE)
+# Every source set except test sources merges its manifest into an APK.
+SHIPPED_MANIFEST = re.compile(r"(?:^|/)src/(?!test|androidTest)[^/]+/AndroidManifest\.xml$")
 SIGNING_PROPERTY_NAME = re.compile(
     r"store[_.\-]?(?:file|password)|key[_.\-]?(?:alias|password)", re.IGNORECASE)
 
@@ -69,14 +76,15 @@ BUILD_CONFIG_ENTRY = re.compile(
 PLACEHOLDERS = re.compile(r"\bmanifestPlaceholders\b")
 # Map keys only, never values: ["NAME"], "NAME" to v, put("NAME", v), Groovy [NAME: v] / ["NAME": v].
 PLACEHOLDER_KEY = re.compile(
-    rf"{QUOTE}([^\"'\n]*){QUOTE}\s*(?:\]|\bto\b|:)|\bput\s*\(\s*{QUOTE}([^\"'\n]*){QUOTE}|"
+    rf"\[\s*{QUOTE}([^\"'\n]*){QUOTE}\s*\]|{QUOTE}([^\"'\n]*){QUOTE}\s*(?:\bto\b|:)|"
+    rf"\bput\s*\(\s*{QUOTE}([^\"'\n]*){QUOTE}|"
     r"[\[,]\s*([A-Za-z_][\w.\-]*)\s*:")
 META_DATA = re.compile(r"<meta-data\b[^>]*?\bandroid:name\s*=\s*[\"']([^\"']*)[\"']", re.DOTALL)
 
 
-def strip_comments(text: str, hash_comments: bool = False) -> str:
-    """Blank `//` and nested `/* */` comments (and `#` comments if asked), keeping
-    strings, offsets and newlines, so a quoted `//` stays code."""
+def strip_comments(text: str) -> str:
+    """Blank `//` and nested `/* */` comments, keeping strings, offsets and newlines,
+    so a quoted `//` stays code."""
     n = len(text)
     out: list[str] = []
     i = 0
@@ -85,7 +93,7 @@ def strip_comments(text: str, hash_comments: bool = False) -> str:
         out.append("".join("\n" if ch == "\n" else " " for ch in segment))
 
     while i < n:
-        if text.startswith("//", i) or (hash_comments and text[i] == "#"):
+        if text.startswith("//", i):
             end = text.find("\n", i)
             end = n if end < 0 else end
             blank(text[i:end])
@@ -225,7 +233,7 @@ def scan(root: Path) -> tuple[int, list[str]]:
             scanner = scan_gradle
         elif name.endswith(".properties"):
             scanner = scan_properties
-        elif name == "AndroidManifest.xml" and "/src/main/" in f"/{relative}":
+        elif SHIPPED_MANIFEST.search(relative):
             scanner = scan_manifest
         else:
             continue
