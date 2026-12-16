@@ -42,17 +42,23 @@ class SyntheticDeliveryReplayTest {
         pricebook = SyntheticScenarioAsset.PRICEBOOK.sha256,
     )
 
-    private fun isSynthetic(identity: AnalysisIdentity) =
-        identity.draftId.startsWith("synthetic/android-preview-scenarios-1/")
-
     private data class Delivery(val slot: SyntheticAttemptSlot, val atMillis: Long, val accepted: Boolean)
+
+    /** A coordinator snapshot and the attempt that, by the script, should own it. */
+    private data class Recorded(
+        val state: AnalysisState<SyntheticScenarioReception.Accepted>,
+        val owner: SyntheticAttemptSlot,
+    )
 
     /** Test-only virtual-time player. It stops at RequireExplicitRetry until [explicitRetry] is called. */
     private inner class Player(script: SyntheticDeliveryScript, private val selected: SyntheticScenarioId) {
         val coordinator = AnalysisCoordinator<SyntheticScenarioReception.Accepted>()
         val tickets = EnumMap<SyntheticAttemptSlot, AnalysisTicket>(SyntheticAttemptSlot::class.java)
         val deliveries = mutableListOf<Delivery>()
-        val states = mutableListOf<AnalysisState<SyntheticScenarioReception.Accepted>>()
+        val states = mutableListOf<Recorded>()
+        /** The sample each started slot asked for, to compare with the ticket the coordinator reports. */
+        val startedSample = EnumMap<SyntheticAttemptSlot, SyntheticScenarioId>(SyntheticAttemptSlot::class.java)
+        private var owner: SyntheticAttemptSlot? = null
         var virtualMillis = 0L
             private set
         var waitingForExplicitRetry = false
@@ -69,7 +75,9 @@ class SyntheticDeliveryReplayTest {
             while (!waitingForExplicitRetry && remaining.isNotEmpty()) {
                 when (val step = remaining.removeFirst()) {
                     is SyntheticDeliveryStep.Start -> {
+                        startedSample[step.slot] = target(step.target)
                         tickets[step.slot] = coordinator.start(identity(sample(target(step.target))))
+                        owner = step.slot
                     }
                     is SyntheticDeliveryStep.AdvanceVirtualTime -> {
                         val cancelAt = cancelSelectedAtMillis
@@ -88,10 +96,11 @@ class SyntheticDeliveryReplayTest {
                                 coordinator.fail(ticket, AnalysisFailure.SERVICE_UNAVAILABLE)
                         }
                         deliveries += Delivery(step.slot, virtualMillis, accepted)
+                        if (accepted) owner = step.slot
                     }
                     SyntheticDeliveryStep.RequireExplicitRetry -> waitingForExplicitRetry = true
                 }
-                states += coordinator.snapshot()
+                states += Recorded(coordinator.snapshot(), checkNotNull(owner))
             }
             return this
         }
@@ -131,7 +140,7 @@ class SyntheticDeliveryReplayTest {
     @Test fun delayedScriptStaysPendingUntilVirtualTimeAdvancesWithoutAnyWait() {
         val player = Player(SyntheticDeliveryScript.DELAYED, SyntheticScenarioId.UNKNOWN_EVIDENCE).play()
         assertEquals(listOf(AnalysisState.Pending::class, AnalysisState.Pending::class, AnalysisState.Succeeded::class),
-            player.states.map { it::class })
+            player.states.map { it.state::class })
         assertEquals(listOf(Delivery(SyntheticAttemptSlot.SELECTED, 750, true)), player.deliveries)
         assertEquals(750, player.virtualMillis)
         // The other scripts never advance the virtual clock.
@@ -147,7 +156,7 @@ class SyntheticDeliveryReplayTest {
         failed as AnalysisState.Failed
         assertEquals(AnalysisFailure.SERVICE_UNAVAILABLE, failed.failure)
         assertSame(player.tickets.getValue(SyntheticAttemptSlot.SELECTED), failed.ticket)
-        assertTrue(isSynthetic(failed.ticket.identity))
+        assertEquals(identity(sample(SyntheticScenarioId.FAILED_RULE)), failed.ticket.identity)
         // Nothing starts again until the explicit action: no retry ticket exists yet.
         assertFalse(player.tickets.containsKey(SyntheticAttemptSlot.RETRY))
         assertSame(failed, player.coordinator.snapshot())
@@ -166,6 +175,11 @@ class SyntheticDeliveryReplayTest {
         assertFalse(player.coordinator.fail(first, AnalysisFailure.SERVICE_UNAVAILABLE))
         assertSame(succeeded, player.coordinator.snapshot())
         assertSame(retry, succeeded.ticket)
+        // Probe while a newer attempt with the same identity is pending, so only the ticket check can refuse.
+        val probe = player.coordinator.start(first.identity)
+        assertFalse(player.coordinator.succeed(first, sample(SyntheticScenarioId.FAILED_RULE)))
+        assertFalse(player.coordinator.fail(first, AnalysisFailure.SERVICE_UNAVAILABLE))
+        assertSame(probe, (player.coordinator.snapshot() as AnalysisState.Pending).ticket)
     }
 
     @Test fun newerFirstRejectsTheOlderSuccessAndKeepsTheSelectedResultVisible() {
@@ -176,10 +190,12 @@ class SyntheticDeliveryReplayTest {
             val visible = player.coordinator.snapshot() as AnalysisState.Succeeded
             assertSame(player.tickets.getValue(SyntheticAttemptSlot.SELECTED), visible.ticket)
             assertEquals(selected, visible.report.identity.scenario)
-            // Matching identity alone cannot let the older attempt complete, even for the core sample.
-            assertFalse(player.coordinator.succeed(player.tickets.getValue(SyntheticAttemptSlot.OLDER),
-                sample(SyntheticScenarioId.CORE_BUILD)))
-            assertSame(visible, player.coordinator.snapshot())
+            // Probe while a newer attempt with the older attempt's own identity is pending: matching identity
+            // alone cannot let the older ticket complete, so only the ticket check can refuse it.
+            val older = player.tickets.getValue(SyntheticAttemptSlot.OLDER)
+            val probe = player.coordinator.start(older.identity)
+            assertFalse(player.coordinator.succeed(older, sample(SyntheticScenarioId.CORE_BUILD)))
+            assertSame(probe, (player.coordinator.snapshot() as AnalysisState.Pending).ticket)
         }
     }
 
@@ -191,31 +207,43 @@ class SyntheticDeliveryReplayTest {
         assertTrue(visible is AnalysisState.Cancelled)
         visible as AnalysisState.Cancelled
         assertSame(player.tickets.getValue(SyntheticAttemptSlot.SELECTED), visible.ticket)
-        assertTrue(isSynthetic(visible.ticket.identity))
+        assertEquals(identity(sample(SyntheticScenarioId.PARTIAL_QUOTE)), visible.ticket.identity)
         // A later cancellation or failure of the same retired ticket changes nothing.
         assertFalse(player.coordinator.cancel(visible.ticket))
         assertFalse(player.coordinator.fail(visible.ticket, AnalysisFailure.SERVICE_UNAVAILABLE))
         assertSame(visible, player.coordinator.snapshot())
+        // Even with a newer attempt of the same identity pending, the cancelled ticket cannot complete.
+        val probe = player.coordinator.start(visible.ticket.identity)
+        assertFalse(player.coordinator.succeed(visible.ticket, sample(SyntheticScenarioId.PARTIAL_QUOTE)))
+        assertSame(probe, (player.coordinator.snapshot() as AnalysisState.Pending).ticket)
     }
 
     @Test fun everyRecordedStateKeepsTheSyntheticFixtureIdentity() {
-        for (script in SyntheticDeliveryScript.entries) for (selected in SyntheticScenarioId.entries) {
-            val player = play(script, selected)
-            assertTrue(player.states.isNotEmpty())
-            for (state in player.states) {
+        val seen = mutableSetOf<kotlin.reflect.KClass<*>>()
+        for (selected in SyntheticScenarioId.entries) {
+            val players = SyntheticDeliveryScript.entries.map { play(it, selected) } +
+                Player(SyntheticDeliveryScript.DELAYED, selected).play(cancelSelectedAtMillis = 300)
+            for (player in players) for ((state, owner) in player.states) {
+                seen += state::class
                 val ticket = when (state) {
                     is AnalysisState.Pending -> state.ticket
                     is AnalysisState.Succeeded -> state.ticket.also {
-                        assertEquals("synthetic", state.report.identity.classification)
-                        assertEquals("android-preview-scenarios-1", state.report.identity.fixtureSet)
-                        assertEquals("1.0.0", state.report.identity.schemaVersion)
+                        assertEquals(player.startedSample.getValue(owner), state.report.identity.scenario)
+                        assertEquals("${state.report.identity.classification}/${state.report.identity.descriptor}",
+                            it.identity.draftId)
                     }
                     is AnalysisState.Failed -> state.ticket
                     is AnalysisState.Cancelled -> state.ticket
                     is AnalysisState.Idle -> throw AssertionError("A started script never returns to idle")
                 }
-                assertTrue("${script.wireName}/${selected.wireName}", isSynthetic(ticket.identity))
+                // The coordinator must report the attempt the script expects, carrying that sample's synthetic identity.
+                assertSame(player.tickets.getValue(owner), ticket)
+                val expected = identity(sample(player.startedSample.getValue(owner)))
+                assertEquals(expected, ticket.identity)
+                assertTrue(ticket.identity.draftId.startsWith("synthetic/android-preview-scenarios-1/"))
             }
         }
+        assertEquals(setOf(AnalysisState.Pending::class, AnalysisState.Succeeded::class,
+            AnalysisState.Failed::class, AnalysisState.Cancelled::class), seen)
     }
 }

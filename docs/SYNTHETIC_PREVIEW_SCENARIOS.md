@@ -105,10 +105,10 @@ adapter, worker or screen. Each attempt's identity is built only from the
 | --- | --- |
 | All 20 script/sample pairs | The visible result is the selected sample, with `synthetic`, fixture set, schema version and descriptor retained, and is owned by the last started attempt. |
 | Delayed | Pending after start and after the first virtual advance; success is accepted at virtual 750 ms. The other scripts never advance the clock. |
-| Failure then explicit retry | Simulated unavailability is the typed `SERVICE_UNAVAILABLE` failure. Play stops at the explicit retry marker with no new attempt; the retry gets a fresh, higher ticket, and the failed ticket can no longer complete or replace the retried result. |
-| Newer first | For all five samples the selected success is accepted and the older success is rejected, even when both attempts carry the same core-sample identity. |
-| Cancellation | Cancelling the selected attempt at virtual 300 ms rejects its late delivery, and the cancelled state stays visible. |
-| Every recorded state | Pending, succeeded, failed and cancelled states all keep the synthetic fixture identity. |
+| Failure then explicit retry | Simulated unavailability is the typed `SERVICE_UNAVAILABLE` failure. Play stops at the explicit retry marker with no new attempt; the retry gets a fresh, higher ticket, and the failed ticket can no longer complete or replace the retried result, including while a newer attempt with the same identity is pending. |
+| Newer first | For all five samples the selected success is accepted and the older success is rejected. With a newer attempt of the same identity pending, the older ticket still cannot complete, so the ticket check, not only the settled state, refuses it. |
+| Cancellation | Cancelling the selected attempt during the 750 ms virtual delay rejects its late delivery, the cancelled state stays visible, and the cancelled ticket cannot complete a newer pending attempt with the same identity. |
+| Every recorded state | Across all scripts, plus a cancelled delayed run, for every sample: pending, succeeded, failed and cancelled states are each observed, and each state's ticket is the attempt the script expects, with that sample's synthetic identity. |
 
 The unsigned-preview job requires these six named cases to execute and pass.
 They show what the existing coordinator accepts and rejects for these scripts.
