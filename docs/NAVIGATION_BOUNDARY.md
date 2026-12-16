@@ -156,3 +156,40 @@ Run `./gradlew --no-daemon :core:check :core:assemble` and the checks in
 App Links completion. Canonical acceptance records remain in `pickyour.ai` at
 `docs/delivery/android/work-packages/14.05.md`, `07.03.md` and `11.06.md`;
 parent coordination should transfer this partial evidence without closing issues.
+
+## Only the reviewed adapters leave the app (#89, partial)
+
+`scripts/check_outgoing_navigation.py` keeps the three explicit, one-use exits above the
+only ways the app hands work to another app. It runs through
+`scripts/tests/test_android_outgoing_navigation.py` in the existing `test_android*.py`
+CI step.
+
+| Rule | Rejected in `core/src/main` and `preview/src/main` |
+| --- | --- |
+| `webview` | Any `android.webkit` or `androidx.webkit` type, a JavaScript bridge, `evaluateJavascript`, `loadUrl` or enabling JavaScript |
+| `custom-tab` | Custom Tabs, Trusted Web Activities and `launchUrl` |
+| `broadcast` | Sending or registering for a broadcast, a `BroadcastReceiver`, `LocalBroadcastManager` |
+| `pending-intent` | `PendingIntent` and `PendingIntentCompat` |
+| `intent-from-text` | `Intent.parseUri`, `Intent.getIntent` and the intent URI schemes |
+| `uri-from-text` | `Uri.parse`, `Uri.fromParts`, `Uri.Builder`, `toUri` and `buildUpon`, except `Uri.parse(<candidate>.link.uri.toString())` in a browser adapter |
+| `component-launch` | Starting an activity or service, binding a service, an activity-result launcher or a chooser, outside the three adapters |
+| `outbound-payload` | In an adapter, anything beyond its reviewed Intent: extras, package, component, class name, selector, ClipData, flags, data, URI grants or another send action |
+| `adapter-contract` | `LocalHelp` or `CatalogSourceNavigation` without `ExternalLinkPolicy`, `LinkDecision.Candidate` and a `CATEGORY_BROWSABLE` for each `ACTION_VIEW`; `LocalDiagnostics` without `ACTION_SEND` of `text/plain` with `EXTRA_TEXT`, or with any `ACTION_VIEW` |
+| `missing-adapter` | A listed adapter file that no longer exists, so the list cannot outlive the code it allows |
+
+The browser adapters are `LocalHelp` and `CatalogSourceNavigation`; the text-only
+share adapter is `LocalDiagnostics`. Moving or adding an exit means changing the guard's
+list in review, with its own tests. Comments and string literals are ignored, but code
+inside a `${...}` template is checked. Findings name only the file, line and rule. An
+empty tree, a missing configured root, another source set with code, or an unreadable
+file fails closed; test source sets are skipped. The tests run every rule against
+fixture trees that carry copies of the real adapters, and tamper with those copies to
+prove each adapter rule.
+
+This is a source check. It does not inspect third-party libraries, reflection, a
+release build or a device. The packaged manifest's components and filters stay with
+[PACKAGED_PREVIEW_POLICY.md](PACKAGED_PREVIEW_POLICY.md). It cannot prove that the value
+passed to the allowed `Uri.parse` came from the policy rather than another object of
+the same shape; the paused-looper Activity cases above cover the actual dispatch.
+Installed browser and handler behavior, verified App Links and #89's release-build
+inspection and receiving review stay open.

@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Keep outgoing links and intents inside the reviewed adapters (part of #89).
+
+The preview hands work to another app in exactly three places, each behind an explicit,
+one-use user action (docs/NAVIGATION_BOUNDARY.md, docs/LOCAL_DIAGNOSTICS.md):
+
+- `LocalHelp` and `CatalogSourceNavigation` open a confirmed HTTPS link that
+  `ExternalLinkPolicy` admitted, as a fresh `ACTION_VIEW` Intent with
+  `CATEGORY_BROWSABLE` and nothing else: no extras, ClipData, selector, package,
+  component, flags or URI grant.
+- `LocalDiagnostics` offers the reviewed plain-text report through the system chooser,
+  as an `ACTION_SEND` of `text/plain` with only `EXTRA_TEXT`.
+
+The app ships no WebView, Custom Tab, broadcast or PendingIntent. One extra
+`startActivity` elsewhere, an `Intent` parsed from text, a `Uri.parse` of an unchecked
+string or a WebView with a JavaScript bridge would open a path for a hostile URL or a
+private value to leave the app, and every happy-path test would still pass. This guard
+keeps the three adapters the only exits:
+
+- Everywhere in `core/src/main` and `preview/src/main` (Kotlin, Java, `.kts`): no
+  WebView or JavaScript bridge (`webview`), no Custom Tab or Trusted Web Activity
+  (`custom-tab`), no broadcast send or receiver (`broadcast`), no PendingIntent
+  (`pending-intent`), no Intent parsed from a string (`intent-from-text`), and no
+  Android `Uri` built from text (`uri-from-text`). The one allowed `Uri` form is
+  `Uri.parse(<candidate>.link.uri.toString())` inside a browser adapter, the
+  admitted `ExternalLinkPolicy` link.
+- Outside the three adapters: no activity, service or chooser launch
+  (`component-launch`).
+- Inside the adapters: no payload beyond the reviewed one (`outbound-payload`), and
+  each adapter keeps its contract (`adapter-contract`): a browser adapter names
+  `ExternalLinkPolicy`, `LinkDecision.Candidate` and `CATEGORY_BROWSABLE` for each
+  `ACTION_VIEW`; the diagnostics adapter sends `ACTION_SEND` of `text/plain` with
+  `EXTRA_TEXT` and never `ACTION_VIEW`. A listed adapter that no longer exists fails
+  (`missing-adapter`), so the list cannot outlive its files.
+
+Comments and string literals are removed before matching (the shared stripper in
+`check_network_boundary.py`); code inside a `${...}` template is still checked.
+Findings name only the file, line and rule, never source text. An empty tree, a missing
+configured root, another source set with code, or an unreadable file fails closed. Test
+source sets are not shipped and are skipped.
+
+This is a source check. It does not inspect third-party libraries, reflection, the
+packaged manifest (`check_preview_policy.py` holds that to an exact allowlist), a
+release build or a device, and it cannot prove that a variable passed to `Uri.parse`
+came from the policy rather than from another object with the same shape. The
+paused-looper Activity tests cover the adapters' actual dispatch.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _sibling(name: str):
+    """Load a sibling script by its own path, so `python -I` (no script dir on sys.path) works."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().with_name(f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The same comment/string stripper, source roots and unscanned-module check as the
+# network boundary and certificate guards, so the guards agree on what is shipped code.
+_boundary = _sibling("check_network_boundary")
+SOURCE_ROOTS = _boundary.SOURCE_ROOTS
+root_problems = _boundary.root_problems
+source_files = _boundary.source_files
+strip_code = _boundary.strip_code
+
+PREVIEW = "preview/src/main/kotlin/ai/pickyour/android/preview"
+BROWSER_ADAPTERS = (f"{PREVIEW}/LocalHelp.kt", f"{PREVIEW}/CatalogSourceNavigation.kt")
+SHARE_ADAPTERS = (f"{PREVIEW}/LocalDiagnostics.kt",)
+ADAPTERS = BROWSER_ADAPTERS + SHARE_ADAPTERS
+
+RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("webview", re.compile(
+        r"\bandroid\s*\.\s*webkit\b|\bandroidx\s*\.\s*webkit\b|"
+        r"\bWeb(?:View(?:Client|Compat|Feature|AssetLoader)?|ChromeClient|Settings(?:Compat)?|"
+        r"MessagePort|ResourceRequest)\b|"
+        r"\baddJavascriptInterface\b|\bevaluateJavascript\b|\bloadDataWithBaseURL\b|"
+        r"\b(?:set)?[jJ]avaScriptEnabled\b|\bloadUrl\b")),
+    ("custom-tab", re.compile(
+        r"\bandroidx\s*\.\s*browser\b|\bCustomTabs\w*\b|\bTrustedWebActivity\w*\b|\blaunchUrl\b")),
+    ("broadcast", re.compile(
+        r"\b(?:un)?registerReceiver\b|"
+        r"\bsend(?:Ordered|Sticky)?Broadcast(?:AsUser|WithMultiplePermissions|Sync)?\b|"
+        r"\bBroadcastReceiver\b|\bLocalBroadcastManager\b")),
+    ("pending-intent", re.compile(r"\bPendingIntent(?:Compat)?\b")),
+    ("intent-from-text", re.compile(
+        r"\bIntent\s*\.\s*(?:parseUri|getIntent(?:Old)?)\b|\bIntent\s*::\s*parseUri\b|"
+        r"\bURI_(?:INTENT|ANDROID_APP)_SCHEME\b")),
+    ("uri-from-text", re.compile(
+        r"\bUri\s*(?:\.\s*(?:parse|fromParts|Builder)|::\s*(?:parse|fromParts))\b|"
+        r"(?:\.|::)\s*toUri\b|\bbuildUpon\b")),
+)
+
+LAUNCH = re.compile(
+    r"\bstart(?:Activity|Activities|ActivityForResult|ActivityIfNeeded|"
+    r"IntentSender(?:ForResult)?|Service|ForegroundService)\b|\bbindService\b|"
+    r"\bregisterForActivityResult\b|\bActivityResultContracts?\b|\bcreateChooser\b")
+
+# Anything an adapter could add to an outgoing Intent beyond its reviewed payload. A bare
+# `data =`/`type =` inside `apply { }` counts too; local `val`/`var` declarations do not.
+PAYLOAD = re.compile(
+    r"\bputExtras?\b|\bputParcelableArrayListExtra\b|\bputStringArrayListExtra\b|"
+    r"\bset(?:Package|Component|ClassName|Selector|ClipData|Flags|Data|DataAndType|"
+    r"DataAndNormalize|TypeAndNormalize|Type|Identifier)\s*\(|\baddFlags\b|"
+    r"(?:\.\s*|(?<![\w.])(?<!val )(?<!var ))"
+    r"(?:`package`|component|selector|clipData|flags|data|type|identifier)\s*=(?!=)|"
+    r"\bFLAG_GRANT_\w+|\bgrantUriPermission\b|\bClipData\b|\bEXTRA_(?!TEXT\b)\w+|"
+    r"\bACTION_(?:SEND(?:TO|_MULTIPLE)?|EDIT|INSERT|DIAL|CALL|WEB_SEARCH)\b")
+
+# The admitted link, as both browser adapters write it.
+ADMITTED_URI = re.compile(
+    r"\bUri\s*\.\s*parse\s*\(\s*[A-Za-z_]\w*\s*\.\s*link\s*\.\s*uri\s*\.\s*toString\s*\(\s*\)\s*\)")
+# The diagnostics adapter's reviewed payload: one plain-text type and the report text.
+SHARE_PAYLOAD = re.compile(
+    r"(?<![\w.])(?<!val )(?<!var )type\s*=(?!=)|\bputExtra\s*\(\s*Intent\s*\.\s*EXTRA_TEXT\s*,|"
+    r"\bACTION_SEND\b")
+VIEW = re.compile(r"\bIntent\s*\.\s*ACTION_VIEW\b")
+BROWSABLE = re.compile(r"\bIntent\s*\.\s*CATEGORY_BROWSABLE\b")
+
+
+def blank(text: str, pattern: re.Pattern[str]) -> str:
+    """Replace each match with spaces, keeping offsets and newlines."""
+    return pattern.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def line_of(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+
+def first_line(text: str, pattern: re.Pattern[str]) -> int:
+    match = pattern.search(text)
+    return line_of(text, match.start()) if match else 1
+
+
+def line_findings(text: str, rules: tuple[tuple[str, re.Pattern[str]], ...]) -> list[tuple[int, str]]:
+    findings: list[tuple[int, str]] = []
+    for number, line in enumerate(text.split("\n"), start=1):
+        for rule, pattern in rules:
+            if pattern.search(line):
+                findings.append((number, rule))
+    return findings
+
+
+def adapter_contract(relative: str, code: str, raw: str) -> list[int]:
+    """Lines where an adapter breaks its reviewed shape (empty when it holds)."""
+    if relative in BROWSER_ADAPTERS:
+        views = len(VIEW.findall(code))
+        broken = (views == 0 or len(BROWSABLE.findall(code)) < views or
+                  not re.search(r"\bExternalLinkPolicy\b", code) or
+                  not re.search(r"\bLinkDecision\s*\.\s*Candidate\b", code))
+        return [first_line(code, VIEW)] if broken else []
+    problems: list[int] = []
+    if VIEW.search(code):
+        problems.append(first_line(code, VIEW))
+    types = re.findall(r"(?<![\w.])(?<!val )(?<!var )type\s*=(?!=)\s*\"([^\"\n]*)\"", raw)
+    if (not re.search(r"\bIntent\s*\.\s*ACTION_SEND\b", code) or
+            not re.search(r"\bIntent\s*\.\s*EXTRA_TEXT\b", code) or types != ["text/plain"]):
+        problems.append(first_line(code, re.compile(r"\bACTION_SEND\b")))
+    return problems
+
+
+def scan_source(relative: str, raw: str) -> list[tuple[int, str]]:
+    code = strip_code(raw)
+    findings: list[tuple[int, str]] = []
+    if relative in BROWSER_ADAPTERS:
+        findings.extend(line_findings(blank(code, ADMITTED_URI), RULES))
+        findings.extend(line_findings(code, (("outbound-payload", PAYLOAD),)))
+    elif relative in SHARE_ADAPTERS:
+        findings.extend(line_findings(code, RULES))
+        findings.extend(line_findings(blank(code, SHARE_PAYLOAD), (("outbound-payload", PAYLOAD),)))
+    else:
+        findings.extend(line_findings(code, RULES + (("component-launch", LAUNCH),)))
+    if relative in ADAPTERS:
+        findings.extend((number, "adapter-contract") for number in adapter_contract(relative, code, raw))
+    # dict.fromkeys keeps order and drops repeats of one finding on one line.
+    return sorted(dict.fromkeys(findings))
+
+
+def scan(root: Path) -> tuple[int, list[str]]:
+    """Return (sources checked, findings)."""
+    problems: list[str] = root_problems(root)
+    problems.extend(f"{relative}: missing-adapter" for relative in ADAPTERS
+                    if not (root / relative).is_file())
+    sources = source_files(root)
+    for path in sources:
+        relative = path.relative_to(root).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            problems.append(f"{relative}: unreadable-source")
+            continue
+        problems.extend(f"{relative}:{number}: {rule}" for number, rule in scan_source(relative, text))
+    return len(sources), problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, default=ROOT)
+    args = parser.parse_args(argv)
+    sources, problems = scan(args.root.resolve())
+    if sources == 0 and not problems:
+        print("outgoing navigation: no Core or Preview main sources found", file=sys.stderr)
+        return 1
+    if problems:
+        print(f"outgoing navigation: {len(problems)} finding(s) in {sources} sources", file=sys.stderr)
+        for problem in problems:
+            print(f"  {problem}", file=sys.stderr)
+        return 1
+    print(f"outgoing navigation: {sources} Core and Preview main sources leave the app only "
+          f"through {len(ADAPTERS)} reviewed adapters; no WebView, Custom Tab, broadcast or "
+          "PendingIntent")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
