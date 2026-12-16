@@ -138,7 +138,7 @@ internal class CurrentDraftCheckSection(
             is PreviewCurrentDraftState.Withheld -> state.request.recheck
             is PreviewCurrentDraftState.Unavailable -> state.recheck
         }
-        status.text = when (state) {
+        val nextStatus = when (state) {
             is PreviewCurrentDraftState.Rechecking -> activity.getString(R.string.current_check_rechecking, state.request.binding.sourceRevision.toString())
             is PreviewCurrentDraftState.Current -> {
                 val findings = state.outcome.findings
@@ -170,7 +170,12 @@ internal class CurrentDraftCheckSection(
         val usable = source?.let(::active) == true
         retry.isEnabled = usable && state !is PreviewCurrentDraftState.Rechecking
         inspect.isEnabled = usable && state is PreviewCurrentDraftState.Current
-        statusChanged(status.text.toString())
+        // Both this status and the summary's copy are polite live regions. Typing re-renders the same
+        // pending state on every keystroke, so identical words are not re-sent to either of them.
+        if (status.text.toString() != nextStatus) {
+            status.text = nextStatus
+            statusChanged(nextStatus)
+        }
         reportFindings(state)
     }
 
