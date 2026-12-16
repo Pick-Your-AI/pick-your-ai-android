@@ -126,7 +126,10 @@ unknown and skipped are not passes and that the counts are not a readiness or
 compatibility verdict. The check section reports a summary only when the completed
 outcome's binding names that record's revision and hash. Rechecking, withheld,
 unavailable, pending-edit, background and replaced states hide the counts and remove
-the action; they never show a previous revision's counts.
+the action; they never show a previous revision's counts. Because the counts appear
+and disappear as checks complete, the activity keeps the scroll position steady when
+the summary changes height while it is wholly above the visible area, so a restored
+or scrolled catalog row stays where the user left it.
 
 The summary can then offer one finding-directed action. It chooses a **failed**
 observation whose affected selection is recorded in that same revision, ranked by

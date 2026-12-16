@@ -485,6 +485,14 @@ class PreviewActivity : Activity() {
                 insets
             }
         }
+        // The summary's finding counts arrive after the saved draft's check completes. When the summary is
+        // wholly above the visible area, keep whatever the user is looking at (such as a restored catalog row)
+        // in place instead of letting that late height change push it down or pull it up.
+        draftSummary.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val delta = (bottom - top) - (oldBottom - oldTop)
+            if (delta != 0 && oldBottom > oldTop && content.top + oldBottom <= viewport.scrollY + viewport.paddingTop)
+                viewport.scrollBy(0, delta)
+        }
         setContentView(viewport)
         viewport.requestApplyInsets()
         updateEditingEnabled()
