@@ -23,6 +23,7 @@ fun interface AnalysisSource<R> {
  * - Results return through [delivery] and change state only while their opaque ticket is still
  *   current, so superseded, cancelled or closed work cannot overwrite the visible state.
  * - A newer request cancels the older attempt's [AnalysisCancellation], so transports can abort.
+ *   Its hooks run on the delivery context, so they must not block.
  * - [observer] receives a coordinator snapshot on the delivery context after every accepted
  *   transition and never after [close].
  *

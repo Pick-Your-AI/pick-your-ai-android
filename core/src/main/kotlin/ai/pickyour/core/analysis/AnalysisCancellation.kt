@@ -9,6 +9,10 @@ class AnalysisCancelledException : CancellationException("Analysis cancelled")
  * Cooperative cancellation handed to an adapter for one attempt. Adapters poll [isCancelled] or
  * register [onCancel] to close a stream or abort a transport call. Cancelling only signals; the
  * coordinator separately refuses any late result from the cancelled attempt.
+ *
+ * Hooks run synchronously on the thread that cancels. For [AnalysisDispatcher] that is the
+ * delivery (UI) context, so a hook must be quick and non-blocking: set a flag or call a
+ * non-blocking abort, and leave any blocking close to the worker.
  */
 class AnalysisCancellation {
     private val listeners = ArrayList<() -> Unit>()

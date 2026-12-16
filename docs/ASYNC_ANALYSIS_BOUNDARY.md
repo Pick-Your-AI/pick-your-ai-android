@@ -24,7 +24,8 @@ remote transport, or change frozen v1.
   delivery context, the dispatcher throws before any IO.
 - A result changes state only while its ticket is current. A newer request, a cancel, or `close`
   makes every older result invisible, even when the adapter ignores its cancellation.
-- A newer request signals the older attempt's `AnalysisCancellation`.
+- A newer request signals the older attempt's `AnalysisCancellation`. Its `onCancel` hooks run
+  on the delivery context, so they must be quick and non-blocking.
 - The observer only sees accepted transitions, only on the delivery context, and never after
   `close`.
 - A rejected worker, a stray adapter cancellation or an unexpected exception ends in a typed
@@ -44,7 +45,10 @@ remote transport, or change frozen v1.
 | Any other `IOException` or exception | `STORAGE_UNAVAILABLE` | `SERVICE_UNAVAILABLE` |
 
 A frozen document that is malformed, has an unsupported version or does not match its schema
-crosses the boundary as `INVALID_INPUT`, with no parser text.
+crosses the boundary as `INVALID_INPUT`, with no parser text. A stream that fails partway
+through a read is reported as the adapter's unavailable state, not `INVALID_INPUT`. The shared
+`BoundedJsonReader` drops the original exception, so a timeout during the read shows as
+unavailable rather than `TIMED_OUT`; only a timeout raised by the opener keeps `TIMED_OUT`.
 
 ## Tests
 
@@ -54,13 +58,15 @@ an out-of-order older response, a late delivery for a superseded ticket, cancell
 during work, stale cancels, `close`, a rejected worker, and both execution-context guards.
 `AnalysisFailureBoundaryTest` pins the mapping above. `FrozenDocumentSourcesTest` reads the
 pinned contract examples through the existing decoders and checks rejection, stream closing,
-storage errors and cancellation.
+storage errors, a stream that fails mid-read, and cancellation.
 
 ## Still open for #58
 
 - Draft and library adapters over `LocalDraftStore` and the saved-draft analysis path.
 - Wiring the preview Activity and screens to the dispatcher (main-thread delivery, closing on
-  Activity destroy) and screen-level checks against controlled adapters.
+  Activity destroy) and screen-level checks against controlled adapters. `PreviewDraftAnalysis`
+  already has its own worker dispatch over the same coordinator; that wiring should move it onto
+  `AnalysisDispatcher` or state which path the screens use.
 - A remote transport adapter, which waits on the published API contract and research #40.
 - The #21 and #48 prerequisite outputs and the `02.04.md` receiving review named in the issue.
 
