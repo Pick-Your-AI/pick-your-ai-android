@@ -40,6 +40,19 @@ class LoggingSinkRulesTest(unittest.TestCase):
             "import org.slf4j.LoggerFactory": "logging-framework",
             "import timber.log.Timber": "logging-framework",
             "import io.github.oshai.kotlinlogging.KotlinLogging": "logging-framework",
+            "import com.google.firebase.crashlytics.FirebaseCrashlytics": "logging-framework",
+            "import io.sentry.Sentry": "logging-framework",
+            "import org.apache.commons.logging.LogFactory": "logging-framework",
+            "import org.apache.log4j.Logger": "logging-framework",
+            "xs.forEach(::println)": "stdout-print",
+            "xs.forEach(::print)": "stdout-print",
+            "xs.forEach(kotlin.io::println)": "stdout-print",
+            "runCatching { }.onFailure(Throwable::printStackTrace)": "print-stack-trace",
+            "val l = Log::d": "android-log",
+            "import android.util.*\nval l = Log :: wtf": "android-log",
+            'val s = "${println(draft.name)}"': "stdout-print",
+            'val s = """a ${ if (x) { Log.d(T, x) } else "" } b"""': "android-log",
+            'val s = "outer ${"inner ${error.printStackTrace()}"}"': "print-stack-trace",
         }
         for source, rule in cases.items():
             with self.subTest(source=source):
@@ -58,6 +71,11 @@ class LoggingSinkRulesTest(unittest.TestCase):
             "report.print(sheet)",
             "fun reprint(value: String) = value",
             "val catalogLog = DraftLog(entries)",
+            "val f = report::printSheet",
+            "val g = history::printer",
+            "val h = draftLog::d",
+            'val s = "$println and ${draft.name} and $Log"',
+            'val s = "${map { "println(x)" }}"',
         ]
         for source in allowed:
             with self.subTest(source=source):
@@ -66,6 +84,17 @@ class LoggingSinkRulesTest(unittest.TestCase):
     def test_line_numbers_survive_stripped_comments_and_strings(self):
         source = '/* one\ntwo */\nval s = """\nthree\n"""\nprintln(s)\n'
         self.assertEqual([(6, "stdout-print")], check.scan_text(source))
+
+    def test_stripping_keeps_every_offset(self):
+        source = 'a /* b /* c */ d */ "e ${f("g")} h" \'\\\'\' """i ${j} k""" // l\nm'
+        stripped = check.strip_code(source)
+        self.assertEqual(len(source), len(stripped))
+        self.assertEqual(source.count("\n"), stripped.count("\n"))
+        self.assertIn("f(", stripped)
+        self.assertNotIn("g", stripped)
+
+    def test_unterminated_template_does_not_hide_later_lines(self):
+        self.assertEqual([(2, "stdout-print")], check.scan_text('val s = "${x\nprintln(s)'))
 
     def test_unterminated_literal_does_not_hide_later_lines(self):
         self.assertEqual([(2, "stdout-print")], check.scan_text('val s = "open\nprintln(s)'))
@@ -105,9 +134,11 @@ class LoggingSinkTreeTest(unittest.TestCase):
     def test_java_and_build_scripts_under_main_are_checked(self):
         with tempfile.TemporaryDirectory() as root:
             self.write(root, "preview/src/main/java/C.java", "class C { void f(Exception e) { e.printStackTrace(); } }\n")
+            self.write(root, "core/src/main/kotlin/build.kts", "\nprintln(\"configured\")\n")
             code, _, err = self.run_main(root)
         self.assertEqual(1, code)
         self.assertIn("C.java:1: print-stack-trace", err)
+        self.assertIn("build.kts:2: stdout-print", err)
 
     def test_empty_tree_fails_closed(self):
         with tempfile.TemporaryDirectory() as root:

@@ -166,11 +166,13 @@ packages remain open until their own accepted implementation and actual evidence
 
 ## No logging sinks in shipped sources
 
-`scripts/check_logging_sinks.py` (part of #89) rejects any call or import of
-`android.util.Log`, `print`/`println`, `System.out`/`System.err`, `printStackTrace()`
-or a common logging framework in `core/src/main` and `preview/src/main`. Comments and
-string literals are ignored, findings name only the file, line and rule, and an empty
-source tree fails closed. CI runs it through `scripts/tests/test_android_logging_sinks.py`
+`scripts/check_logging_sinks.py` (part of #89) rejects any call, callable reference
+(such as `::println` or `Throwable::printStackTrace`) or import of `android.util.Log`,
+`print`/`println`, `System.out`/`System.err`, `printStackTrace()`, a common logging
+framework or a common crash reporter (Firebase Crashlytics, Sentry) in `core/src/main`
+and `preview/src/main`. Comments and string literals are ignored, but code inside a
+`${...}` string template is checked. Findings name only the file, line and rule, and an
+empty or unreadable source tree fails closed. CI runs it through `scripts/tests/test_android_logging_sinks.py`
 in the existing `test_android*.py` step. Diagnostics leave the app only through the
 [reviewed, consented report](LOCAL_DIAGNOSTICS.md).
 
