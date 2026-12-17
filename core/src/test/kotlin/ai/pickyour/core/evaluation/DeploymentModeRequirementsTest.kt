@@ -190,10 +190,11 @@ class DeploymentModeRequirementsTest {
         val base = DraftContent(components = DraftSelections(listOf(row("deployment_mode"), row("model"), row("hosting_platform"))))
         val store = LocalDraftStore(root)
         var draft = (store.save(null, base, emptyMap()) as DraftSave.Saved).draft
-        // The fixture mode is self_hosted, so the three self-hosted kinds start unmet.
+        // The fixture mode is self_hosted, so the three self-hosted kinds start unmet, beside the
+        // always-needed T1 kinds that base leaves empty.
         val selfHostedStart = pins.deploymentModeRequirements(draft)
         assertEquals(DeploymentMode.SELF_HOSTED, selfHostedStart.mode)
-        assertEquals(selfHosted, selfHostedStart.unmetKinds)
+        assertEquals(listOf("model_provider", "context_policy") + selfHosted, selfHostedStart.unmetKinds)
         val seen = mutableMapOf<String, DeploymentModeRequirements>()
         for (mode in listOf("managed", "hybrid")) {
             val content = (DraftSelectionCommands.apply(draft.content, SelectionCommand.Replace("sel_deployment_mode",
