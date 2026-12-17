@@ -3,12 +3,8 @@ package ai.pickyour.android.preview
 import android.content.Context
 import android.content.res.Configuration
 import android.os.LocaleList
-import android.text.BidiFormatter
-import android.text.TextDirectionHeuristics
-import android.view.View
-import ai.pickyour.core.preview.PreviewComparedValue
-import ai.pickyour.core.preview.PreviewComparedValueKind
 import ai.pickyour.core.pricing.CostEstimateAdapter
+import ai.pickyour.core.pricing.CostEvidence
 import ai.pickyour.core.pricing.CostReception
 import ai.pickyour.core.pricing.InspectedCostEstimate
 import org.json.JSONArray
@@ -42,26 +38,6 @@ class CostInspectionPartialSummaryTest {
             result is CostReception.Inspected)
         return (result as CostReception.Inspected).estimate
     }
-    private fun literal(context: Context, raw: String): String {
-        val value = PreviewComparedValue.from(raw)
-        val escaped = when (value.kind) {
-            PreviewComparedValueKind.EMPTY -> "\"\""
-            PreviewComparedValueKind.TEXT -> requireNotNull(value.quotedLiteral)
-            PreviewComparedValueKind.ABSENT -> error("A recorded cost field cannot be absent here")
-        }
-        if (value.truncated) return ltr(context, context.getString(R.string.cost_display_truncated, escaped))
-        return ltr(context, escaped)
-    }
-    private fun ltr(context: Context, value: String): String {
-        val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
-        return BidiFormatter.getInstance(rtl).unicodeWrap(value, TextDirectionHeuristics.LTR)
-    }
-    private fun entriesText(context: Context, values: Collection<String>): String {
-        if (values.isEmpty()) return context.getString(R.string.cost_none_declared)
-        val shown = values.take(8)
-        return context.resources.getQuantityString(R.plurals.cost_display_entries, values.size,
-            shown.size, values.size, shown.joinToString("\n") { literal(context, it) })
-    }
     /** A priced selection keeps its lines; one enabled selection is explicitly unpriced. */
     private fun partialStack(): InspectedCostEstimate {
         val estimate = fixture("cost-estimate").put("coverage", "partial")
@@ -73,12 +49,35 @@ class CostInspectionPartialSummaryTest {
         val context = context()
         val value = partialStack()
         val text = CostInspectionText.describe(context, value)
-        val expected = context.getString(R.string.cost_unpriced,
-            entriesText(context, value.reportedUnpricedSelectionIds))
-        assertTrue("Summary carries the unpriced entry line exactly as rendered", text.contains(expected))
-        assertTrue("The unpriced selection id stays visible as a quoted literal",
-            text.contains(literal(context, "sel_cost_policy")))
-        assertTrue(value.reportedUnpricedSelectionIds.contains("sel_cost_policy"))
+        assertEquals(setOf("sel_cost_policy"), value.reportedUnpricedSelectionIds.toSet())
+        val entries = context.resources.getQuantityString(R.plurals.cost_display_entries, 1,
+            1, 1, "\"sel_cost_policy\"")
+        val expected = context.getString(R.string.cost_unpriced, entries)
+        assertTrue("Summary carries the unpriced selection as a quoted literal", text.contains(expected))
+    }
+
+    @Test fun partialSummarySeparatesDeclaredZeroUnclassifiedAndUnpricedSelections() {
+        val context = context()
+        val estimate = fixture("cost-estimate").put("coverage", "partial")
+            .put("unpriced_selection_ids", JSONArray().put("sel_cost_policy"))
+        val lines = estimate.getJSONArray("line_items")
+        for (index in 0 until lines.length()) {
+            lines.getJSONObject(index).getJSONObject("amount").put("amount", "0.00")
+        }
+        for (name in listOf("subtotal", "tax", "total")) {
+            estimate.getJSONObject(name).put("amount", "0.00")
+        }
+        val value = inspect(estimate)
+        val text = CostInspectionText.describe(context, value)
+        assertEquals("0.00", value.reportedSubtotal.amount.encoded)
+        assertEquals(CostEvidence.NOT_ESTABLISHED, value.freeOrIncludedTreatment)
+        assertTrue(text.contains("Known declared line subtotal: 0.00 (canonical \"0.00\"); currency USD"))
+        assertTrue(text.contains("Zero recorded amounts do not prove free or included billing."))
+        assertTrue(value.unclassifiedActiveSelectionIds.contains("sel_workload"))
+        assertTrue(text.contains("Active selections without priced or unpriced classification:"))
+        assertTrue(text.contains("Missing classification never means zero cost."))
+        assertTrue(text.contains("Explicitly unpriced selections:"))
+        assertTrue(text.contains("\"sel_cost_policy\""))
     }
 
     @Test fun partialStackSummaryClaimsNoCompleteTotal() {
@@ -89,6 +88,16 @@ class CostInspectionPartialSummaryTest {
         val completeCoverage = context.getString(R.string.cost_coverage, "COMPLETE")
         assertTrue("Partial coverage stays named on the summary", text.contains(partialCoverage))
         assertFalse("A partial stack never claims complete coverage", text.contains(completeCoverage))
+        val partialAmounts = Regex(
+            """
+            Known declared line subtotal: .+
+            Declared tax: .+
+            Producer-declared sum: .+
+            This is not a complete stack price or a proven lower bound\.
+            """.trimIndent()
+        )
+        assertTrue("The subtotal and declared sum stay qualified as partial amounts",
+            text.split("\n\n").any(partialAmounts::matches))
         var cursor = -1
         val ordered = listOf(context.getString(R.string.cost_fixture_notice), partialCoverage,
             context.getString(R.string.cost_evidence_limits),

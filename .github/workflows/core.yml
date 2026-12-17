@@ -65,6 +65,14 @@ jobs:
           python -O -m unittest discover -s scripts/tests -p 'test_typed_comparison_fixtures.py' -v
       - name: Verify runtime SPDX mapping and stale-evidence guards
         run: python -m unittest discover -s scripts/tests -p 'test_runtime_sbom.py' -v
+      - name: Verify typed compute report structure guard
+        run: |
+          python -m unittest discover -s scripts -p 'check_typed_compute_report_shapes_test.py' -v
+          python -O -m unittest discover -s scripts -p 'check_typed_compute_report_shapes_test.py' -v
+      - name: Verify typed settings report structure guards
+        run: |
+          python -m unittest discover -s scripts -p 'check_typed_settings_report_shapes_test.py' -v
+          python -O -m unittest discover -s scripts -p 'check_typed_settings_report_shapes_test.py' -v
       - name: Check wrapper integrity
         run: sha256sum --check gradle/wrapper/wrapper.sha256
       - name: Compile and test JVM core
@@ -73,7 +81,49 @@ jobs:
         run: |
           python - <<'PYHOSTINGCORE'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewHostingPlatformSettingsTest': {
                   'threeOptionalFieldsUseTheExactFrozenStringPatternAndChoiceMetadata()',
@@ -99,6 +149,7 @@ jobs:
           for qualified, expected in required.items():
               path = pathlib.Path('core/build/test-results/test') / ("TEST-" + qualified + ".xml")
               suite = ET.parse(path).getroot()
+              require_report_structure(suite)
               cases = suite.findall("testcase")
               names = [case.attrib.get("name") for case in cases]
               if suite.tag != "testsuite" or suite.attrib.get("name") != qualified or any(case.attrib.get("classname") != qualified for case in cases):
@@ -111,6 +162,101 @@ jobs:
                   raise SystemExit("Typed hosting platform regression did not execute successfully")
               print(f"Verified {len(cases)} source-named cases in {qualified}; no installed-device claim")
           PYHOSTINGCORE
+      - name: Require paged catalog search ordering Core regressions
+        run: |
+          python - <<'PYPAGEDCATALOG'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          qualified = 'ai.pickyour.core.catalog.CatalogPagedSearchTest'
+          expected = {
+                  'multi page fixture with duplicate labels and missing specs loads every row once in source order()',
+                  'all canonical kinds are reachable and an empty facet is empty rather than failed()',
+                  'query facets and sort combine across pages()',
+                  'late pages returned in reverse order cannot append to the active query()',
+                  'an intermediate page failure keeps earlier rows and a retry adds no duplicate ids()',
+                  'first page failure, retry and cancellation keep distinct states()',
+                  'a snapshot change is identified and old snapshot pages are rejected()',
+                  'malformed pages, repeated tokens and the result limit fail closed()',
+                  'diagnostics do not expose the query or tokens()',
+                  'concurrent completions for many superseded queries leave only the newest()',
+                  'a first page over the result limit cannot be retried()',
+                  'pages that add no rows while offering new tokens stop and cannot be retried()',
+                  'a repeated continuation token fails instead of looking complete()',
+                  'failure states say whether a retry is possible without calling retry()',
+          }
+          path = pathlib.Path('core/build/test-results/test') / ("TEST-" + qualified + ".xml")
+          suite = ET.parse(path).getroot()
+          cases = suite.findall("testcase")
+          names = [case.attrib.get("name") for case in cases]
+          if suite.tag != "testsuite" or suite.attrib.get("name") != qualified or any(case.attrib.get("classname") != qualified for case in cases):
+              raise SystemExit("Wrong paged catalog search regression report")
+          if set(names) != expected or len(names) != len(expected):
+              raise SystemExit("Missing, unexpected or repeated paged catalog search regression")
+          if int(suite.attrib.get("tests", "-1")) != len(cases) or any(int(suite.attrib.get(key, "-1")) != 0 for key in ("failures", "errors", "skipped")):
+              raise SystemExit("Paged catalog search result totals do not match passing execution")
+          if any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
+              raise SystemExit("Paged catalog search regression did not execute successfully")
+          print(f"Verified {len(cases)} source-named cases in {qualified}; JVM only, no installed-device or remote API claim")
+          PYPAGEDCATALOG
+      - name: Require asynchronous analysis boundary Core regressions
+        run: |
+          python - <<'PYASYNCBOUNDARY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          required = {
+              'ai.pickyour.core.analysis.AnalysisDispatcherTest': {
+                  'successRunsTheSourceOnTheWorkerAndDeliversOnTheUiContext()',
+                  'failuresCrossTheTypedBoundaryWithoutBackendText()',
+                  'failureThenExplicitRetryGetsAFreshTicketAndSucceeds()',
+                  'outOfOrderOlderResponseCannotOverwriteTheNewerResult()',
+                  'aLateCompletionForASupersededTicketIsRejectedAtDelivery()',
+                  'cancellationBeforeWorkStartsSkipsTheSourceEntirely()',
+                  'cancellationDuringWorkSignalsTheAdapterAndRejectsItsLateResult()',
+                  'strayAdapterCancellationBecomesATypedFailureInsteadOfAHang()',
+                  'staleCancelCannotCancelTheNewerRequest()',
+                  'closeEndsTheOwnerLifetimeAndSilencesLaterDeliveries()',
+                  'sourceWorkOnTheUiContextFailsFastBeforeAnyIo()',
+                  'dispatcherCallsOffTheUiContextAreRefused()',
+                  'aShutDownWorkerBecomesATypedFailureInsteadOfAHungPendingState()',
+                  'anAdapterErrorEndsTheAttemptAndStillReachesTheWorker()',
+                  'aCancelledAttemptWhoseAdapterErrorsDeliversNothing()',
+                  'anInlineWorkerThatThrowsOtherThanRejectionStillEndsTheAttempt()',
+                  'aThrowingObserverDoesNotLeaveTheRequestUnscheduled()',
+                  'anObserverCanStartTheNextRequestFromADelivery()',
+              },
+              'ai.pickyour.core.analysis.AnalysisFailureBoundaryTest': {
+                  'transportFailuresMapToTypedRecoverableStates()',
+                  'storageFailuresNeverClaimANetworkOutageOrSignIn()',
+                  'explicitClassificationWinsForEveryKindAndCarriesNoText()',
+                  'classifiedStatesExposeNoThrowableText()',
+              },
+              'ai.pickyour.core.analysis.FrozenDocumentSourcesTest': {
+                  'catalogBuildAndReportAdaptersDelegateToTheStrictFrozenDecoders()',
+                  'rejectedDocumentsCrossAsInvalidInputWithoutParserText()',
+                  'aDocumentOfTheWrongKindIsRejected()',
+                  'everyOutcomeClosesTheOpenedStream()',
+                  'storageErrorsPropagateForTheBoundaryToClassify()',
+                  'aCancelledAttemptOpensNothingAndACancelDuringReadIsNotAResult()',
+                  'aStreamThatFailsMidReadIsUnavailableNotInvalidInput()',
+                  'aCancelHookThatBreaksTheStreamIsCancellationNotAnOutage()',
+                  'creatingAnAdapterDoesNoSchemaWorkUntilTheFirstLoad()',
+              },
+          }
+          for qualified, expected in required.items():
+              path = pathlib.Path('core/build/test-results/test') / ("TEST-" + qualified + ".xml")
+              suite = ET.parse(path).getroot()
+              cases = suite.findall("testcase")
+              names = [case.attrib.get("name") for case in cases]
+              if suite.tag != "testsuite" or suite.attrib.get("name") != qualified or any(case.attrib.get("classname") != qualified for case in cases):
+                  raise SystemExit("Wrong asynchronous boundary regression report")
+              if set(names) != expected or len(names) != len(expected):
+                  raise SystemExit("Missing, unexpected or repeated asynchronous boundary regression")
+              if int(suite.attrib.get("tests", "-1")) != len(cases) or any(int(suite.attrib.get(key, "-1")) != 0 for key in ("failures", "errors", "skipped")):
+                  raise SystemExit("Asynchronous boundary result totals do not match passing execution")
+              if any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
+                  raise SystemExit("Asynchronous boundary regression did not execute successfully")
+              print(f"Verified {len(cases)} source-named cases in {qualified}; JVM only, no installed-device claim")
+          PYASYNCBOUNDARY
       - name: Require current and recorded provisional-guidance Core regressions
         run: |
           python - <<'PYCURRENTGUIDANCE'
@@ -193,6 +339,15 @@ jobs:
                   'differentStoreWithIdenticalBytesGetsItsOwnAttemptAndNoPredecessor()',
                   'artifactAbaAndLifecycleRetirementKeepFreshTokensAndHistoricalBytes()',
               },
+              'ai.pickyour.core.preview.PreviewCurrentFindingSummaryTest': {
+                  'outcomesAndFailedSeverityStaySeparate()',
+                  'unknownSkippedAndPassedObservationsNeverBecomeTargets()',
+                  'severityRanksBeforeRecordOrderAndRuleId()',
+                  'equalSeverityUsesEarliestRecordedSelectionThenRuleId()',
+                  'rankingDoesNotDependOnFindingOrder()',
+                  'unrecordedSelectionIdsAreNeverOfferedAsDestinations()',
+                  'anEmptyCompletedCheckIsCountedAsEmptyNotAsReadiness()',
+              },
           }
           for name, expected in required.items():
               path = pathlib.Path('core/build/test-results/test') / ("TEST-" + name + ".xml")
@@ -209,6 +364,37 @@ jobs:
                   raise SystemExit("Current-draft regression did not execute successfully")
               print(f"Verified {len(cases)} source-named current-draft cases in {name}; no installed-device claim")
           PYCURRENT
+      - name: Require deployment-mode requirement guidance Core regressions
+        run: |
+          python - <<'PYMODEGUIDANCE'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          name = 'ai.pickyour.core.evaluation.DeploymentModeRequirementsTest'
+          expected = {
+              'guidance covers frozen T1 then T2 kinds with registry cardinality()',
+              'each accepted mode derives needed not-needed and depends-on-mode from registry activation()',
+              'unresolved mode keeps always-needed T1 guidance and awaits mode for every mode-dependent kind()',
+              'presence status separates missing primary-missing disabled and retained selections()',
+              'cardinality-one kind cannot hold two active selections while many kinds stay independent()',
+              'mode switches through managed commands recompute guidance while retaining every selection and setting()',
+              'managed and hybrid catalog modes resolve through pinned inputs and disabling the mode awaits a decision()',
+              'remove and disable sequences recompute presence without touching other selections or links()',
+              'guidance computation never mutates its input()',
+          }
+          path = pathlib.Path('core/build/test-results/test') / ("TEST-" + name + ".xml")
+          suite = ET.parse(path).getroot()
+          cases = suite.findall("testcase")
+          names = [case.attrib.get("name") for case in cases]
+          if suite.attrib.get("name") != name or any(case.attrib.get("classname") != name for case in cases):
+              raise SystemExit("Foreign deployment-mode guidance regression report")
+          if set(names) != expected or len(names) != len(expected):
+              raise SystemExit("Missing, unexpected or repeated deployment-mode guidance regression")
+          if int(suite.attrib.get("tests", "-1")) != len(cases) or any(int(suite.attrib.get(key, "-1")) != 0 for key in ("failures", "errors", "skipped")):
+              raise SystemExit("Deployment-mode guidance regression totals did not pass")
+          if any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
+              raise SystemExit("Deployment-mode guidance regression did not execute successfully")
+          print(f"Verified {len(cases)} deployment-mode requirement guidance cases; synthetic JVM only, no installed-device claim")
+          PYMODEGUIDANCE
       - name: Require producer-bound Current unknown-phase regressions
         run: |
           python - <<'PYCURRENTPHASE'
@@ -460,6 +646,37 @@ jobs:
               raise SystemExit("Private-draft candidate regression did not pass")
           print(f"Verified {len(cases)} typed private-draft candidate cases; no shared Build admission or native claim")
           PYCANDIDATES
+      - name: Require typed analysis recovery Core regressions
+        run: |
+          python - <<'PYANALYSISRECOVERY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          name = "ai.pickyour.core.analysis.AnalysisRecoveryTest"
+          required = {
+              "every typed failure maps to a usable action or a named missing requirement()",
+              "loading always offers a way out instead of an indefinite spinner()",
+              "no draft not started cancelled and succeeded states are distinct()",
+              "retry repeats the exact inputs with a fresh ticket and never newer sources()",
+              "double tap and stale screens start exactly one retry()",
+              "retry is refused where repeating cannot help()",
+              "changed inputs make an old failure screen unable to retry the old inputs()",
+              "cancel from a stale pending screen cannot cancel the newer attempt()",
+              "concurrent retries from one failure start one request()",
+              "recovery exposes no draft or source identities in diagnostics()",
+          }
+          suite = ET.parse(pathlib.Path("core/build/test-results/test") / f"TEST-{name}.xml").getroot()
+          cases = suite.findall("testcase")
+          names = [case.attrib.get("name", "") for case in cases]
+          if suite.attrib.get("name") != name or any(case.attrib.get("classname") != name for case in cases):
+              raise SystemExit("Foreign analysis recovery results")
+          if set(names) != required or len(names) != len(required):
+              raise SystemExit("Missing, unexpected or repeated analysis recovery regression")
+          if int(suite.attrib["tests"]) != len(cases) or any(int(suite.attrib.get(key, "0")) for key in ("failures", "errors", "skipped")):
+              raise SystemExit("Analysis recovery totals contradict passing execution")
+          if any(case.findall("failure") or case.findall("error") or case.findall("skipped") for case in cases):
+              raise SystemExit("Analysis recovery regression did not pass")
+          print(f"Verified {len(cases)} typed analysis recovery cases; JVM only, no screen or device claim")
+          PYANALYSISRECOVERY
       - name: Require environment admission core regressions
         run: |
           python - <<'PYENVIRONMENT'
@@ -839,7 +1056,49 @@ jobs:
         run: |
           python - <<'PYMODEL'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewModelSettingsTest': {
                   'sevenOptionalFieldsRetainExactFrozenMetadataWithoutConditionalDefaults()',
@@ -867,6 +1126,7 @@ jobs:
               module = 'core' if qualified.startswith('ai.pickyour.core.') else 'preview'
               task = 'test' if module == 'core' else 'testDebugUnitTest'
               suite = ET.parse(pathlib.Path(module) / 'build/test-results' / task / ('TEST-' + qualified + '.xml')).getroot()
+              require_report_structure(suite)
               cases = suite.findall('testcase')
               names = [case.attrib['name'] for case in cases]
               if suite.attrib.get('name') != qualified or any(case.attrib.get('classname') != qualified for case in cases):
@@ -1000,7 +1260,49 @@ jobs:
         run: |
           python - <<'PYMODEL'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewModelProviderSettingsTest': {
                   'threeOptionalStringsUseTheExactFrozenMetadataWithoutInventedRegionConstraints()',
@@ -1028,6 +1330,7 @@ jobs:
               module = 'core' if qualified.startswith('ai.pickyour.core.') else 'preview'
               task = 'test' if module == 'core' else 'testDebugUnitTest'
               suite = ET.parse(pathlib.Path(module) / 'build/test-results' / task / ('TEST-' + qualified + '.xml')).getroot()
+              require_report_structure(suite)
               cases = suite.findall('testcase')
               names = [case.attrib['name'] for case in cases]
               if suite.attrib.get('name') != qualified or any(case.attrib.get('classname') != qualified for case in cases):
@@ -1161,11 +1464,94 @@ jobs:
                   raise SystemExit('Typed RAG-pipeline regression did not pass')
               print(f'Verified {len(cases)} {qualified} cases; no installed-device claim')
           PYRAG
+      - name: Require typed agent-framework preparation and managed storage regressions
+        run: |
+          python - <<'PYAGENT'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          required = {
+              'ai.pickyour.core.preview.PreviewAgentFrameworkSettingsTest': {
+                  'fieldsMatchTheOptionalFrozenTypesAndBoundsWithoutAddedRelations()',
+                  'allEightOptionalPresenceCombinationsAndExplicitRemovalRemainDistinct()',
+                  'allThreeFieldsKeepWideExactIntegersAndMathematicalIntegerAliases()',
+                  'allThreeFieldsUseFrozenMinimumWithoutAnInventedRelativeLimit()',
+                  'suppliedBlankNumbersNeedCorrectionRatherThanRemoval()',
+                  'numericSyntaxRejectsCoercionFractionsAndMalformedUnicode()',
+                  'numericControlsRejectInjectedKeysDuplicatesAndTrailingDocuments()',
+                  'existingParserAndControlBudgetsRemainFieldErrors()',
+                  'independentErrorsDoNotPublishPartialSettings()',
+                  'untouchedAdmittedNumericNodesRetainClassAndScale()',
+                  'jsonSurroundingWhitespaceIsAcceptedAndNormalizedForEachNumericControl()',
+                  'completeSelectionBudgetRejectsOtherwiseValidGrowth()',
+                  'completeSelectionAdmissionUsesFinalSiblingRemovalOrShrink()',
+                  'configurePreservesCompleteSelectionAndUnrelatedDraftData()',
+                  'managedNoopAcknowledgmentStaleAndDeletedAuthorityRemainDistinct()',
+                  'canonicalRejectionCannotReplaceAcknowledgedStorage()',
+                  'typedValuesRoundTripThroughManagedStorageAndExplicitFrozenBuildProjection()',
+                  'wrongKindsAndDiagnosticDescriptionsRemainValueFree()',
+              },
+          }
+          for qualified, expected in required.items():
+              module = 'core' if qualified.startswith('ai.pickyour.core.') else 'preview'
+              task = 'test' if module == 'core' else 'testDebugUnitTest'
+              suite = ET.parse(pathlib.Path(module) / 'build/test-results' / task / ('TEST-' + qualified + '.xml')).getroot()
+              cases = suite.findall('testcase')
+              identities = [(case.attrib['classname'], case.attrib['name']) for case in cases]
+              if suite.attrib['name'] != qualified or set(identities) != {(qualified, name) for name in expected} or len(identities) != len(expected):
+                  raise SystemExit('Missing, unexpected or repeated typed agent-framework regression')
+              if int(suite.attrib['tests']) != len(cases) or any(int(suite.attrib.get(key, '0')) != 0 for key in ('failures', 'errors', 'skipped')):
+                  raise SystemExit('Typed agent-framework totals do not match passing execution')
+              if any(case.findall('failure') or case.findall('error') or case.findall('skipped') for case in cases):
+                  raise SystemExit('Typed agent-framework regression did not pass')
+              print(f'Verified {len(cases)} {qualified} cases; no installed-device claim')
+          PYAGENT
       - name: Require typed compute preparation and managed storage regressions
         run: |
           python - <<'PYCOMPUTE'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewComputeSettingsTest': {
                   'threeFieldsUseTheExactFrozenRequiredTypesAndBounds()',
@@ -1187,6 +1573,7 @@ jobs:
           }
           for qualified, expected in required.items():
               suite = ET.parse(pathlib.Path('core') / 'build/test-results' / 'test' / ('TEST-' + qualified + '.xml')).getroot()
+              require_report_structure(suite)
               cases = suite.findall('testcase')
               names = [case.attrib['name'] for case in cases]
               if suite.attrib.get('name') != qualified or any(case.attrib.get('classname') != qualified for case in cases):
@@ -1241,7 +1628,49 @@ jobs:
         run: |
           python - <<'PYINFERENCE'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewInferenceSettingsTest': {
                   'fourOptionalFieldsRetainExactFrozenMetadataWithoutDefaults()',
@@ -1264,6 +1693,7 @@ jobs:
               module = 'core' if qualified.startswith('ai.pickyour.core.') else 'preview'
               task = 'test' if module == 'core' else 'testDebugUnitTest'
               suite = ET.parse(pathlib.Path(module) / 'build/test-results' / task / ('TEST-' + qualified + '.xml')).getroot()
+              require_report_structure(suite)
               cases = suite.findall('testcase')
               names = [case.attrib['name'] for case in cases]
               if suite.attrib.get('name') != qualified or any(case.attrib.get('classname') != qualified for case in cases):
@@ -1412,6 +1842,10 @@ jobs:
           python -m unittest discover -s scripts/tests -p 'test_delivery_ledger.py'
       - name: Check wrapper integrity
         run: sha256sum --check gradle/wrapper/wrapper.sha256
+      - name: Seed canary credentials into the build environment
+        # Part of #89: fresh fake credentials in the environment, a Gradle project
+        # property and the Gradle user home; the packaged APK must contain none of them.
+        run: python scripts/check_packaged_secrets.py seed --github-env "$GITHUB_ENV"
       - name: Compile unsigned preview, run lint and simulated UI tests
         run: ./gradlew --no-daemon --dependency-verification=strict --init-script scripts/runtime_inventory.init.gradle.kts -PandroidPreview=true :preview:assembleDebug :preview:lintDebug :preview:testDebugUnitTest runtimeInventory
       - name: Require legacy Back confirmation regressions
@@ -1445,6 +1879,66 @@ jobs:
               raise SystemExit('Legacy Back regression failed, skipped or has an unexpected result')
           print(f'Verified {len(cases)} SDK 28 legacy Back cases; API 31+ behavior and installed evidence remain separate')
           PYLEGACYBACK
+      - name: Require adaptive form width regressions
+        run: |
+          python - <<'PYFORMWIDTH'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          qualified = 'ai.pickyour.android.preview.PreviewFormWidthActivityTest'
+          expected = {
+              'compactWindowAt320DpFillsTheViewport',
+              'mediumWindowAt600DpFillsTheViewport',
+              'mediumWindowAt839DpFillsTheViewport',
+              'expandedWindowAt840DpReachesTheWidestForm',
+              'expandedWindowAt1200DpCentresTheWidestForm',
+              'extraLargeWindowAt1600DpCentresTheWidestForm',
+              'sideInsetNarrowerThanTheWidestFormFillsTheProtectedViewport',
+              'sideInsetAtExtraLargeWidthCentresInsideTheProtectedViewport',
+              'rightToLeftLayoutCentresTheWidestFormSymmetrically',
+              'doubleDensityStopsTheFormAt840DpNot840Px',
+              'resizingBetweenMediumAndExpandedKeepsPendingInputAndAdaptsTheForm',
+              'widthSpecClampsOnlyOffersWiderThanTheWidestForm',
+          }
+          path = pathlib.Path('preview/build/test-results/testDebugUnitTest') / ('TEST-' + qualified + '.xml')
+          suite = ET.parse(path).getroot()
+          cases = suite.findall('testcase')
+          names = [case.attrib['name'] for case in cases]
+          if suite.attrib.get('name') != qualified or set(names) != expected or len(names) != len(expected):
+              raise SystemExit('Missing, foreign or duplicate adaptive form width regression')
+          if int(suite.attrib['tests']) != len(cases) or any(int(suite.attrib.get(k, '0')) for k in ('failures', 'errors', 'skipped')):
+              raise SystemExit('Adaptive form width regressions did not execute cleanly')
+          if any(case.attrib.get('classname') != qualified or list(case) for case in cases):
+              raise SystemExit('Adaptive form width regression failed, skipped or has an unexpected result')
+          print(f'Verified {len(cases)} simulated SDK 28 form width cases; live resize, emulator and device evidence remain separate')
+          PYFORMWIDTH
+      - name: Require adaptive window width regressions
+        run: |
+          python - <<'PYWINDOWWIDTH'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          qualified = 'ai.pickyour.android.preview.PreviewWindowWidthActivityTest'
+          expected = {
+              'windowWidthLimitStopsOnlyWindowsWiderThanTheForm',
+              'mediumWindowKeepsThePlatformWidth',
+              'mediumWindowAt839DpKeepsThePlatformWidth',
+              'longValueAtExpandedWidthStopsTheWindowAt840Dp',
+              'shortValueInTallExtraLargeWindowStopsAt840Dp',
+              'doubleDensityStopsTheWindowAt840DpNot840Px',
+              'actualCatalogDetailBrowserStopsAt840Dp',
+              'dismissedWindowIsNotResized',
+          }
+          path = pathlib.Path('preview/build/test-results/testDebugUnitTest') / ('TEST-' + qualified + '.xml')
+          suite = ET.parse(path).getroot()
+          cases = suite.findall('testcase')
+          names = [case.attrib['name'] for case in cases]
+          if suite.attrib.get('name') != qualified or set(names) != expected or len(names) != len(expected):
+              raise SystemExit('Missing, foreign or duplicate adaptive window width regression')
+          if int(suite.attrib['tests']) != len(cases) or any(int(suite.attrib.get(k, '0')) for k in ('failures', 'errors', 'skipped')):
+              raise SystemExit('Adaptive window width regressions did not execute cleanly')
+          if any(case.attrib.get('classname') != qualified or list(case) for case in cases):
+              raise SystemExit('Adaptive window width regression failed, skipped or has an unexpected result')
+          print(f'Verified {len(cases)} simulated SDK 28 window width cases; live resize, emulator and device evidence remain separate')
+          PYWINDOWWIDTH
       - name: Require configuration bootstrap and lifecycle regressions
         run: |
           python - <<'PYENVIRONMENT'
@@ -1499,6 +1993,10 @@ jobs:
           python -m unittest discover -s scripts/tests -p 'test_preview_policy.py'
           python scripts/check_preview_policy.py --aapt2 "$ANDROID_HOME/build-tools/35.0.0/aapt2"
           python scripts/check_preview_policy_guards.py --aapt2 "$ANDROID_HOME/build-tools/35.0.0/aapt2" --android-jar "$ANDROID_HOME/platforms/android-35/android.jar"
+      - name: Reject seeded credentials and build-machine metadata in the packaged preview
+        run: |
+          python -m unittest discover -s scripts/tests -p 'test_android_packaged_secrets.py'
+          python scripts/check_packaged_secrets.py inspect --apk preview/build/outputs/apk/debug/preview-debug-unsigned.apk
       - name: Require synthetic scenario admission regressions to execute
         run: |
           python - <<'PYSCENARIOS'
@@ -1526,6 +2024,29 @@ jobs:
               raise SystemExit("Synthetic scenario reader case did not execute and pass")
           print(f"All {len(expected)} synthetic scenario reader cases executed and passed; no scenario UI or installed-device inference.")
           PYSCENARIOS
+      - name: Require synthetic delivery replay regressions to execute
+        run: |
+          python - <<'PYREPLAY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          class_name = "ai.pickyour.android.preview.SyntheticDeliveryReplayTest"
+          report = pathlib.Path("preview/build/test-results/testDebugUnitTest") / f"TEST-{class_name}.xml"
+          suite = ET.parse(report).getroot()
+          expected = {
+              "everyScriptAndSampleEndsOnTheSelectedSyntheticResultThroughTheRealCoordinator",
+              "delayedScriptStaysPendingUntilVirtualTimeAdvancesWithoutAnyWait",
+              "simulatedUnavailabilityStopsAtTheExplicitRetryAndTheRetryGetsAFreshTicket",
+              "newerFirstRejectsTheOlderSuccessAndKeepsTheSelectedResultVisible",
+              "cancellationDuringTheDelayRetiresTheAttemptAndRejectsItsLateDelivery",
+              "everyRecordedStateKeepsTheSyntheticFixtureIdentity",
+          }
+          cases = suite.findall("testcase")
+          if suite.get("name") != class_name or len(cases) != len(expected) or {case.get("name") for case in cases} != expected:
+              raise SystemExit("Synthetic delivery replay cases are missing, duplicated or unexpected")
+          if any(case.get("classname") != class_name or any(case.find(tag) is not None for tag in ("failure", "error", "skipped")) for case in cases):
+              raise SystemExit("Synthetic delivery replay case did not execute and pass")
+          print(f"All {len(expected)} synthetic delivery replay cases executed and passed; coordinator only, no scenario UI or installed-device inference.")
+          PYREPLAY
       - name: Require automatic form-save regressions to execute
         run: |
           python - <<'PYAUTOSAVE'
@@ -2551,6 +3072,57 @@ jobs:
                   raise SystemExit('Typed RAG-pipeline regression did not pass')
               print(f'Verified {len(cases)} {qualified} cases; no installed-device claim')
           PYRAG
+      - name: Require typed agent-framework Activity and private recovery regressions
+        run: |
+          python - <<'PYAGENT'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          required = {
+              'ai.pickyour.android.preview.AgentFrameworkSettingsActivityTest': {
+                  'configureShowsTypedOptionalAgentFrameworkFields',
+                  'labelledControlsAndSupplyHintsKeepEveryOptionalStatePrivateAndExplicit',
+                  'agentAddKeepsTheExplicitRawSettingsRoleAndEnabledPath',
+                  'exactOptionalIntegersSaveAndReopenWithoutChangingSelectionOrOtherDraftState',
+                  'eachOptionalFieldCanSaveAloneWithoutFillingTheOtherTwo',
+                  'everyOptionalValueCanBeRemovedWithoutCreatingDefaults',
+                  'independentNumericErrorsRetainLiteralInputAndCannotReplaceAcknowledgedSettings',
+                  'cancelAndUnchangedCommitDoNotCreateARevisionOrOptionalDefaults',
+                  'invalidAndEmptyInputRecoverOnlyAfterReviewWithRetiredControls',
+                  'changedSavedHeadKeepsPendingAgentInputReadOnlyUntilDiscardAndReopen',
+                  'everyOriginalIdentityAndTheAgentKindRemainNecessaryForWritableRecovery',
+                  'inFlightAgentSaveFreezesAllControlsAndRecoveryCannotReplayTheAcknowledgedWrite',
+                  'actualPauseRetiresAgentControlsAndRequiresExplicitReviewBeforeEditing',
+                  'staleManagedAgentCommitCannotOverwriteAnotherWriterOrRestoreSaveAuthority',
+                  'combinedOversizedInputRetainsNoRecoveryPrefixOrAutomaticViewState',
+                  'readOnlyLiteralStateWordsAndSuppliedEmptyRemainDifferentFromAbsence',
+                  'legacyRawAgentRecoveryStillUsesItsOriginalCorrectionReader',
+              },
+              'ai.pickyour.android.preview.AgentFrameworkFormCheckpointTest': {
+                  'allEightPresenceCombinationsAndFiveOriginalIdentitiesSurviveActualParcelRoundTrip',
+                  'suppliedEmptyMalformedAndExactNumericTextRemainsPrivatePendingInput',
+                  'closedKeysAndExactPrimitiveTypesRejectMissingExtraAndCoercedPayloads',
+                  'namespacedVersionFormAndKindNeverAliasAnotherRecoveryProtocol',
+                  'checkpointWriterRejectsEveryEmptyOrOversizedOriginalIdentity',
+                  'combinedTwentyThousandUtf16BudgetRejectsAnyOverflowWithoutKeepingAPrefix',
+                  'everyOriginalIdentityIsRequiredBoundedAndNeverReplacedWhileDecoding',
+                  'legacyRawComputeProviderAndRagRecoveriesKeepTheirSeparateOriginalReaders',
+                  'savingFlagRemainsRetainedStateAndDescriptionsNeverDiscloseInputValues',
+              },
+          }
+          for qualified, expected in required.items():
+              module = 'core' if qualified.startswith('ai.pickyour.core.') else 'preview'
+              task = 'test' if module == 'core' else 'testDebugUnitTest'
+              suite = ET.parse(pathlib.Path(module) / 'build/test-results' / task / ('TEST-' + qualified + '.xml')).getroot()
+              cases = suite.findall('testcase')
+              identities = [(case.attrib['classname'], case.attrib['name']) for case in cases]
+              if suite.attrib['name'] != qualified or set(identities) != {(qualified, name) for name in expected} or len(identities) != len(expected):
+                  raise SystemExit('Missing, unexpected or repeated typed agent-framework regression')
+              if int(suite.attrib['tests']) != len(cases) or any(int(suite.attrib.get(key, '0')) != 0 for key in ('failures', 'errors', 'skipped')):
+                  raise SystemExit('Typed agent-framework totals do not match passing execution')
+              if any(case.findall('failure') or case.findall('error') or case.findall('skipped') for case in cases):
+                  raise SystemExit('Typed agent-framework regression did not pass')
+              print(f'Verified {len(cases)} {qualified} cases; no installed-device claim')
+          PYAGENT
       - name: Require typed compute Activity and private recovery regressions
         run: |
           python - <<'PYCOMPUTE'
@@ -3439,6 +4011,33 @@ jobs:
               raise SystemExit("Saved component summary totals contradict executed cases")
           print(f"Verified {len(cases)} simulated saved component summary tests; no catalog resolution or installed-device claim")
           PYTEST
+      - name: Require summary finding-directed action regressions to execute
+        run: |
+          python - <<'PYTEST'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          qualified = "ai.pickyour.android.preview.SummaryFindingActionActivityTest"
+          report = pathlib.Path(f"preview/build/test-results/testDebugUnitTest/TEST-{qualified}.xml")
+          suite = ET.parse(report).getroot()
+          expected = {
+              "completedCheckCountsStaySeparateAndNoDestinationIsInventedWithoutARecordedSelection",
+              "failedObservationOpensItsAffectedRecordedComponentWithoutWriting",
+              "pendingEditsRetireTheFindingActionAndItsCounts",
+              "pauseRetiresTheActionAndResumeOffersOnlyAFreshCurrentDestination",
+              "replacingTheDraftCannotReplayAnOldFindingAction",
+          }
+          cases = suite.findall("testcase")
+          names = [case.attrib.get("name") for case in cases]
+          if suite.attrib.get("name") != qualified or any(case.attrib.get("classname") != qualified for case in cases):
+              raise SystemExit("Foreign summary finding-action results")
+          if set(names) != expected or len(names) != len(set(names)):
+              raise SystemExit("Missing, unexpected or repeated summary finding-action regression")
+          if any(case.findall("failure") or case.findall("error") or case.findall("skipped") for case in cases):
+              raise SystemExit("Summary finding-action regression did not pass")
+          if int(suite.attrib["tests"]) != len(cases) or any(int(suite.attrib[key]) != 0 for key in ("failures", "errors", "skipped")):
+              raise SystemExit("Summary finding-action totals contradict executed cases")
+          print(f"Verified {len(cases)} simulated summary finding-action tests; no remedy, readiness or installed-device claim")
+          PYTEST
       - name: Require local help and public-report consent regressions to execute
         run: |
           python - <<'PYTEST'
@@ -3531,6 +4130,29 @@ jobs:
               raise SystemExit("Retained-revision pair result count does not match executed cases")
           print(f"Verified {len(cases)} simulated retained-revision pair tests; no installed-device claim")
           PYTEST
+      - name: Require bounded current-check announcement regressions (part of #101)
+        run: |
+          python - <<'PYCHECKANNOUNCE'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          name = "ai.pickyour.android.preview.CurrentDraftCheckAnnouncementTest"
+          expected = {
+              "repeatedSameReasonRendersKeepTheStatusTextAndSendItOnOnlyWhenTheWordsChange",
+              "typingIntoTheDraftTitleSetsTheCheckStatusAndItsSummaryCopyOnlyOnTheFirstKeystroke",
+          }
+          suite = ET.parse(pathlib.Path("preview/build/test-results/testDebugUnitTest") / f"TEST-{name}.xml").getroot()
+          cases = suite.findall("testcase")
+          names = [case.attrib.get("name") for case in cases]
+          if suite.attrib.get("name") != name or any(case.attrib.get("classname") != name for case in cases):
+              raise SystemExit("Foreign current-check announcement report")
+          if set(names) != expected or len(names) != len(expected):
+              raise SystemExit("Missing, unexpected or repeated current-check announcement regression")
+          if int(suite.attrib.get("tests", "-1")) != len(cases) or any(int(suite.attrib.get(key, "-1")) != 0 for key in ("failures", "errors", "skipped")):
+              raise SystemExit("Current-check announcement regression totals did not pass")
+          if any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
+              raise SystemExit("Current-check announcement regression did not execute successfully")
+          print(f"Verified {len(cases)} simulated current-check announcement cases; no TalkBack or installed-device claim")
+          PYCHECKANNOUNCE
       - name: Require actual current-draft Activity reevaluation regressions
         run: |
           python - <<'PYCURRENT'
@@ -4527,7 +5149,8 @@ jobs:
     name: Installed synthetic Android preview (hosted KVM)
     needs: android-preview
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Four cases took 23m10s to 24m38s on 2026-12-17 PR runs; the fifth (cloud backup) went past 25m.
+    timeout-minutes: 30
     env:
       PYAI_EMULATOR_MODE: kvm
       PYAI_EMULATOR_DISPLAY_PROFILE: raster-720x1280-280
@@ -4599,7 +5222,7 @@ jobs:
                   receipt["unsigned_apk_sha256"] == context["unsigned_apk_sha256"] and
                   receipt["emulator_binary_sha256"] == boundary["emulator_package"]["binary_sha256"],
                   "The boundary and installed receipts must identify the same source, APK and emulator binary")
-          print("All four installed AOSP-emulator cases passed with the exact original KVM ACL restored; physical-device acceptance remains separate")
+          print("All five installed AOSP-emulator cases passed with the exact original KVM ACL restored; physical-device acceptance remains separate")
           PYSMOKE
       - name: Retain installed-emulator observations
         if: always()
