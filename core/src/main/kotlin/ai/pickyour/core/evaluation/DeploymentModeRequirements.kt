@@ -44,7 +44,12 @@ enum class SlotStatus {
     RETAINED_NOT_NEEDED,
     /** Not needed, or optional, and nothing is saved for this kind. */
     NOT_SELECTED,
-    /** Applicability waits for a mode decision; any saved selections are retained. */
+    /**
+     * Applicability is not decided here; any saved selections are retained. This covers two cases,
+     * so presentation must branch on [ModeRequirementReason]: [ModeRequirementReason.MODE_UNRESOLVED]
+     * waits for a mode decision, while [ModeRequirementReason.HYBRID_SERVING_PATH_UNDECIDED] has a
+     * resolved `hybrid` mode and waits for a serving-path decision.
+     */
     AWAITING_MODE,
     /** Optional, with enabled selections but none in the `primary` role. */
     SELECTED_WITHOUT_PRIMARY,
@@ -83,6 +88,7 @@ class DeploymentModeRequirements internal constructor(val mode: DeploymentMode?,
     fun kind(kind: String): KindRequirementGuidance? = kinds.firstOrNull { it.kind == kind }
     val unmetKinds: List<String> get() = kinds.filter { it.unmet }.map { it.kind }
     val retainedNotNeededKinds: List<String> get() = kinds.filter { it.status == SlotStatus.RETAINED_NOT_NEEDED }.map { it.kind }
+    /** Kinds in [SlotStatus.AWAITING_MODE]; read each kind's reason to tell a mode wait from a hybrid serving-path wait. */
     val awaitingModeKinds: List<String> get() = kinds.filter { it.status == SlotStatus.AWAITING_MODE }.map { it.kind }
     override fun equals(other: Any?) = other is DeploymentModeRequirements && mode == other.mode && kinds == other.kinds
     override fun hashCode() = 31 * (mode?.hashCode() ?: 0) + kinds.hashCode()
@@ -98,8 +104,17 @@ class RequirementTransition internal constructor(
         Collections.unmodifiableList(after.kinds.filter { test(before.kind(it.kind), it) }.map { it.kind })
     /** Needed and unmet now, but not unmet before (including a kind that only became needed). */
     val newlyUnmet: List<String> = changed { old, new -> new.unmet && old?.unmet != true }
-    /** Unmet before and no longer unmet: satisfied, or no longer needed. */
-    val resolved: List<String> = changed { old, new -> old?.unmet == true && !new.unmet }
+    /**
+     * Unmet before and no longer unmet: satisfied, or no longer needed. A kind that only moved into
+     * [SlotStatus.AWAITING_MODE] is undecided, not resolved, and is listed in [newlyAwaitingMode].
+     */
+    val resolved: List<String> = changed { old, new ->
+        old?.unmet == true && !new.unmet && new.status != SlotStatus.AWAITING_MODE
+    }
+    /** Kinds that moved into [SlotStatus.AWAITING_MODE], whatever they were before (for example a gap left undecided). */
+    val newlyAwaitingMode: List<String> = changed { old, new ->
+        new.status == SlotStatus.AWAITING_MODE && old?.status != SlotStatus.AWAITING_MODE
+    }
     /** Saved selections that this change left in place while their kind stopped being needed. */
     val newlyRetainedNotNeeded: List<String> = changed { old, new ->
         new.status == SlotStatus.RETAINED_NOT_NEEDED && old?.status != SlotStatus.RETAINED_NOT_NEEDED

@@ -42,8 +42,11 @@ and is never guessed.
 - `DraftCurrentInputs.deploymentModeRequirements(source)` resolves the mode from
   the same pinned catalog as current-draft evaluation.
 - `DeploymentModeRequirementGuidance.transition(before, after)` lists
-  `newlyUnmet`, `resolved`, `newlyRetainedNotNeeded` and `requirementChanged`
-  kinds, so a committed action can carry a visible change description.
+  `newlyUnmet`, `resolved`, `newlyAwaitingMode`, `newlyRetainedNotNeeded` and
+  `requirementChanged` kinds, so a committed action can carry a visible change
+  description. A kind that only moved into `AWAITING_MODE` (the mode was disabled,
+  or `self_hosted` switched to `hybrid`) is listed in `newlyAwaitingMode`, never in
+  `resolved`: it is undecided, not satisfied or no longer needed.
 
 Presence status:
 
@@ -54,7 +57,10 @@ Presence status:
   secondary is never promoted.
 - `RETAINED_NOT_NEEDED`: not needed in this mode, but saved work is kept exactly
   as entered, including settings and links.
-- `AWAITING_MODE`: applicability waits for a mode decision; saved work is kept.
+- `AWAITING_MODE`: applicability is not decided here; saved work is kept. It
+  covers two cases, so presentation must branch on `reason`: `MODE_UNRESOLVED`
+  waits for a mode decision, while `HYBRID_SERVING_PATH_UNDECIDED` has a resolved
+  `hybrid` mode and waits for a serving-path decision.
 - `NOT_SELECTED` and `SELECTED_WITHOUT_PRIMARY` for kinds with nothing saved or
   optional kinds without a primary.
 

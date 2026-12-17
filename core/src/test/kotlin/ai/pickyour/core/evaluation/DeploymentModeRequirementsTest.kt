@@ -190,6 +190,10 @@ class DeploymentModeRequirementsTest {
         val base = DraftContent(components = DraftSelections(listOf(row("deployment_mode"), row("model"), row("hosting_platform"))))
         val store = LocalDraftStore(root)
         var draft = (store.save(null, base, emptyMap()) as DraftSave.Saved).draft
+        // The fixture mode is self_hosted, so the three self-hosted kinds start unmet.
+        val selfHostedStart = pins.deploymentModeRequirements(draft)
+        assertEquals(DeploymentMode.SELF_HOSTED, selfHostedStart.mode)
+        assertEquals(selfHosted, selfHostedStart.unmetKinds)
         val seen = mutableMapOf<String, DeploymentModeRequirements>()
         for (mode in listOf("managed", "hybrid")) {
             val content = (DraftSelectionCommands.apply(draft.content, SelectionCommand.Replace("sel_deployment_mode",
@@ -200,7 +204,19 @@ class DeploymentModeRequirementsTest {
         }
         assertEquals(DeploymentMode.MANAGED, seen.getValue("managed").mode)
         assertEquals(DeploymentMode.HYBRID, seen.getValue("hybrid").mode)
-        assertEquals(selfHosted, DeploymentModeRequirementGuidance.transition(seen.getValue("managed"), seen.getValue("hybrid")).requirementChanged)
+        val managedToHybrid = DeploymentModeRequirementGuidance.transition(seen.getValue("managed"), seen.getValue("hybrid"))
+        assertEquals(selfHosted, managedToHybrid.requirementChanged)
+        assertEquals(selfHosted, managedToHybrid.newlyAwaitingMode)
+        assertEquals(emptyList<String>(), managedToHybrid.resolved)
+
+        // self_hosted to hybrid leaves the self-hosted gaps undecided; it never reports them as resolved.
+        val selfToHybrid = DeploymentModeRequirementGuidance.transition(selfHostedStart, seen.getValue("hybrid"))
+        assertEquals(emptyList<String>(), selfToHybrid.resolved)
+        assertEquals(selfHosted, selfToHybrid.newlyAwaitingMode)
+        assertEquals(emptyList<String>(), selfToHybrid.newlyUnmet)
+        selfHosted.forEach {
+            assertEquals(ModeRequirementReason.HYBRID_SERVING_PATH_UNDECIDED, seen.getValue("hybrid").kind(it)!!.reason)
+        }
 
         val disabled = (DraftSelectionCommands.apply(draft.content, SelectionCommand.SetEnabled("sel_deployment_mode", false), snapshot)
             as SelectionEdit.Ready).content
@@ -208,7 +224,16 @@ class DeploymentModeRequirementsTest {
         val unresolved = pins.deploymentModeRequirements(draft)
         assertNull(unresolved.mode)
         assertEquals(infrastructure, unresolved.awaitingModeKinds)
+        infrastructure.forEach { assertEquals(ModeRequirementReason.MODE_UNRESOLVED, unresolved.kind(it)!!.reason) }
         assertEquals(listOf("sel_hosting_platform"), unresolved.kind("hosting_platform")!!.enabledSelectionIds)
+
+        // Disabling the mode awaits a decision for every mode-dependent kind; none of them is resolved.
+        val selfToUnresolved = DeploymentModeRequirementGuidance.transition(selfHostedStart, unresolved)
+        assertEquals(emptyList<String>(), selfToUnresolved.resolved)
+        assertEquals(infrastructure, selfToUnresolved.newlyAwaitingMode)
+        val hybridToUnresolved = DeploymentModeRequirementGuidance.transition(seen.getValue("hybrid"), unresolved)
+        assertEquals(emptyList<String>(), hybridToUnresolved.resolved)
+        assertEquals(listOf("hosting_platform"), hybridToUnresolved.newlyAwaitingMode)
         assertEquals(3, draft.content.components.selections.size)
     }
 
