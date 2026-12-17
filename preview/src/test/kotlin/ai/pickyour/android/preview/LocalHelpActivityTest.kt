@@ -1,5 +1,6 @@
 package ai.pickyour.android.preview
 
+import ai.pickyour.core.configuration.EnvironmentAdmission
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -199,6 +200,9 @@ class LocalHelpActivityTest {
         assertEquals(activity.getString(R.string.help_catalog_unavailable),
             loading.findViewById<TextView>(R.id.help_catalog_identity).text.toString())
         assertFalse(capturedText.contains("catalog.fixture.1"))
+        val admitted = EnvironmentBootstrap.read(activity) as? EnvironmentAdmission.SyntheticPreview
+        assertNotNull(admitted)
+        assertTrue("admission line missing while loading", capturedText.contains("Configured catalog schema version: ${admitted!!.catalogSchemaVersion}"))
 
         await { button(R.string.retry_catalog).isEnabled }
         assertSame(loading, dialog())
