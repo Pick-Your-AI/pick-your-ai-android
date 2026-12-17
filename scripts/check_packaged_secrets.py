@@ -28,8 +28,9 @@ The preview job runs it in two steps:
 
 `inspect` fails closed when a canary is missing or malformed, or when the Gradle user
 home no longer carries the seeded property, so a removed seed step can't turn the check
-into a silent pass. Findings name only the seed kind and the APK entry (an index when
-the entry name is unusual); no canary, path or APK text is ever printed.
+into a silent pass. Findings name only the seed kind and the APK entry, as an index when
+the entry name is unusual or itself carries a seed or path; no canary, path or other APK
+text is ever printed.
 
 What this does not prove: the preview has no release variant (release is disabled in
 `preview/build.gradle.kts`), so this is the packaged debug preview, not a signed release.
@@ -182,8 +183,12 @@ def scan_archive(data: bytes, search: list[tuple[bytes, str]], *, nested: bool,
         raise InspectionFailure("ARCHIVE_UNREADABLE") from None
     require(len(entries) <= MAX_ENTRIES, "ARCHIVE_ENTRY_LIMIT")
     for index, info in enumerate(entries):
-        label = entry_label(index, info.filename, parent)
+        name_kinds = matches(info.filename.encode("utf-8", "surrogatepass"), search)
+        # A name that carries a seed or a path is never printed, even in the safe charset.
+        label = entry_label(index, "" if name_kinds else info.filename, parent)
         if info.is_dir():
+            for kind in sorted(name_kinds):
+                findings.append((label + " (name)", kind))
             continue
         require(info.file_size <= MAX_ENTRY_BYTES, "ARCHIVE_ENTRY_SIZE_LIMIT")
         budget[0] -= info.file_size
@@ -193,7 +198,7 @@ def scan_archive(data: bytes, search: list[tuple[bytes, str]], *, nested: bool,
         except (zipfile.BadZipFile, OSError, ValueError, RuntimeError, NotImplementedError):
             raise InspectionFailure("ARCHIVE_ENTRY_UNREADABLE") from None
         count += 1
-        for kind in sorted(matches(info.filename.encode("utf-8", "surrogatepass"), search)):
+        for kind in sorted(name_kinds):
             findings.append((label + " (name)", kind))
         for kind in sorted(matches(content, search)):
             findings.append((label, kind))

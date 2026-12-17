@@ -39,15 +39,16 @@ actually came out of the build.
 The inspection fails closed. A missing or malformed seed, or a Gradle user home that
 no longer carries the seeded property, fails the step, so removing the seed step can't
 turn the check into a silent pass. Findings name only the seed or metadata kind and the
-APK entry (an `entry #N` index when the name has unusual characters); no seed, path or
-APK text is printed.
+APK entry, as an `entry #N` index when the name has unusual characters or itself carries
+a seed or path; no seed, path or other APK text is printed.
 
 The synthetic regressions in
 [`test_android_packaged_secrets.py`](../scripts/tests/test_android_packaged_secrets.py)
 run in the Core job's `test_android*.py` discovery and again before the inspection.
 They prove each seed is caught in a compressed dex, a UTF-16 string pool, upper case,
 a nested jar, an entry name and the archive comment, that build-machine paths and the
-host name are caught, and that nothing secret reaches the output.
+host name are caught, and that nothing secret reaches the output, including when the
+leak is in an entry's name.
 
 ## What this does not prove
 

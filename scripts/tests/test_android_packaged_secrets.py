@@ -169,6 +169,18 @@ class InspectionTest(SeededRun):
             with self.subTest(channel=name):
                 self.assertEqual(self.kinds(path), {"seeded-gradle-project-property"})
 
+    def test_an_entry_name_that_leaks_is_reported_by_index_only(self):
+        for directory in (False, True):
+            entries = dict(CLEAN_ENTRIES)
+            name = f"assets/{self.canaries[1]}" + ("/" if directory else ".json")
+            entries[name] = b"" if directory else b"{}"
+            findings, _ = check.inspect(self.apk(entries), self.seeded, {})
+            with self.subTest(directory=directory):
+                self.assertEqual({kind for _, kind in findings}, {"seeded-gradle-project-property"})
+                for where, _ in findings:
+                    self.assertTrue(where == "raw APK bytes" or where.startswith("entry #"), where)
+                    self.assertNotIn(self.canaries[1].split("-", 1)[1], where)
+
     def test_findings_name_the_entry_but_not_unusual_names(self):
         entries = dict(CLEAN_ENTRIES)
         entries["assets/ok.txt"] = self.canaries[2].encode()
@@ -223,6 +235,19 @@ class CommandLineTest(SeededRun):
         self.assertEqual(code, 1)
         self.assertIn("classes.dex: seeded-environment-variable", err)
         self.assertIn("classes.dex: runner-workspace-path", err)
+        for value in self.canaries + [canary.split("-", 1)[1] for canary in self.canaries]:
+            self.assertNotIn(value, out + err)
+        self.assertNotIn("/home/runner", out + err)
+
+    def test_a_leak_in_an_entry_name_or_nested_name_is_not_printed(self):
+        entries = dict(CLEAN_ENTRIES)
+        entries[f"assets/{self.canaries[2]}.json"] = b"{}"
+        entries["assets/home/runner/work/app/app.jar"] = nested_jar({f"{self.canaries[0]}.txt": b"x"})
+        code, out, err = self.run_main(self.apk(entries))
+        self.assertEqual(code, 1)
+        self.assertIn("(name): seeded-gradle-user-home-property", err)
+        self.assertIn("(name): seeded-environment-variable", err)
+        self.assertIn("(name): runner-workspace-path", err)
         for value in self.canaries + [canary.split("-", 1)[1] for canary in self.canaries]:
             self.assertNotIn(value, out + err)
         self.assertNotIn("/home/runner", out + err)
