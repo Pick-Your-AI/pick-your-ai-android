@@ -930,6 +930,7 @@ internal class SelectionEditSection(private val activity: Activity,
         val editor = EditText(activity).apply {
             id = View.generateViewId(); setText(value); setSelectAllOnFocus(false)
             isSaveEnabled = false // Only the bounded primitive checkpoint retains this raw input.
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING

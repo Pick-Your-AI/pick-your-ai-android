@@ -269,3 +269,39 @@ This is a source check. It does not inspect third-party libraries, reflection, p
 built from strings, a release build or a device, and it runs no backup or restore. #89's
 installed backup/restore evidence, Keystore and session-secret protection, account-switch
 isolation and receiving review stay open.
+
+## Typed text stays out of autofill, keyboard learning and the clipboard
+
+Draft titles, workload context, catalog searches, workload answers and every typed
+setting are private workload content. Each editable field asks the keyboard for no
+personalized learning (`IME_FLAG_NO_PERSONALIZED_LEARNING`) and opts out of autofill
+(`View.IMPORTANT_FOR_AUTOFILL_NO`, or `NO_EXCLUDE_DESCENDANTS` on a container), so a
+keyboard app is not asked to learn the text and an autofill service is not handed it.
+Nothing in the app writes to the clipboard, where any other app could read it.
+`scripts/check_text_input_privacy.py` (part of #89) keeps that true in the source.
+
+| Rule | Rejected in `core/src/main` and `preview/src/main` |
+| --- | --- |
+| `editor-unconfigured` | An `EditText`, `AutoCompleteTextView`, `MultiAutoCompleteTextView`, `SearchView`, `TextInputEditText`, AppCompat or `ExtractEditText` construction not configured in place with `.apply { ... }`; a subclass declaration fails the same way until it is reviewed |
+| `editor-keyboard-learning` | Such an `.apply` block with no `imeOptions` assignment that keeps `IME_FLAG_NO_PERSONALIZED_LEARNING` |
+| `editor-autofill` | Such an `.apply` block that does not set `importantForAutofill` to `IMPORTANT_FOR_AUTOFILL_NO` or `IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS` |
+| `keyboard-learning-assignment` | Any `imeOptions =` or `setImeOptions(...)` that leaves the flag out or masks bits away (`and`, `xor`, `inv()`) |
+| `autofill-assignment` | Any `importantForAutofill =` or `setImportantForAutofill(...)` that does not name one of the two opt-out values |
+| `autofill-opt-in` | `IMPORTANT_FOR_AUTOFILL_YES` or `_AUTO`, autofill hints, `AutofillManager` and `AutofillValue` |
+| `clipboard` | `ClipboardManager`, `CLIPBOARD_SERVICE`, `ClipData`, `ClipDescription`, `primaryClip`/`setPrimaryClip` and Compose's `LocalClipboard` |
+| `compose-text-field` | Compose `TextField`, `OutlinedTextField`, `BasicTextField` and the secure variants, which need their own reviewed rule |
+
+XML in every non-test source set of every module is parsed too: an editable text element
+must set `android:importantForAutofill` to `no` or `noExcludeDescendants`
+(`editor-autofill`) and `android:imeOptions` with `flagNoPersonalizedLearning`
+(`editor-keyboard-learning`), and any element with `android:autofillHints` or an
+`android:importantForAutofill` of `yes` or `auto` fails (`autofill-opt-in`). The preview
+ships no layout XML today. Comments, string literals, test source sets and failure
+handling work as for the certificate guard, whose XML and source helpers it reuses.
+`scripts/tests/test_android_text_input_privacy.py` proves each rule and the real
+repository in the existing `test_android*.py` CI step, and `PreviewActivityTest` checks
+that every editor on the launch screen reports both opt-outs at runtime.
+
+This is a source check. The keyboard flag is a request that an input method may ignore,
+and the guard does not inspect third-party libraries, reflection, OS accessibility
+services, a release build or a device.
