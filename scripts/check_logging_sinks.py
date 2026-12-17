@@ -15,8 +15,10 @@ handler or process exit summary (where a crash report starts), `StrictMode` pena
 (which write stack traces to logcat or DropBox), `DropBoxManager`, heap dumps and method
 tracing (`android.os.Debug`), system trace sections (`Trace`, `TraceCompat`,
 `androidx.tracing`), `dumpsys` output (`dump` overrides, `Dumpable`), WebView remote debugging, main-looper message
-logging, `Thread.dumpStack` and the common crash-reporting, performance-monitoring and
-session-replay SDKs.
+logging, `EventLog`, `Thread.dumpStack`, system heap dumps and on-device profiling,
+coroutine debug dumps, the platform's `ApplicationErrorReport` and the common
+crash-reporting, performance-monitoring and session-replay SDKs. After a wildcard import
+of `android.os` or `android.util`, any bare `Debug`, `Trace` or `Log` is a finding.
 
 Comments and string literals are removed before matching, so prose that mentions a sink
 is allowed; code inside a `${...}` string template is still checked. Findings name
@@ -44,7 +46,9 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"\bandroid\s*\.\s*util\s*\.\s*Log\b|"
         rf"(?<![\w.])Log\s*(?:\.\s*{LOG_METHODS}\s*\(|::\s*{LOG_METHODS}\b)|"
         # LogPrinter writes to logcat; message logging prints every main-looper dispatch.
-        r"\bLogPrinter\b|\bsetMessageLogging\b|\bmessageLogging\b")),
+        r"\bLogPrinter\b|\bsetMessageLogging\b|\bmessageLogging\b|"
+        # EventLog writes to logcat's `events` buffer.
+        r"\bEventLog\b")),
     ("stdout-print", re.compile(
         r"(?<![\w.])(?:kotlin\s*\.\s*io\s*\.\s*)?print(?:ln)?\s*\(|::\s*print(?:ln)?\b")),
     ("system-stream", re.compile(r"\bSystem\s*\.\s*(?:out|err)\b")),
@@ -69,7 +73,13 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("debug-dump", re.compile(
         r"\bandroid\s*\.\s*os\s*\.\s*Debug\b|"
         r"\bDebug\s*(?:\.|::)\s*(?:dumpHprofData|dumpService|attachJvmtiAgent|"
-        r"(?:start|stop)(?:Method|Native)Tracing\w*|enableEmulatorTraceOutput)\b")),
+        r"(?:start|stop)(?:Method|Native)Tracing\w*|enableEmulatorTraceOutput)\b|"
+        # System-taken heap dumps and on-device profiling (Android 15 ProfilingManager,
+        # androidx.core requestProfiling), and kotlinx coroutine dumps to standard output.
+        r"\b(?:setWatchHeapLimit|ProfilingManager|ProfilingTrigger|addProfilingTriggers|"
+        r"requestProfiling|registerForAllProfilingResults|"
+        r"(?:JavaHeapDump|HeapProfile|StackSampling|SystemTrace)RequestBuilder|DebugProbes)\b|"
+        r"\bkotlinx\s*\.\s*coroutines\s*\.\s*debug\b")),
     ("system-trace", re.compile(
         r"\bandroid\s*\.\s*os\s*\.\s*Trace\b|\bandroidx\s*\.\s*tracing\b|\bTraceCompat\b|"
         r"\bTrace\s*(?:\.|::)\s*(?:beginSection|endSection|beginAsyncSection|endAsyncSection|"
@@ -84,7 +94,24 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"com\s*\.\s*raygun|(?:com|io)\s*\.\s*rollbar|io\s*\.\s*opentelemetry|"
         r"com\s*\.\s*google\s*\.\s*firebase\s*\.\s*perf|com\s*\.\s*dynatrace|"
         r"com\s*\.\s*appdynamics|com\s*\.\s*splunk\s*\.\s*rum|com\s*\.\s*uxcam|"
-        r"com\s*\.\s*smartlook|com\s*\.\s*logrocket|com\s*\.\s*heapanalytics)\b")),
+        r"com\s*\.\s*smartlook|com\s*\.\s*logrocket|com\s*\.\s*heapanalytics|"
+        r"com\s*\.\s*microsoft\s*\.\s*clarity|com\s*\.\s*fullstory|com\s*\.\s*posthog|"
+        r"com\s*\.\s*contentsquare|io\s*\.\s*bitdrift|com\s*\.\s*shakebugs|leakcanary)\b|"
+        # The platform's own crash report, sent to the installer through ACTION_APP_ERROR.
+        r"\b(?:ApplicationErrorReport|ACTION_APP_ERROR)\b")),
+)
+
+# After a wildcard import of the package, a bare `Debug`, `Trace` or `Log` is the platform
+# class, and scope functions (`with(Debug) { dumpHprofData(p) }`) or a call on the next
+# line reach its members without any token the rules above see. In such a file every bare
+# reference is a finding.
+WILDCARD_RULES: tuple[tuple[re.Pattern[str], str, re.Pattern[str]], ...] = (
+    (re.compile(r"^\s*import\s+android\s*\.\s*os\s*\.\s*\*", re.M),
+     "debug-dump", re.compile(r"(?<![\w.])Debug\b")),
+    (re.compile(r"^\s*import\s+android\s*\.\s*os\s*\.\s*\*", re.M),
+     "system-trace", re.compile(r"(?<![\w.])Trace\b")),
+    (re.compile(r"^\s*import\s+android\s*\.\s*util\s*\.\s*\*", re.M),
+     "android-log", re.compile(r"(?<![\w.])Log\b")),
 )
 
 
@@ -183,10 +210,12 @@ def strip_code(text: str) -> str:
 
 def scan_text(text: str) -> list[tuple[int, str]]:
     findings: list[tuple[int, str]] = []
-    for number, line in enumerate(strip_code(text).split("\n"), start=1):
-        for rule, pattern in RULES:
-            if pattern.search(line):
-                findings.append((number, rule))
+    stripped = strip_code(text)
+    rules = RULES + tuple(
+        (rule, pattern) for wildcard, rule, pattern in WILDCARD_RULES if wildcard.search(stripped))
+    for number, line in enumerate(stripped.split("\n"), start=1):
+        for rule in dict.fromkeys(rule for rule, pattern in rules if pattern.search(line)):
+            findings.append((number, rule))
     return findings
 
 

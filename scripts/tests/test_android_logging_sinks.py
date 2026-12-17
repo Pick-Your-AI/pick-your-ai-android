@@ -148,10 +148,61 @@ class LoggingSinkRulesTest(unittest.TestCase):
             "import com.logrocket.core.SDK": "crash-reporter",
             "import com.heapanalytics.android.Heap": "crash-reporter",
             'val s = "${Trace.beginSection(draft.name)}"': "system-trace",
+            "EventLog.writeEvent(1, draft.name)": "android-log",
+            "import android.util.EventLog": "android-log",
+            "activityManager.setWatchHeapLimit(limit)": "debug-dump",
+            "import android.os.ProfilingManager": "debug-dump",
+            "import androidx.core.os.requestProfiling": "debug-dump",
+            "JavaHeapDumpRequestBuilder().build()": "debug-dump",
+            "SystemTraceRequestBuilder().build()": "debug-dump",
+            "manager.addProfilingTriggers(triggers)": "debug-dump",
+            "import kotlinx.coroutines.debug.DebugProbes": "debug-dump",
+            "DebugProbes.dumpCoroutines()": "debug-dump",
+            "import com.microsoft.clarity.Clarity": "crash-reporter",
+            "import com.fullstory.FS": "crash-reporter",
+            "import com.posthog.android.PostHogAndroid": "crash-reporter",
+            "import com.contentsquare.android.Contentsquare": "crash-reporter",
+            "import io.bitdrift.capture.Capture": "crash-reporter",
+            "import com.shakebugs.shake.Shake": "crash-reporter",
+            "import leakcanary.LeakCanary": "crash-reporter",
+            "import android.app.ApplicationErrorReport": "crash-reporter",
+            "startActivity(Intent(Intent.ACTION_APP_ERROR))": "crash-reporter",
         }
         for source, rule in cases.items():
             with self.subTest(source=source):
                 self.assertIn(rule, rules(source))
+
+    def test_wildcard_imports_do_not_hide_platform_debug_trace_or_log(self):
+        cases = {
+            "import android.os.*\nfun f(p: String) { with(Debug) { dumpHprofData(p) } }": "debug-dump",
+            "import android.os.*\nfun f(p: String) { Debug.apply { dumpHprofData(p) } }": "debug-dump",
+            "import android.os.*\nfun f(p: String) { Debug\n  .dumpHprofData(p) }": "debug-dump",
+            "import android.os.*\nfun f(n: String) = Trace.run { beginSection(n) }": "system-trace",
+            "import android.os.*\nfun f(n: String) { Trace\n  .beginSection(n) }": "system-trace",
+            "import android.os.*;\nclass C { void f() { Debug.dumpHprofData(p); } }": "debug-dump",
+            "import android.util.*\nfun f(s: String) { Log\n  .d(TAG, s) }": "android-log",
+            "import android.util.*\nfun f(s: String) = with(Log) { d(TAG, s) }": "android-log",
+        }
+        for source, rule in cases.items():
+            with self.subTest(source=source):
+                self.assertIn(rule, rules(source))
+
+    def test_bare_names_are_allowed_without_a_platform_wildcard_import(self):
+        allowed = [
+            "import ai.pickyour.core.cache.*\nval t = Trace(draft.id)\nval d = Debug.label",
+            "import java.nio.file.StandardOpenOption.*\nval log = Log(entries)",
+            "// import android.os.*\nval t = Trace(draft.id)",
+            'val s = "import android.os.*"\nval t = Trace(draft.id)',
+            "import android.os.Bundle\nval t = Trace(draft.id)",
+            "import android.os.*\nval t = DraftTrace(1)\nval d = isDebugBuild\nval x = state.Debug",
+            "val label = EventLogLabel\nval heap = watchHeapLimitLabel",
+        ]
+        for source in allowed:
+            with self.subTest(source=source):
+                self.assertEqual([], rules(source))
+
+    def test_one_finding_per_rule_per_line(self):
+        self.assertEqual([(2, "debug-dump")], check.scan_text("import android.os.*\nDebug.dumpHprofData(p)"))
 
     def test_side_channel_prose_and_lookalike_names_are_allowed(self):
         allowed = [
