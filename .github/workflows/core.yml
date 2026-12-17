@@ -1629,6 +1629,10 @@ jobs:
           python -m unittest discover -s scripts/tests -p 'test_delivery_ledger.py'
       - name: Check wrapper integrity
         run: sha256sum --check gradle/wrapper/wrapper.sha256
+      - name: Seed canary credentials into the build environment
+        # Part of #89: fresh fake credentials in the environment, a Gradle project
+        # property and the Gradle user home; the packaged APK must contain none of them.
+        run: python scripts/check_packaged_secrets.py seed --github-env "$GITHUB_ENV"
       - name: Compile unsigned preview, run lint and simulated UI tests
         run: ./gradlew --no-daemon --dependency-verification=strict --init-script scripts/runtime_inventory.init.gradle.kts -PandroidPreview=true :preview:assembleDebug :preview:lintDebug :preview:testDebugUnitTest runtimeInventory
       - name: Require legacy Back confirmation regressions
@@ -1776,6 +1780,10 @@ jobs:
           python -m unittest discover -s scripts/tests -p 'test_preview_policy.py'
           python scripts/check_preview_policy.py --aapt2 "$ANDROID_HOME/build-tools/35.0.0/aapt2"
           python scripts/check_preview_policy_guards.py --aapt2 "$ANDROID_HOME/build-tools/35.0.0/aapt2" --android-jar "$ANDROID_HOME/platforms/android-35/android.jar"
+      - name: Reject seeded credentials and build-machine metadata in the packaged preview
+        run: |
+          python -m unittest discover -s scripts/tests -p 'test_android_packaged_secrets.py'
+          python scripts/check_packaged_secrets.py inspect --apk preview/build/outputs/apk/debug/preview-debug-unsigned.apk
       - name: Require synthetic scenario admission regressions to execute
         run: |
           python - <<'PYSCENARIOS'
