@@ -275,20 +275,21 @@ explicit temporary device-access boundary described above.
 The successful Linux job exposes the unsigned APK's SHA-256 and its immutable
 uploaded artifact ID as job outputs. The installed job requires a single nonempty
 numeric artifact ID, downloads only that ID from the same workflow run with pinned
-`actions/download-artifact` v4.3.0, and compares the APK bytes against the producer's
+`actions/download-artifact` v8.0.2, and compares the APK bytes against the producer's
 separate digest before signing or installation. Both checkouts must match the same
 workflow commit. The build/lint/simulation job must succeed before the installed
 job can start. A missing handoff or a different APK cannot become installed evidence;
 the digest alone is not a publisher attestation or release signature.
 
 The download explicitly sets `merge-multiple: true` while still accepting only one
-numeric artifact ID. In the pinned action's
-[extraction implementation](https://github.com/actions/download-artifact/blob/d3f86a106a0bac45b974a628896c90dbdf5c8093/src/download-artifact.ts),
-an ID-only lookup otherwise adds the artifact-name directory even when the list
-contains one ID. The explicit setting restores the archive's `outputs/...` path
-directly under `preview/build`, matching the harness; it broadens no artifact selection.
-The workflow layout regression applies those pinned extraction rules and reproduces
-the wrong nested APK path when the setting is removed.
+numeric artifact ID. In the pinned v8.0.2 action's
+[extraction implementation](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/src/download-artifact.ts),
+a single artifact (`artifacts.length === 1`) extracts directly into `path` even
+without `merge-multiple`, while multiple IDs without `merge-multiple` add the
+artifact-name directory. Keeping `merge-multiple: true` preserves the flat extraction
+destination explicitly and broadens no artifact selection. The workflow layout
+regression applies those pinned extraction rules, confirming direct extraction for
+a single ID and reproducing the nested APK path for two IDs without `merge-multiple`.
 
 This change preserves the exact guest user/storage readiness gate, successful
 launch predicate, fresh UI hierarchy rules and all four installed case bodies.
@@ -2884,8 +2885,8 @@ root. The corrected destination is `.`, preserving the APK and all accepted
 environment/test/lint evidence at their declared repository-relative paths.
 
 This behavior is supported by the complete pinned primary implementations:
-[upload search/LCA at ea165f8d](https://github.com/actions/upload-artifact/blob/ea165f8d65b6e75b540449e92b4886f43607fa02/src/shared/search.ts)
-and [download destination at d3f86a10](https://github.com/actions/download-artifact/blob/d3f86a106a0bac45b974a628896c90dbdf5c8093/src/download-artifact.ts).
+[upload search/LCA at cf430e03](https://github.com/actions/upload-artifact/blob/cf430e030ddbb5b0abf93d22962f4752f3646cd9/src/shared/search.ts)
+and [download destination at 9000827c](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/src/download-artifact.ts).
 The one-line workflow correction leaves the exact artifact ID, producer APK
 digest, checkout validation, regular-file/no-symlink requirement and original
 APK hash comparison intact. It changes no KVM, privilege, lifecycle, readiness,
