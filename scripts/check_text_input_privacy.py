@@ -19,13 +19,17 @@ This guard checks the source before anything is built:
   that block must set `imeOptions` with `IME_FLAG_NO_PERSONALIZED_LEARNING` and set
   `importantForAutofill` to `View.IMPORTANT_FOR_AUTOFILL_NO` or
   `View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS`. Only plain statements of that
-  block count: an opt-out inside `if`, `run { }` or a nested editor's own block does not.
+  block on the editor itself count: an opt-out inside `if`, `run { }` or a nested
+  editor's block, the body of an `if`/`else`/`for`/`while`/`when` branch on the line
+  before, one after a `return` or `throw`, or one set on another view does not.
   A subclass declaration counts as a construction with no such block, so it fails closed
   until it is reviewed.
 - An `inputType`, `rawInputType` or `keyListener` assignment, or a `setInputType`,
   `setRawInputType` or `setKeyListener` call, outside a configured editor's block turns
   a plain `TextView` into an editable field, so it fails unless it switches editing off
-  (`InputType.TYPE_NULL`, `0` or `null`).
+  (`InputType.TYPE_NULL`, `0` or `null`). Compound assignments (`+=`, `-=`) and function
+  or property references (`TextView::setInputType`, `View::importantForAutofill`) count
+  as assignments and fail closed.
 - Every `imeOptions =` assignment or `setImeOptions(...)` call anywhere in those sources
   must keep `IME_FLAG_NO_PERSONALIZED_LEARNING` and must not mask bits out (`and`,
   `xor`, `inv()`). Every `importantForAutofill =` assignment or
@@ -36,18 +40,20 @@ This guard checks the source before anything is built:
 - The clipboard is rejected: `ClipboardManager`, `CLIPBOARD_SERVICE`, `ClipData`,
   `ClipDescription`, `primaryClip` and `setPrimaryClip`, Compose's
   `LocalClipboard`/`LocalClipboardManager`, and running the framework's own Copy or Cut
-  from app code (`onTextContextMenuItem(...)`, `android.R.id.copy`/`cut`).
+  from app code (`onTextContextMenuItem(...)`, `android.R.id.copy`/`cut`, accessibility `ACTION_COPY`/`ACTION_CUT`, `KEYCODE_COPY`/`CUT`).
 - Compose text fields (`TextField`, `OutlinedTextField`, `BasicTextField` and the
   `SecureTextField` variants, qualified or not) are rejected as unreviewed text input.
   The preview is built from Android Views; a Compose field needs its own reviewed rule.
 - An import alias (`import android.widget.EditText as Box`) or a `typealias` for an
   editable text view is rejected, since a renamed editor would hide its constructions.
 - XML in every non-test source set of every module is parsed. An editable text element
-  (an editor tag, or any element whose `inputType` is not `none` or that sets `editable`,
-  `numeric`, `digits`, `phoneNumber`, `autoText` or `capitalize`) must set `android:importantForAutofill` to `no` or `noExcludeDescendants` and
+  (an editor tag, `<view class=...>` naming one, or any element whose `inputType` is not
+  `none`, that sets `numeric`, `digits`, `capitalize` or `inputMethod`, or whose
+  `editable`, `phoneNumber` or `autoText` is `true` or a resource reference) must set `android:importantForAutofill` to `no` or `noExcludeDescendants` and
   `android:imeOptions` with `flagNoPersonalizedLearning`. Any element that sets
   `android:autofillHints`, or sets `android:importantForAutofill` to `yes` or `auto`,
-  is rejected.
+  is rejected. A style or theme `<item>` that sets one of those editing attributes is
+  rejected outright (`editable-style`), since every TextView using it would become editable.
 
 Comments and string literals are removed before matching, so prose that names an API is
 allowed; code inside a `${...}` string template is still checked. Findings name only the
@@ -101,19 +107,23 @@ EDITOR_NAMES = ("EditText", "AutoCompleteTextView", "MultiAutoCompleteTextView",
 EDITOR = re.compile(r"(?<![\w.])(?:[A-Za-z_]\w*\s*\.\s*)*(?:" + "|".join(EDITOR_NAMES) + r")\s*\(")
 APPLY = re.compile(r"\s*\.\s*apply\s*\{")
 LEARNING_FLAG = re.compile(r"\bIME_FLAG_NO_PERSONALIZED_LEARNING\b")
-IME_ASSIGNMENT = re.compile(r"(?<![\w.])(?:\w+\s*\.\s*)*imeOptions\s*=(?!=)|\bsetImeOptions\s*\(")
+IME_ASSIGNMENT = re.compile(r"(?<![\w.])(?:\w+\s*\.\s*)*imeOptions\s*[-+*/%]?=(?!=)|\bsetImeOptions\s*\(")
 AUTOFILL_ASSIGNMENT = re.compile(
-    r"(?<![\w.])(?:\w+\s*\.\s*)*importantForAutofill\s*=(?!=)|\bsetImportantForAutofill\s*\(")
+    r"(?<![\w.])(?:\w+\s*\.\s*)*importantForAutofill\s*[-+*/%]?=(?!=)|\bsetImportantForAutofill\s*\(")
 AUTOFILL_OPT_OUT = re.compile(
     r"^\s*(?:android\s*\.\s*view\s*\.\s*)?View\s*\.\s*IMPORTANT_FOR_AUTOFILL_NO(?:_EXCLUDE_DESCENDANTS)?\s*\)?\s*;?\s*$")
 # A key listener or input type turns any TextView into an editable field, so outside a
 # configured editor block these may only switch editing off.
 EDITABLE_ASSIGNMENT = re.compile(
-    r"(?<![\w.])(?:\w+\s*\.\s*)*(?:inputType|rawInputType|keyListener)\s*=(?!=)|"
+    r"(?<![\w.])(?<!\bval\s)(?<!\bvar\s)(?:\w+\s*\.\s*)*(?:inputType|rawInputType|keyListener)\s*[-+*/%]?=(?!=)|"
     r"\bset(?:Raw)?InputType\s*\(|\bsetKeyListener\s*\(")
 NOT_EDITABLE = re.compile(
-    r"^\s*(?:null|(?:android\s*\.\s*text\s*\.\s*)?InputType\s*\.\s*TYPE_NULL|0)\s*\)?\s*;?\s*$")
-MASKING = re.compile(r"\band\b|\bxor\b|\.\s*inv\s*\(|&|\^|~")
+    r"^\s*(?:null|(?:android\s*\.\s*(?:text|view\s*\.\s*inputmethod)\s*\.\s*)?(?:InputType|EditorInfo)"
+    r"\s*\.\s*TYPE_NULL|0)\s*\)?\s*;?\s*$")
+# A previous line that makes the next line its body, so that line runs only sometimes.
+GUARDING_LINE = re.compile(r"(?:^|[;{}])\s*(?:\}\s*)?(?:else\s+)?(?:if|for|while)\b.*\)\s*$|\b(?:else|do)\s*$|->\s*$")
+EARLY_EXIT = re.compile(r"\breturn\b|\bthrow\b")
+MASKING = re.compile(r"\band\b|\bxor\b|\.\s*inv\s*\(|&|\^|~|-")
 CONTINUATION = re.compile(r"(?:\bor|\band|\bxor|[(,+|&^=])\s*$")
 
 RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -121,12 +131,18 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"\bClipboardManager\b|\bCLIPBOARD_SERVICE\b|\bClipData\b|\bClipDescription\b|"
         r"\b(?:set|get|has|clear)?PrimaryClip\w*\b|\bprimaryClip\w*\b|\bLocalClipboard\w*\b|"
         # The framework's own Copy/Cut action, run from app code, writes the clipboard too.
-        r"\bonTextContextMenuItem\s*\(|\bandroid\s*\.\s*R\s*\.\s*id\s*\.\s*(?:copy|cut)\b")),
+        r"\bonTextContextMenuItem\s*\(|\bandroid\s*\.\s*R\s*\.\s*id\s*\.\s*(?:copy|cut)\b|"
+        r"\bACTION_(?:COPY|CUT)\b|\bKEYCODE_(?:COPY|CUT)\b")),
     ("autofill-opt-in", re.compile(
         r"\bIMPORTANT_FOR_AUTOFILL_(?:YES|AUTO)\b|\bautofillHints\b|\bsetAutofillHints\b|"
         r"\bAUTOFILL_HINT_\w+|\bAutofillManager\b|\bAutofillValue\b")),
     ("compose-text-field", re.compile(
         r"(?<![\w.])(?:[A-Za-z_]\w*\s*\.\s*)*(?:Basic|Outlined)?(?:Secure)?TextField\s*\(")),
+    # A function or property reference sets the value where no assignment rule can read it.
+    ("editable-text-view", re.compile(
+        r"::\s*(?:set(?:Raw)?InputType|setKeyListener|inputType|rawInputType|keyListener)\b")),
+    ("keyboard-learning-assignment", re.compile(r"::\s*(?:setImeOptions|imeOptions)\b")),
+    ("autofill-assignment", re.compile(r"::\s*(?:setImportantForAutofill|importantForAutofill)\b")),
     # A renamed editor would hide its constructions from the editor rules below.
     ("editor-alias", re.compile(
         r"\bimport\s+(?:[A-Za-z_]\w*\s*\.\s*)*(?:" + "|".join(EDITOR_NAMES) + r")\s+as\b|"
@@ -135,19 +151,26 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 XML_EDITOR_TAGS = frozenset(EDITOR_NAMES)
 XML_OPT_OUT = frozenset({"no", "noExcludeDescendants"})
+# A style or theme item that sets one of these can make every TextView using it editable.
+XML_EDITABLE_ITEMS = frozenset(f"android:{name}" for name in (
+    "inputType", "editable", "numeric", "digits", "phoneNumber", "autoText", "capitalize", "inputMethod"))
 
 
 def _xml_editable(element) -> bool:
     """True when the element is an editor tag or its attributes make a TextView editable."""
-    if element.tag.rsplit(".", 1)[-1] in XML_EDITOR_TAGS:
+    tag = element.tag.rsplit(".", 1)[-1]
+    if tag == "view":
+        tag = (element.get("class") or "").rsplit(".", 1)[-1]
+    if tag in XML_EDITOR_TAGS:
         return True
     value = lambda name: element.get(f"{ANDROID}{name}")
+    # A resource or theme reference (`@bool/x`, `?attr/x`) could resolve either way: fail closed.
+    on = lambda name: value(name) is not None and (value(name) == "true" or value(name)[:1] in "@?")
     input_type = value("inputType")
+    # Any `numeric`, `digits`, `capitalize` (even `none`) or `inputMethod` attaches a key listener.
     return ((input_type is not None and input_type.strip() != "none")
-            or value("editable") == "true" or value("numeric") is not None
-            or value("digits") is not None or value("phoneNumber") == "true"
-            or value("autoText") == "true"
-            or (value("capitalize") is not None and value("capitalize") != "none"))
+            or on("editable") or on("phoneNumber") or on("autoText")
+            or any(value(name) is not None for name in ("numeric", "digits", "capitalize", "inputMethod")))
 
 
 def _line(text: str, offset: int) -> int:
@@ -160,6 +183,8 @@ def _statement(code: str, start: int) -> str:
     A statement runs on while a line ends with an operator, an open bracket or a comma,
     or while brackets stay open, so `IME_ACTION_SEARCH or\\n IME_FLAG_...` is one value.
     """
+    while start < len(code) and code[start] in " \t\r\n":
+        start += 1
     end = start
     depth = 0
     while end < len(code):
@@ -218,23 +243,49 @@ def _close_paren(code: str, open_paren: int) -> int:
     return len(code) - 1
 
 
-def _top_level(block: str, offset: int) -> bool:
-    """True when the match at `offset` is a plain statement of the block itself.
+def _depth(block: str, offset: int) -> int:
+    return block.count("{", 0, offset) - block.count("}", 0, offset)
 
-    It must sit at brace depth 1 (not inside `if { }`, `run { }` or a nested editor) and start
-    its line or follow `;` or `{`, so `if (debug) importantForAutofill = ...` does not count.
+
+def _own_receiver(code: str, match: re.Match[str]) -> bool:
+    receiver = re.match(r"(?:\w+\s*\.\s*)*", match.group(0)).group(0)
+    return receiver == "" or bool(re.fullmatch(r"this\s*\.\s*", receiver)) or (
+        code[:match.start()].rstrip().endswith("this@") and bool(re.fullmatch(r"\w+\s*\.\s*", receiver)))
+
+
+def _top_level(block: str, match: re.Match[str]) -> bool:
+    """True when the match is an unconditional statement of the block, on the editor itself.
+
+    It must sit at brace depth 1 (not inside `if { }`, `run { }` or a nested editor), start
+    its line or follow `;` or `{`, not be the body of an `if`/`else`/`for`/`while`/`when`
+    branch on the line before, come after no `return` or `throw` at depth 1, and set the
+    editor's own property (no receiver, or `this`/`this@label`).
     """
-    depth = 0
-    for ch in block[:offset]:
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-    if depth != 1:
+    offset = match.start()
+    text = block[offset:match.end()]
+    receiver = re.match(r"(?:\w+\s*\.\s*)*", text).group(0)
+    if receiver:
+        # `this@apply.` arrives as a match starting at `apply.`, after `this@`.
+        own = re.fullmatch(r"this\s*\.\s*", receiver) or (
+            block[:offset].rstrip().endswith("this@") and re.fullmatch(r"\w+\s*\.\s*", receiver))
+        if not own:
+            return False
+        if block[:offset].rstrip().endswith("this@"):
+            offset = block.rfind("this@", 0, offset)
+    if _depth(block, offset) != 1:
         return False
+    for exit_ in EARLY_EXIT.finditer(block, 0, offset):
+        if _depth(block, exit_.start()) == 1:
+            return False
     line_start = block.rfind("\n", 0, offset) + 1
     prefix = block[line_start:offset].rstrip()
-    return prefix == "" or prefix.endswith(";") or prefix.endswith("{")
+    if not (prefix == "" or prefix.endswith(";") or prefix.endswith("{")):
+        return False
+    if prefix == "":
+        previous = block[:line_start].rstrip().rsplit("\n", 1)[-1]
+        if GUARDING_LINE.search(previous):
+            return False
+    return True
 
 
 def _editor_blocks(code: str) -> list[tuple[int, re.Match[str], int, int]]:
@@ -260,10 +311,11 @@ def scan_text(text: str) -> list[tuple[int, str]]:
                 findings.append((number, rule))
     for match in IME_ASSIGNMENT.finditer(code):
         value = _statement(code, match.end())
-        if not LEARNING_FLAG.search(value) or MASKING.search(value):
+        if not LEARNING_FLAG.search(value) or MASKING.search(value) or "-=" in match.group(0):
             findings.append((_line(code, match.start()), "keyboard-learning-assignment"))
     for match in AUTOFILL_ASSIGNMENT.finditer(code):
-        if not AUTOFILL_OPT_OUT.match(_statement(code, match.end())):
+        if (not AUTOFILL_OPT_OUT.match(_statement(code, match.end()))
+                or re.search(r"[-+*/%]=", match.group(0))):
             findings.append((_line(code, match.start()), "autofill-assignment"))
     blocks = _editor_blocks(code)
     for line, match, start, end in blocks:
@@ -277,16 +329,20 @@ def scan_text(text: str) -> list[tuple[int, str]]:
                 stop = inner_end if inner_start >= 0 else _close_paren(code, inner.end() - 1) + 1
                 lo, hi = inner.start() - start, min(stop, end) - start
                 block = block[:lo] + "".join(c if c == "\n" else " " for c in block[lo:hi]) + block[hi:]
-        if not any(_top_level(block, m.start()) and LEARNING_FLAG.search(_statement(block, m.end()))
-                   for m in IME_ASSIGNMENT.finditer(block)):
+        if not any(_top_level(block, m) and LEARNING_FLAG.search(_statement(block, m.end()))
+                   and "-=" not in m.group(0) for m in IME_ASSIGNMENT.finditer(block)):
             findings.append((line, "editor-keyboard-learning"))
-        if not any(_top_level(block, m.start()) and AUTOFILL_OPT_OUT.match(_statement(block, m.end()))
+        if not any(_top_level(block, m) and m.group(0).rstrip().endswith(("=", "(")) and "+=" not in m.group(0)
+                   and "-=" not in m.group(0) and AUTOFILL_OPT_OUT.match(_statement(block, m.end()))
                    for m in AUTOFILL_ASSIGNMENT.finditer(block)):
             findings.append((line, "editor-autofill"))
     configured = [(start, end) for _, _, start, end in blocks if start >= 0]
     for match in EDITABLE_ASSIGNMENT.finditer(code):
-        if any(start < match.start() < end for start, end in configured):
-            continue  # The editor rules above cover a configured editor's own block.
+        # A configured editor's own statement is covered by the editor rules above; one in a
+        # lambda or on another view inside that block is not.
+        if any(start < match.start() < end and _depth(code[start:end], match.start() - start) == 1
+               and _own_receiver(code, match) for start, end in configured):
+            continue
         if not NOT_EDITABLE.match(_statement(code, match.end())):
             findings.append((_line(code, match.start()), "editable-text-view"))
     return sorted(dict.fromkeys(findings))
@@ -299,6 +355,8 @@ def scan_xml(relative: str, text: str) -> list[str]:
         return [f"{relative}: unreadable-xml"]
     problems: list[str] = []
     for element in elements:
+        if element.tag == "item" and (element.get("name") or "").strip() in XML_EDITABLE_ITEMS:
+            problems.append(f"{relative}:{element.line}: editable-style")
         if element.get(f"{ANDROID}autofillHints") is not None:
             problems.append(f"{relative}:{element.attribute_line(ANDROID + 'autofillHints')}: autofill-opt-in")
         autofill = element.get(f"{ANDROID}importantForAutofill")

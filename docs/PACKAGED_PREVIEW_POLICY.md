@@ -283,22 +283,24 @@ No app code writes to the clipboard, where other apps could read it.
 | Rule | Rejected in `core/src/main` and `preview/src/main` |
 | --- | --- |
 | `editor-unconfigured` | An `EditText`, `AutoCompleteTextView`, `MultiAutoCompleteTextView`, `SearchView`, `TextInputEditText`, AppCompat or `ExtractEditText` construction not configured in place with `.apply { ... }`; a subclass declaration fails the same way until it is reviewed |
-| `editor-keyboard-learning` | Such an `.apply` block with no `imeOptions` assignment that keeps `IME_FLAG_NO_PERSONALIZED_LEARNING`; only a plain statement of the block counts, not one inside `if`, `run { }` or a nested editor |
+| `editor-keyboard-learning` | Such an `.apply` block with no `imeOptions` assignment that keeps `IME_FLAG_NO_PERSONALIZED_LEARNING`; only a plain statement of the block on the editor itself counts, not one inside `if`, `run { }` or a nested editor, the body of a branch on the line before, one after a `return` or `throw`, or one set on another view |
 | `editor-autofill` | Such an `.apply` block that does not set `importantForAutofill` to `IMPORTANT_FOR_AUTOFILL_NO` or `IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS`, counted the same way |
-| `editable-text-view` | An `inputType`, `rawInputType` or `keyListener` assignment, or `setInputType`/`setRawInputType`/`setKeyListener`, outside a configured editor's block, which makes a plain `TextView` editable, unless it switches editing off (`TYPE_NULL`, `0` or `null`) |
+| `editable-text-view` | An `inputType`, `rawInputType` or `keyListener` assignment, or `setInputType`/`setRawInputType`/`setKeyListener`, outside a configured editor's block, which makes a plain `TextView` editable, unless it switches editing off (`TYPE_NULL`, `0` or `null`); compound assignments and `::` references to these setters fail closed |
 | `keyboard-learning-assignment` | Any `imeOptions =` or `setImeOptions(...)` that leaves the flag out or masks bits away (`and`, `xor`, `inv()`) |
 | `autofill-assignment` | Any `importantForAutofill =` or `setImportantForAutofill(...)` that does not name one of the two opt-out values |
 | `autofill-opt-in` | `IMPORTANT_FOR_AUTOFILL_YES` or `_AUTO`, autofill hints, `AutofillManager` and `AutofillValue` |
-| `clipboard` | `ClipboardManager`, `CLIPBOARD_SERVICE`, `ClipData`, `ClipDescription`, `primaryClip`/`setPrimaryClip`, Compose's `LocalClipboard`, and the framework's Copy or Cut run from app code (`onTextContextMenuItem(...)`, `android.R.id.copy`/`cut`) |
+| `clipboard` | `ClipboardManager`, `CLIPBOARD_SERVICE`, `ClipData`, `ClipDescription`, `primaryClip`/`setPrimaryClip`, Compose's `LocalClipboard`, and the framework's Copy or Cut run from app code (`onTextContextMenuItem(...)`, `android.R.id.copy`/`cut`, accessibility `ACTION_COPY`/`ACTION_CUT`, `KEYCODE_COPY`/`CUT`) |
 | `compose-text-field` | Compose `TextField`, `OutlinedTextField`, `BasicTextField` and the `SecureTextField` variants, qualified or not, which need their own reviewed rule |
 | `editor-alias` | An import alias or `typealias` for an editable text view, which would hide its constructions from the editor rules |
 
 XML in every non-test source set of every module is parsed too: an editable text element
-(an editor tag, or any element with an `android:inputType` other than `none` or with
-`editable`, `numeric`, `digits`, `phoneNumber`, `autoText` or `capitalize` set) must set `android:importantForAutofill` to `no` or `noExcludeDescendants`
+(an editor tag, `<view class=...>` naming one, or any element with an `android:inputType`
+other than `none`, with `numeric`, `digits`, `capitalize` or `inputMethod` set, or with
+`editable`, `phoneNumber` or `autoText` set to `true` or a resource reference) must set `android:importantForAutofill` to `no` or `noExcludeDescendants`
 (`editor-autofill`) and `android:imeOptions` with `flagNoPersonalizedLearning`
 (`editor-keyboard-learning`), and any element with `android:autofillHints` or an
-`android:importantForAutofill` of `yes` or `auto` fails (`autofill-opt-in`). The preview
+`android:importantForAutofill` of `yes` or `auto` fails (`autofill-opt-in`). A style or
+theme `<item>` that sets one of those editing attributes fails outright (`editable-style`). The preview
 ships no layout XML today. Comments, string literals, test source sets and failure
 handling work as for the certificate guard, whose XML and source helpers it reuses.
 `scripts/tests/test_android_text_input_privacy.py` proves each rule and the real

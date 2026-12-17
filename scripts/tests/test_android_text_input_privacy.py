@@ -98,6 +98,19 @@ val outer = EditText(context).apply {
 """
         self.assertEqual([(2, "editor-autofill"), (2, "editor-keyboard-learning")], check.scan_text(source))
 
+    def test_own_receiver_and_wrapped_values_count(self):
+        cases = [
+            GOOD.replace("    importantForAutofill", "    this.importantForAutofill"),
+            GOOD.replace("    importantForAutofill", "    this@apply.importantForAutofill")
+                .replace("    imeOptions", "    this@apply.imeOptions"),
+            GOOD.replace("importantForAutofill = View", "importantForAutofill =\n        View"),
+            GOOD.replace("    id = View.generateViewId()\n",
+                         "    id = View.generateViewId()\n    setOnClickListener { if (busy) return@setOnClickListener }\n"),
+        ]
+        for source in cases:
+            with self.subTest(source=source):
+                self.assertEqual([], rules(source))
+
     def test_conditional_opt_outs_do_not_count(self):
         cases = [
             GOOD.replace("    importantForAutofill", "    if (debug) importantForAutofill"),
@@ -105,10 +118,21 @@ val outer = EditText(context).apply {
                          "    if (debug) { importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }\n"),
             GOOD.replace("    imeOptions", "    run { imeOptions").replace("LEARNING\n}", "LEARNING }\n}"),
         ]
-        expected = ["editor-autofill", "editor-autofill", "editor-keyboard-learning"]
+        cases += [
+            GOOD.replace("    importantForAutofill", "    if (debug)\n        importantForAutofill"),
+            GOOD.replace("    imeOptions", "    if (strict) Unit else\n        imeOptions"),
+            GOOD.replace("    importantForAutofill", "    for (i in 0..1)\n        importantForAutofill"),
+            GOOD.replace("    importantForAutofill", "    if (relaxed) return@apply\n    importantForAutofill"),
+            GOOD.replace("    importantForAutofill", "    label.importantForAutofill"),
+        ]
+        expected = ["editor-autofill", "editor-autofill", "editor-keyboard-learning", "editor-autofill",
+                    "editor-keyboard-learning", "editor-autofill", None, "editor-autofill"]
+        self.assertEqual(len(cases), len(expected))
         for source, rule in zip(cases, expected):
             with self.subTest(source=source):
-                self.assertEqual([rule], rules(source))
+                # An early `return@apply` skips every opt-out after it.
+                wanted = ["editor-autofill", "editor-keyboard-learning"] if rule is None else [rule]
+                self.assertEqual(wanted, rules(source))
 
 
 class EditableTextViewTest(unittest.TestCase):
@@ -120,6 +144,9 @@ class EditableTextViewTest(unittest.TestCase):
             "label.setRawInputType(InputType.TYPE_CLASS_TEXT);",
             "label.setKeyListener(DigitsKeyListener.getInstance())",
             "label.rawInputType = InputType.TYPE_CLASS_TEXT",
+            "label.inputType += InputType.TYPE_CLASS_TEXT",
+            GOOD.replace("    id = View.generateViewId()\n",
+                         "    id = View.generateViewId()\n    setOnClickListener { label.inputType = InputType.TYPE_CLASS_TEXT }\n"),
         ]
         for source in cases:
             with self.subTest(source=source):
@@ -130,6 +157,8 @@ class EditableTextViewTest(unittest.TestCase):
             "label.inputType = InputType.TYPE_NULL",
             "label.keyListener = null",
             "label.setInputType(android.text.InputType.TYPE_NULL)",
+            "label.inputType = EditorInfo.TYPE_NULL",
+            "val inputType = InputType.TYPE_CLASS_TEXT",
             "if (label.inputType == InputType.TYPE_NULL) Unit",
             GOOD.replace("    id = View.generateViewId()\n",
                          "    id = View.generateViewId()\n    inputType = InputType.TYPE_CLASS_TEXT\n"),
@@ -148,6 +177,8 @@ class AssignmentTest(unittest.TestCase):
             "editor.imeOptions = editor.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING.inv()",
             "editor.imeOptions = editor.imeOptions xor EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING",
             "editor.setImeOptions(editor.getImeOptions() & ~EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);",
+            "editor.imeOptions -= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING",
+            "editor.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING - EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING",
         ]
         for source in cases:
             with self.subTest(source=source):
@@ -166,7 +197,8 @@ class AssignmentTest(unittest.TestCase):
     def test_autofill_assignment_must_opt_out(self):
         for source in ("editor.importantForAutofill = mode",
                        "editor.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS + 0",
-                       "editor.setImportantForAutofill(mode);"):
+                       "editor.setImportantForAutofill(mode);",
+                       "editor.importantForAutofill += View.IMPORTANT_FOR_AUTOFILL_NO"):
             with self.subTest(source=source):
                 self.assertIn("autofill-assignment", rules(source))
         for source in ("editor.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO",
@@ -187,6 +219,12 @@ class PatternRulesTest(unittest.TestCase):
             "val m = LocalClipboardManager.current": "clipboard",
             "editor.onTextContextMenuItem(android.R.id.copy)": "clipboard",
             "val id = android.R.id.cut": "clipboard",
+            "editor.performAccessibilityAction(AccessibilityNodeInfo.ACTION_COPY, null)": "clipboard",
+            "editor.performAccessibilityAction(AccessibilityAction.ACTION_CUT.id, null)": "clipboard",
+            "editor.onKeyDown(KeyEvent.KEYCODE_COPY, event)": "clipboard",
+            "label.let(TextView::setInputType.let { f -> { v: TextView -> f(v, 1) } })": "editable-text-view",
+            "val set = EditText::setImeOptions": "keyboard-learning-assignment",
+            "val prop = View::importantForAutofill": "autofill-assignment",
             "editor.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES": "autofill-opt-in",
             "editor.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_AUTO": "autofill-opt-in",
             "editor.setAutofillHints(View.AUTOFILL_HINT_USERNAME)": "autofill-opt-in",
@@ -246,17 +284,30 @@ class XmlTest(unittest.TestCase):
     def test_attributes_that_make_a_text_view_editable_need_both_opt_outs(self):
         for attribute in ('android:inputType="text"', 'android:editable="true"', 'android:numeric="integer"',
                           'android:digits="0123456789"', 'android:phoneNumber="true"',
-                          'android:autoText="true"', 'android:capitalize="words"'):
+                          'android:autoText="true"', 'android:capitalize="words"',
+                          # Any capitalize value, `none` included, attaches a key listener.
+                          'android:capitalize="none"', 'android:inputMethod="android.text.method.TextKeyListener"',
+                          'android:editable="@bool/editable"', 'android:phoneNumber="?attr/phone"'):
             text = f'<FrameLayout {self.NS}>\n  <TextView {attribute}/>\n</FrameLayout>'
             with self.subTest(attribute=attribute):
                 self.assertEqual(["x.xml:2: editor-autofill", "x.xml:2: editor-keyboard-learning"],
                                  check.scan_xml("x.xml", text))
-        for attribute in ('android:inputType="none"', 'android:editable="false"', 'android:capitalize="none"',
+        for attribute in ('android:inputType="none"', 'android:editable="false"',
                           'android:inputType="text" android:importantForAutofill="no" '
                           'android:imeOptions="flagNoPersonalizedLearning"'):
             text = f'<FrameLayout {self.NS}>\n  <TextView {attribute}/>\n</FrameLayout>'
             with self.subTest(attribute=attribute):
                 self.assertEqual([], check.scan_xml("x.xml", text))
+
+    def test_view_tag_with_an_editor_class_is_an_editor(self):
+        text = f'<FrameLayout {self.NS}>\n  <view class="android.widget.EditText"/>\n</FrameLayout>'
+        self.assertEqual(["x.xml:2: editor-autofill", "x.xml:2: editor-keyboard-learning"],
+                         check.scan_xml("x.xml", text))
+
+    def test_style_items_that_make_text_views_editable_are_rejected(self):
+        text = ('<resources>\n  <style name="Field">\n    <item name="android:inputType">text</item>\n'
+                '    <item name="android:textSize">14sp</item>\n  </style>\n</resources>')
+        self.assertEqual(["x.xml:3: editable-style"], check.scan_xml("x.xml", text))
 
     def test_autofill_hints_on_any_element_are_rejected(self):
         text = f'<FrameLayout {self.NS}>\n  <TextView android:autofillHints="name"/>\n</FrameLayout>'
