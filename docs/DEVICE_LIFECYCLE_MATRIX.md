@@ -41,7 +41,7 @@ Paths are repository-relative. Short file names in the tables sit under `preview
 | API 27 to 34 and 36 to 37, one emulator each | None. | none | One emulator image per API in the hosted lane. This is a CI change. | Nothing has run on these APIs. |
 | API 28 under Robolectric | `sdk = [28]` appears in 113 `@Config` annotations under `preview/src/test`, 86 of them as `@Config(sdk = [28])` alone. That is 112 and 85 before this change, which adds one class-level SDK 28 configuration at `PreviewWindowWidthInputTest.kt`, line 23. | JVM-simulated Activity | Nothing for the existing checks. | Robolectric on the JVM. Not a device and not an emulator. |
 | Legacy Back, API 26 to 30 | `LegacyBackNavigationTest.kt`: class-level `@Config(sdk = [28])` at line 33 and twelve test methods, for example `sdk28BackKeepsInvalidPendingFieldsUntilExplicitChoice` (line 48). | JVM-simulated Activity | A check at SDK 26 and at the other APIs in the range. | Only SDK 28 is simulated. Route-stack Back waits on the navigation and lifecycle issue. |
-| API 35, target SDK, hosted emulator | The android-installed job (`.github/workflows/core.yml`, lines 4616 to 4623) starts one AOSP API 35 x86_64 image (line 4665) and runs four installed cases (see the lifecycle tables). | emulator (hosted lane) | A run on the current tree. The receiving run recorded in the [emulator notes](EMULATOR_SMOKE.md) was on an earlier source revision, and a later main-push attempt failed during SDK image preparation. | One image. Not a physical device. Route restore and back wait on the navigation and lifecycle issue. |
+| API 35, target SDK, hosted emulator | The android-installed job (`.github/workflows/core.yml`, lines 4616 to 4623) starts one AOSP API 35 x86_64 image (line 4665) and runs five installed cases (see the lifecycle tables and [EMULATOR_SMOKE.md](EMULATOR_SMOKE.md)). | emulator (hosted lane) | A run on the current tree. The receiving run recorded in the [emulator notes](EMULATOR_SMOKE.md) was on an earlier source revision, and a later main-push attempt failed during SDK image preparation. | One image. Not a physical device. Route restore and back wait on the navigation and lifecycle issue. |
 | P1, phone: Pixel 6a on Android 17 (API 37) | None. | none | Equipment and a qualified operator. The baseline says "Access and a qualified operator remain unresolved." | "An emulator named after either model cannot satisfy a physical cell." |
 | P2, tablet: Pixel Tablet on Android 17 (API 37) | None. | none | Equipment and a qualified operator, as for P1. | As for P1. |
 | Foldable | None. | none | A product decision on whether fold posture is a supported form factor. It is outside the selected target. | Not claimed. |
@@ -101,7 +101,7 @@ Three test files back the rows above: two arrived with the first version of this
 ## Not claimed
 
 - Physical devices (P1 and P2), including physical rotation, live resize, backgrounding, low-memory behavior, process death under load, and assistive technology.
-- Installed behavior beyond the four cases recorded for the hosted job, and any result from a source revision other than the one a recorded run names.
+- Installed behavior beyond the five cases recorded for the hosted job, and any result from a source revision other than the one a recorded run names.
 - Production behavior, store delivery or any release decision.
 - Foldable and other form factors outside the selected target.
 - Low-memory death.

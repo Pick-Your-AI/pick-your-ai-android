@@ -2005,8 +2005,8 @@ class EmulatorSmokeGuardTest(unittest.TestCase):
             smoke.write_reports(output, receipt)
             suite = ET.parse(output / "junit.xml").getroot()
             self.assertEqual("1", suite.get("failures"))
-            self.assertEqual("4", suite.get("skipped"))
-            self.assertEqual(4, len(suite.findall("testcase/skipped")))
+            self.assertEqual(str(len(smoke.CASE_IDS)), suite.get("skipped"))
+            self.assertEqual(len(smoke.CASE_IDS), len(suite.findall("testcase/skipped")))
             self.assertEqual("No KVM", suite.find("testcase/failure").text)
 
 

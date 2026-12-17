@@ -291,9 +291,11 @@ against a copy of the real `PreviewActivity` with one added shared-storage line,
 against the real repository, in the existing `test_android*.py` CI step.
 
 This is a source check. It does not inspect third-party libraries, reflection, paths
-built from strings, a release build or a device, and it runs no backup or restore. #89's
-installed backup/restore evidence, Keystore and session-secret protection, account-switch
-isolation and receiving review stay open.
+built from strings, a release build or a device, and it runs no backup or restore. The
+installed emulator case `saved_draft_refused_by_cloud_backup` (see
+[EMULATOR_SMOKE.md](EMULATOR_SMOKE.md)) shows a cloud backup of a saved draft refused on
+the installed app. #89's restore and device-transfer evidence, Keystore and
+session-secret protection, account-switch isolation and receiving review stay open.
 
 ## Typed text stays out of autofill and keyboard learning, and app code never writes the clipboard
 
