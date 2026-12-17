@@ -174,14 +174,14 @@ class LoggingSinkRulesTest(unittest.TestCase):
 
     def test_wildcard_imports_do_not_hide_platform_debug_trace_or_log(self):
         cases = {
-            "import android.os.*\nfun f(p: String) { with(Debug) { dumpHprofData(p) } }": "debug-dump",
-            "import android.os.*\nfun f(p: String) { Debug.apply { dumpHprofData(p) } }": "debug-dump",
+            "import android.os.*\nval heap = Debug.getNativeHeapAllocatedSize()": "debug-dump",
             "import android.os.*\nfun f(p: String) { Debug\n  .dumpHprofData(p) }": "debug-dump",
-            "import android.os.*\nfun f(n: String) = Trace.run { beginSection(n) }": "system-trace",
+            "import android.os.*\nval on = Trace.isEnabled()": "system-trace",
             "import android.os.*\nfun f(n: String) { Trace\n  .beginSection(n) }": "system-trace",
             "import android.os.*;\nclass C { void f() { Debug.dumpHprofData(p); } }": "debug-dump",
             "import android.util.*\nfun f(s: String) { Log\n  .d(TAG, s) }": "android-log",
-            "import android.util.*\nfun f(s: String) = with(Log) { d(TAG, s) }": "android-log",
+            "import android.util.*\nval text = Log.getStackTraceString(error)": "android-log",
+            "import java.io.File; import android.os.*\nval heap = Debug.getPss()": "debug-dump",
         }
         for source, rule in cases.items():
             with self.subTest(source=source):
@@ -196,10 +196,47 @@ class LoggingSinkRulesTest(unittest.TestCase):
             "import android.os.Bundle\nval t = Trace(draft.id)",
             "import android.os.*\nval t = DraftTrace(1)\nval d = isDebugBuild\nval x = state.Debug",
             "val label = EventLogLabel\nval heap = watchHeapLimitLabel",
+            "data class Settings(val messageLogging: Boolean)",
+            "val handler = uncaughtExceptionLabel",
+            "import androidx.core.os.BundleCompat",
         ]
         for source in allowed:
             with self.subTest(source=source):
                 self.assertEqual([], rules(source))
+
+    def test_calls_split_across_lines_are_rejected(self):
+        cases = {
+            "fun f(p: String) {\n  android.os\n    .Debug\n    .dumpHprofData(p)\n}": "debug-dump",
+            "fun f(n: String) {\n  android.os.\n    Trace\n    .beginSection(n)\n}": "system-trace",
+            "fun f(s: String) {\n  android.util\n    .Log.d(TAG, s)\n}": "android-log",
+            "fun f(s: String) {\n  Log\n    .d(TAG, s)\n}": "android-log",
+            "fun f() {\n  Thread\n    .dumpStack()\n}": "print-stack-trace",
+            "fun f(s: String) {\n  System\n    .out.println(s)\n}": "system-stream",
+            "override fun\n dump(prefix: String, fd: FileDescriptor?, w: PrintWriter, a: Array<out String>?) {}": "dumpsys",
+            "override\nfun dump(prefix: String, fd: FileDescriptor?, w: PrintWriter, a: Array<out String>?) {}": "dumpsys",
+            "override final fun dump(prefix: String, fd: FileDescriptor?, w: PrintWriter, a: Array<out String>?) {}": "dumpsys",
+            "protected void\ndump(FileDescriptor fd, PrintWriter w, String[] a) {}": "dumpsys",
+            "val ok = WebView\n  .setWebContentsDebuggingEnabled(true)": "webview-debugging",
+        }
+        for source, rule in cases.items():
+            with self.subTest(source=source):
+                self.assertIn(rule, rules(source))
+
+    def test_split_finding_reports_the_line_where_it_starts(self):
+        source = "val a = 1\nandroid.os\n  .Debug\n  .dumpHprofData(p)\n"
+        self.assertEqual([(2, "debug-dump")], check.scan_text(source))
+
+    def test_thread_group_crash_handler_is_rejected(self):
+        source = 'val g = object : ThreadGroup("drafts") {\n  override fun uncaughtException(t: Thread, e: Throwable) { save(e) }\n}'
+        self.assertEqual([(2, "crash-handler")], check.scan_text(source))
+
+    def test_androidx_core_trace_is_rejected(self):
+        self.assertIn("system-trace", rules("import androidx.core.os.trace"))
+
+    def test_backticked_name_with_a_quote_does_not_hide_the_rest_of_the_line(self):
+        source = "fun `don't keep`(d: Draft) { android.util.Log.d(TAG, d.body) }"
+        self.assertEqual([(1, "android-log")], check.scan_text(source))
+        self.assertEqual([], rules("fun `don't log`(d: Draft) = d.id"))
 
     def test_one_finding_per_rule_per_line(self):
         self.assertEqual([(2, "debug-dump")], check.scan_text("import android.os.*\nDebug.dumpHprofData(p)"))

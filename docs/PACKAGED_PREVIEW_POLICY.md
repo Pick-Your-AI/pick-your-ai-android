@@ -182,23 +182,23 @@ ships until a reviewed design that redacts what it carries replaces its rule.
 
 | Rule | Rejected in `core/src/main` and `preview/src/main` |
 | --- | --- |
-| `crash-handler` | Setting, reading or implementing an uncaught-exception handler (`Thread.setDefaultUncaughtExceptionHandler`, `defaultUncaughtExceptionHandler`, `uncaughtExceptionHandler`, `Thread.UncaughtExceptionHandler`), where a homemade crash report starts |
+| `crash-handler` | Setting, reading or implementing an uncaught-exception handler (`Thread.setDefaultUncaughtExceptionHandler`, `defaultUncaughtExceptionHandler`, `uncaughtExceptionHandler`, `Thread.UncaughtExceptionHandler`, a `ThreadGroup.uncaughtException` override), where a homemade crash report starts |
 | `exit-info` | `ApplicationExitInfo`, `getHistoricalProcessExitReasons` and `setProcessStateSummary`, which keep app-chosen state and crash traces after the process ends |
 | `strict-mode` | `StrictMode`, whose penalties write stack traces to logcat or DropBox |
 | `dropbox` | `DropBoxManager` and `DROPBOX_SERVICE`, the system's persistent diagnostic store |
 | `debug-dump` | `android.os.Debug` and its heap dump, method and native tracing, `dumpService` and JVMTI agent calls; `ActivityManager.setWatchHeapLimit`, whose heap dump the user can share; on-device profiling through `ProfilingManager` or androidx `requestProfiling`; and `kotlinx.coroutines.debug` (`DebugProbes`), which dumps coroutine stacks to standard output |
-| `system-trace` | `android.os.Trace`, `TraceCompat` and `androidx.tracing`, whose section names land in system traces |
+| `system-trace` | `android.os.Trace`, `TraceCompat`, `androidx.core.os.trace` and `androidx.tracing`, whose section names land in system traces |
 | `dumpsys` | A `dump(...)` override and `Dumpable`/`addDumpable`, which put app state into `adb shell dumpsys` output |
 | `webview-debugging` | `WebView.setWebContentsDebuggingEnabled`, which opens every WebView's DOM, network and console to `chrome://inspect` |
 | `android-log` (also) | `LogPrinter` and main-looper `setMessageLogging`, which write every dispatched message to logcat, and `EventLog`, which writes to logcat's `events` buffer |
 | `print-stack-trace` (also) | `Thread.dumpStack()`, which prints the current stack to standard error |
 | `crash-reporter` | Crash-reporting, performance-monitoring and session-replay SDKs beyond Crashlytics and Sentry: ACRA, Bugsnag, Instabug, Datadog, New Relic, App Center, Embrace, Raygun, Rollbar, OpenTelemetry, Firebase Performance, Dynatrace, AppDynamics, Splunk RUM, UXCam, Smartlook, LogRocket, Heap, Microsoft Clarity, FullStory, PostHog, Contentsquare, bitdrift, Shake and LeakCanary; and the platform's own `ApplicationErrorReport` / `Intent.ACTION_APP_ERROR` report |
 
-After a wildcard import of `android.os` or `android.util`, any bare `Debug`, `Trace` or
-`Log` in that file is a finding, because a scope function (`with(Debug) { ... }`) or a call
-on the next line would otherwise reach the platform class with no token the rules see.
-Matching is otherwise line by line, so a declaration split across lines, such as
-`override` and `fun dump(` on separate lines, is not caught.
+Rules match across line breaks, so a call or declaration split over several lines
+(`android.os` / `.Debug` / `.dumpHprofData(p)`, or `override` and `fun dump(` on separate
+lines) is still a finding, reported on the line where it starts. After a wildcard import of
+`android.os` or `android.util`, any bare `Debug`, `Trace` or `Log` in that file is a
+finding too, so no member of those classes ships without a package name the rules can see.
 
 This is a source-level check. It does not inspect third-party libraries, Gradle
 dependencies, platform or crash-reporter output, the platform's own crash dialog and

@@ -19,6 +19,7 @@ logging, `EventLog`, `Thread.dumpStack`, system heap dumps and on-device profili
 coroutine debug dumps, the platform's `ApplicationErrorReport` and the common
 crash-reporting, performance-monitoring and session-replay SDKs. After a wildcard import
 of `android.os` or `android.util`, any bare `Debug`, `Trace` or `Log` is a finding.
+Rules match across line breaks, so splitting a call over several lines does not hide it.
 
 Comments and string literals are removed before matching, so prose that mentions a sink
 is allowed; code inside a `${...}` string template is still checked. Findings name
@@ -46,7 +47,7 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"\bandroid\s*\.\s*util\s*\.\s*Log\b|"
         rf"(?<![\w.])Log\s*(?:\.\s*{LOG_METHODS}\s*\(|::\s*{LOG_METHODS}\b)|"
         # LogPrinter writes to logcat; message logging prints every main-looper dispatch.
-        r"\bLogPrinter\b|\bsetMessageLogging\b|\bmessageLogging\b|"
+        r"\bLogPrinter\b|\bsetMessageLogging\b|"
         # EventLog writes to logcat's `events` buffer.
         r"\bEventLog\b")),
     ("stdout-print", re.compile(
@@ -64,7 +65,9 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # Crash and diagnostic side channels: each can move private state out of the process
     # without a log call, so none ships until a reviewed, redacting design replaces this rule.
     ("crash-handler", re.compile(
-        r"\b(?:[sg]et)?(?:[Dd]efault)?[Uu]ncaughtExceptionHandler\b")),
+        r"\b(?:[sg]et)?(?:[Dd]efault)?[Uu]ncaughtExceptionHandler\b|"
+        # A ThreadGroup subclass that overrides uncaughtException is a crash handler too.
+        r"\buncaughtException\b")),
     ("exit-info", re.compile(
         r"\b(?:ApplicationExitInfo|getHistoricalProcessExitReasons|"
         r"setProcessStateSummary|processStateSummary)\b")),
@@ -82,10 +85,11 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"\bkotlinx\s*\.\s*coroutines\s*\.\s*debug\b")),
     ("system-trace", re.compile(
         r"\bandroid\s*\.\s*os\s*\.\s*Trace\b|\bandroidx\s*\.\s*tracing\b|\bTraceCompat\b|"
+        r"\bandroidx\s*\.\s*core\s*\.\s*os\s*\.\s*trace\b|"
         r"\bTrace\s*(?:\.|::)\s*(?:beginSection|endSection|beginAsyncSection|endAsyncSection|"
         r"setCounter|traceCounter|forceEnableAppTracing)\b")),
     ("dumpsys", re.compile(
-        r"\boverride\s+fun\s+dump\s*\(|\bvoid\s+dump\s*\(|\b(?:add|remove)?Dumpable\b")),
+        r"\boverride\s+(?:\w+\s+){0,4}fun\s+dump\s*\(|\bvoid\s+dump\s*\(|\b(?:add|remove)?Dumpable\b")),
     # Remote debugging opens every WebView's DOM, network and console to chrome://inspect.
     ("webview-debugging", re.compile(r"\bsetWebContentsDebuggingEnabled\b")),
     ("crash-reporter", re.compile(
@@ -102,15 +106,14 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 # After a wildcard import of the package, a bare `Debug`, `Trace` or `Log` is the platform
-# class, and scope functions (`with(Debug) { dumpHprofData(p) }`) or a call on the next
-# line reach its members without any token the rules above see. In such a file every bare
-# reference is a finding.
+# class with no package name in front of it, and the method can follow on a later line or
+# behind a name the rules do not list. In such a file every bare reference is a finding.
 WILDCARD_RULES: tuple[tuple[re.Pattern[str], str, re.Pattern[str]], ...] = (
-    (re.compile(r"^\s*import\s+android\s*\.\s*os\s*\.\s*\*", re.M),
+    (re.compile(r"\bimport\s+android\s*\.\s*os\s*\.\s*\*"),
      "debug-dump", re.compile(r"(?<![\w.])Debug\b")),
-    (re.compile(r"^\s*import\s+android\s*\.\s*os\s*\.\s*\*", re.M),
+    (re.compile(r"\bimport\s+android\s*\.\s*os\s*\.\s*\*"),
      "system-trace", re.compile(r"(?<![\w.])Trace\b")),
-    (re.compile(r"^\s*import\s+android\s*\.\s*util\s*\.\s*\*", re.M),
+    (re.compile(r"\bimport\s+android\s*\.\s*util\s*\.\s*\*"),
      "android-log", re.compile(r"(?<![\w.])Log\b")),
 )
 
@@ -190,6 +193,12 @@ def strip_code(text: str) -> str:
                 i = string(i, raw=True)
             elif text[i] == '"':
                 i = string(i, raw=False)
+            elif text[i] == "`":
+                # A backticked Kotlin name is one identifier, even with a quote inside.
+                end = text.find("`", i + 1)
+                end = n if end < 0 or "\n" in text[i:end] else end + 1
+                out.append(text[i:end])
+                i = end
             elif text[i] == "'":
                 i = char(i)
             elif template and text[i] == "}" and braces == 0:
@@ -209,14 +218,18 @@ def strip_code(text: str) -> str:
 
 
 def scan_text(text: str) -> list[tuple[int, str]]:
-    findings: list[tuple[int, str]] = []
+    """Match each rule over the whole stripped text, so a call split across lines
+    (`android.os\n    .Debug\n    .dumpHprofData(p)`) is still found. A finding is
+    reported once per rule on the line where its match starts."""
     stripped = strip_code(text)
     rules = RULES + tuple(
         (rule, pattern) for wildcard, rule, pattern in WILDCARD_RULES if wildcard.search(stripped))
-    for number, line in enumerate(stripped.split("\n"), start=1):
-        for rule in dict.fromkeys(rule for rule, pattern in rules if pattern.search(line)):
-            findings.append((number, rule))
-    return findings
+    order = {rule: index for index, (rule, _) in enumerate(RULES)}
+    found = {
+        (stripped.count("\n", 0, match.start()) + 1, rule)
+        for rule, pattern in rules for match in pattern.finditer(stripped)
+    }
+    return sorted(found, key=lambda finding: (finding[0], order[finding[1]]))
 
 
 def source_files(root: Path) -> list[Path]:
