@@ -29,8 +29,11 @@ keeps the three adapters the only exits:
 - Outside the three adapters: no activity, service or chooser launch
   (`component-launch`) and no Intent built at all (`intent-construct`).
 - Inside the adapters: one launch, the constructor's `launch` default, called only with
-  the adapter's own Intent; nothing takes an Intent from outside
-  (`intent-pass-through`), so an adapter cannot become a pass-through launcher.
+  the adapter's own Intent, whose name is used only where it is built in the reviewed
+  form and where it is launched; nothing takes, casts or checks an Intent from outside
+  (`intent-pass-through`), so an adapter cannot become a pass-through launcher. And no
+  code copies an Intent or reads one out of another (`clone()`, `getParcelable*<Intent>`,
+  `Intent::class`), so there is no handed Intent to pass.
 - Inside the adapters: no payload beyond the reviewed one (`outbound-payload`): no
   extras of any kind, package, component, class name, selector, ClipData, flags, data,
   action, extra category, URI grant or other send action. A browser adapter's every
@@ -117,7 +120,8 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # constructor reference or a factory.
     ("intent-construct", re.compile(
         r"\bget(?:Launch|LeanbackLaunch)IntentForPackage\b|\bcloneFilter\b|::\s*Intent\b|"
-        r"\bIntent\s*\.\s*make\w+\b")),
+        r"\bIntent\s*\.\s*make\w+\b|\bIntent\s*::\s*class\b|\bclone\s*\(\s*\)|"
+        r"\bgetParcelable\w*\s*<\s*(?:android\s*\.\s*content\s*\.\s*)?Intent\b")),
 )
 
 LAUNCH = re.compile(
@@ -156,9 +160,21 @@ REVIEWED_CHOOSER = re.compile(r"\blaunch\s*\(\s*Intent\s*\.\s*createChooser\s*\(
 LAUNCH_CALL = re.compile(r"\blaunch\s*\(")
 LAUNCH_ARGUMENT = {"browser": re.compile(r"\s*intent\s*\)"),
                    "share": re.compile(r"\s*Intent\s*\.\s*createChooser\s*\(\s*send\s*,")}
+_INTENT = r"(?:android\s*\.\s*content\s*\.\s*)?Intent\b"
 PASS_THROUGH = re.compile(
-    r":\s*Intent\b|\(\s*Intent\s*\??\s*\)|\bIntent\s*\??\s*\)\s*->|<\s*Intent\b|->\s*Intent\b|"
+    rf":\s*{_INTENT}|\(\s*{_INTENT}\s*\??\s*\)|\b{_INTENT}\s*\??\s*\)\s*->|<\s*{_INTENT}|->\s*{_INTENT}|"
+    rf"\bas\s*\??\s*{_INTENT}|\bis\s+{_INTENT}|"
     r"\.\s*intent\b|\bgetIntent\s*\(|\bonNewIntent\b")
+# Where the one Intent an adapter launches comes from: a browser adapter's `intent` is
+# only ever declared as `val intent = Intent(Intent.ACTION_VIEW, <admitted link>)` and
+# only ever read by `launch(intent)`; the diagnostics adapter's `send` is only
+# `val send = Intent(Intent.ACTION_SEND)` and only read by `Intent.createChooser(send, ...)`.
+# Any other use of either name (a cast, a parameter, a property, a reassignment, a
+# shadowing declaration) is a finding, so the origin is checked, not the type spelling.
+ORIGIN = {"browser": ("intent", None,
+                      re.compile(r"\blaunch\s*\(\s*$")),
+          "share": ("send", re.compile(r"\s*=\s*Intent\s*\(\s*Intent\s*\.\s*ACTION_SEND\s*\)"),
+                    re.compile(r"\bIntent\s*\.\s*createChooser\s*\(\s*$"))}
 
 # The admitted link, as both browser adapters write it.
 ADMITTED_URI = re.compile(
@@ -238,7 +254,25 @@ def adapter_findings(code: str, kind: str) -> list[tuple[int, str]]:
     findings.extend((n, "intent-pass-through") for n in unmatched(code, LAUNCH_CALL, LAUNCH_ARGUMENT[kind]))
     constructor = VIEW_INTENT if kind == "browser" else re.compile(r"\s*Intent\s*\.\s*ACTION_SEND\s*\)")
     findings.extend((n, "outbound-payload") for n in unmatched(code, CONSTRUCTOR, constructor))
+    findings.extend((n, "intent-pass-through") for n in stray_origins(code, kind))
     return findings
+
+
+def stray_origins(code: str, kind: str) -> list[int]:
+    """Lines where the adapter's launched Intent name is used other than as reviewed."""
+    name, declared, read = ORIGIN[kind]
+    if declared is None:
+        declared = re.compile(r"\s*=\s*Intent\s*\(" + VIEW_INTENT.pattern)
+    lines: list[int] = []
+    for match in re.finditer(rf"\b{name}\b", code):
+        before = code[:match.start()]
+        is_declaration = (re.search(r"\bval\s+$", before) is not None and
+                          declared.match(code, match.end()) is not None)
+        is_read = (read.search(before) is not None and
+                   re.match(r"\s*[,)]" if kind == "share" else r"\s*\)", code[match.end():]) is not None)
+        if not (is_declaration or is_read):
+            lines.append(line_of(code, match.start()))
+    return lines
 
 
 def scan_source(relative: str, raw: str) -> list[tuple[int, str]]:

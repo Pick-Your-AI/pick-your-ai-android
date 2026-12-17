@@ -102,6 +102,10 @@ CASES = {
         "val i = Intent.makeMainActivity(component)",
         "val i = packageManager.getLaunchIntentForPackage(name)",
         "val i = incoming.cloneFilter()",
+        'val next = incoming.getParcelableExtra<android.content.Intent>("next")',
+        'val next = incoming.getParcelableExtra<Intent>("next")',
+        'val next = incoming.getParcelableExtra("next", Intent::class.java)',
+        "val copy = incoming.clone()",
     ),
     "component-launch": (
         "activity.startActivity(intent)",
@@ -283,6 +287,32 @@ class OutgoingNavigationTest(unittest.TestCase):
                 real(DIAGNOSTICS), "launch(Intent.createChooser(send, activity.getString(R.string.diagnostics_chooser)))",
                 "launch(send)")}, DIAGNOSTICS, "intent-pass-through")
 
+    def test_an_adapter_launches_no_intent_it_was_handed(self) -> None:
+        # The launched Intent's origin is checked, not how its type is spelled.
+        browser = (
+            "\nfun go(x: Any) { val intent = x as Intent; launch(intent) }\n",
+            "\nfun go(x: Any) { val intent = x as? Intent ?: return; launch(intent) }\n",
+            "\nfun go(x: Any) { if (x is android.content.Intent) launch(x) }\n",
+            "\nfun go(x: android.content.Intent) { val intent = x; launch(intent) }\n",
+            "\nprivate var pending: android.content.Intent? = null\n"
+            "fun go() { val intent = pending ?: return; launch(intent) }\n",
+            "\nfun <T> go(x: T) { val intent = x; launch(intent) }\n",
+            "\nfun go(x: android.os.Parcelable) { val intent = x; launch(intent) }\n",
+            "\nfun go(intent: Any) = launch(intent)\n",
+        )
+        for adapter in BROWSER_ADAPTERS_FOR_TEST:
+            for addition in browser:
+                with self.subTest(adapter=adapter, addition=addition):
+                    self.assert_finding({adapter: real(adapter) + addition}, adapter, "intent-pass-through")
+        share = (
+            "\nfun go(x: Any) { val send = x as Intent; launch(Intent.createChooser(send, null)) }\n",
+            "\nfun go(x: android.content.Intent) { val send = x; launch(Intent.createChooser(send, null)) }\n",
+            "\nfun go(send: Any) = launch(Intent.createChooser(send, null))\n",
+        )
+        for addition in share:
+            with self.subTest(adapter=DIAGNOSTICS, addition=addition):
+                self.assert_finding({DIAGNOSTICS: real(DIAGNOSTICS) + addition}, DIAGNOSTICS, "intent-pass-through")
+
     def test_an_adapter_may_not_rename_a_platform_class(self) -> None:
         self.assert_finding({HELP: replace_once(real(HELP), "import android.net.Uri\n", "import android.net.Uri as U\n")},
                             HELP, "import-alias")
@@ -359,7 +389,8 @@ class OutgoingNavigationTest(unittest.TestCase):
     def test_ordinary_names_that_share_words_are_allowed(self) -> None:
         ok = (f"{CLEAN}val data = load()\nvar type = 1\nval uri = java.net.URI(\"https://a.test\")\n"
               "fun inspect(x: Int) = x\nval flags = 0\nclass PreviewComponentRoute\n"
-              "val viewState = webViewLike()\nfun webViewLike() = 1\n")
+              "val viewState = webViewLike()\nfun webViewLike() = 1\n"
+              "val saved = state.getParcelable<SavedState>(\"k\")\n")
         self.assert_clean({SCREEN: ok, CORE: ok.replace("android.preview", "core.preview")})
         # Local declarations inside an adapter are not Intent payload either.
         locals_only = "\nprivate val data = 1\nprivate var type = 2\nprivate val flags = 3\n"
