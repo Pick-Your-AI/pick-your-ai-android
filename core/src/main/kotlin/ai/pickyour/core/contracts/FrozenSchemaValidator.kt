@@ -6,6 +6,7 @@ import ai.pickyour.core.importing.JsonRejection
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.networknt.schema.JsonSchema
 import com.networknt.schema.JsonSchemaFactory
 import com.networknt.schema.SchemaLocation
 import com.networknt.schema.SchemaValidatorsConfig
@@ -78,7 +79,14 @@ class FrozenSchemaValidator {
         factory.getSchema(SchemaLocation.of("${BASE}build.schema.json#/properties/links/items"), config)
     }
 
-    private fun validateParsed(document: FrozenDocument, value: JsonNode): FrozenValidation =
+    /**
+     * Compiles one fixed inline schema copied from the frozen OpenAPI by this module, with the same dialect,
+     * format, pattern and exact-integer configuration. Callers must never pass input-selected schema text.
+     */
+    internal fun fixedInlineSchema(schema: String): JsonSchema = factory.getSchema(schema, config)
+
+    /** Parsed-tree validation for callers that already admitted the bytes through [BoundedJsonReader]. */
+    internal fun validateParsed(document: FrozenDocument, value: JsonNode): FrozenValidation =
         if (schemas.getValue(document).validate(value).isEmpty()) FrozenValidation.Valid
         else FrozenValidation.SchemaMismatch
 

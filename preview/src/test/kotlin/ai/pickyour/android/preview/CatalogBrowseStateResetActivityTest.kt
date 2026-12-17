@@ -68,12 +68,17 @@ class CatalogBrowseStateResetActivityTest {
         val invalidKeys = listOf<Pair<String, Any>>(
             "catalogSort" to "NOT_A_SORT",
             "catalogTier" to "T99",
+            "catalogKind" to "NOT_A_KIND",
             "catalogPage" to 99,
         )
         for ((key, value) in invalidKeys) {
             field(R.string.draft_title).setText("pending title")
             val state = Bundle()
             controller.pause().saveInstanceState(state).stop().destroy()
+            state.putString("catalogSort", "NAME")
+            state.putString("catalogTier", "T1")
+            state.putString("catalogKind", "model")
+            state.putInt("catalogPage", 2)
             when (value) {
                 is String -> state.putString(key, value)
                 is Int -> state.putInt(key, value)
@@ -99,12 +104,17 @@ class CatalogBrowseStateResetActivityTest {
         val invalidKeys = listOf<Pair<String, Any>>(
             "catalogSort" to "NOT_A_SORT",
             "catalogTier" to "T99",
+            "catalogKind" to "NOT_A_KIND",
             "catalogPage" to 99,
         )
         for ((key, value) in invalidKeys) {
             field(R.string.draft_title).setText("pending title")
             val state = Bundle()
             controller.pause().saveInstanceState(state).stop().destroy()
+            state.putString("catalogSort", "NAME")
+            state.putString("catalogTier", "T1")
+            state.putString("catalogKind", "model")
+            state.putInt("catalogPage", 2)
             when (value) {
                 is String -> state.putString(key, value)
                 is Int -> state.putInt(key, value)
@@ -124,6 +134,27 @@ class CatalogBrowseStateResetActivityTest {
             assertEquals("pending title", field(R.string.draft_title).text.toString())
             assertTrue(adapter().load() is PreviewDraftLoad.Missing)
         }
+    }
+
+    @Test fun overlongSavedQueryResetsBrowseChoicesAndRestoresTruncatedSearch() {
+        val state = Bundle()
+        controller.pause().saveInstanceState(state).stop().destroy()
+        state.putString("catalogSort", "NAME")
+        state.putString("catalogTier", "T1")
+        state.putString("catalogKind", "model")
+        state.putInt("catalogPage", 2)
+        val query = "x".repeat(PreviewCatalogQuery.MAX_LENGTH + 1)
+        state.putString("catalogQuery", query)
+        controller = Robolectric.buildActivity(PreviewActivity::class.java).create(state).start().resume().visible()
+        await { button(R.string.save_draft).isEnabled }
+        assertTrue(resetMessageShown())
+        val browse = browseBundle()
+        assertEquals("FIXTURE", browse.getString("catalogSort"))
+        assertEquals(0, browse.getInt("catalogPage"))
+        assertNull(browse.getString("catalogTier"))
+        assertNull(browse.getString("catalogKind"))
+        assertEquals(query.take(PreviewCatalogQuery.MAX_LENGTH), browse.getString("catalogQuery"))
+        assertEquals(query.take(PreviewCatalogQuery.MAX_LENGTH), field(R.string.catalog_search).text.toString())
     }
 
     @Test fun supportedSavedBrowseStateShowsNoResetMessageAndRestoresChoices() {
