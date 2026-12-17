@@ -6,6 +6,7 @@ preview job runs `scripts/check_packaged_secrets.py inspect` on the built APK.
 """
 
 import contextlib
+import copy
 import importlib.util
 import io
 import os
@@ -14,6 +15,8 @@ import tempfile
 import unittest
 from unittest import mock
 import zipfile
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("packaged_secrets", ROOT / "scripts/check_packaged_secrets.py")
@@ -261,6 +264,107 @@ class CommandLineTest(SeededRun):
         lines = out.getvalue().splitlines()
         self.assertEqual(sum(line.startswith("::add-mask::") for line in lines), 3)
         self.assertEqual(lines[-1], "Seeded 3 fresh canary credentials for the packaged preview build.")
+
+    def test_an_apk_older_than_the_seed_fails(self):
+        apk = self.apk()
+        properties = self.gradle_home / "gradle.properties"
+        before = properties.stat().st_mtime_ns - 60_000_000_000
+        os.utime(apk, ns=(before, before))
+        code, out, err = self.run_main(apk)
+        self.assertEqual(code, 1)
+        self.assertIn("APK_PREDATES_SEED", err)
+        self.assertNotIn("none found", out)
+
+
+SEED_RUN = 'python scripts/check_packaged_secrets.py seed --github-env "$GITHUB_ENV"'
+INSPECT_RUN = f"python scripts/check_packaged_secrets.py inspect --apk {check.APK_PATH}"
+WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/core.yml").read_text(encoding="utf-8"))
+
+
+def wiring_problems(workflow):
+    """Return why the preview job's seed and inspection wiring can't be trusted, if it can't."""
+    steps = workflow["jobs"]["android-preview"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    lines = [[line.strip() for line in run.splitlines()] for run in runs]
+    seeds = [i for i, run in enumerate(runs) if "check_packaged_secrets.py seed" in run]
+    inspects = [i for i, run in enumerate(runs) if "check_packaged_secrets.py inspect" in run]
+    handoffs = [i for i, step in enumerate(steps) if step.get("id") == "apk-handoff"]
+    problems = []
+    for code, found in (("SEED_STEP_COUNT", seeds), ("INSPECT_STEP_COUNT", inspects),
+                        ("HANDOFF_STEP_COUNT", handoffs)):
+        if len(found) != 1:
+            problems.append(code)
+    if problems:
+        return problems
+    seed, inspect, handoff = seeds[0], inspects[0], handoffs[0]
+    gradle = [i for i, run in enumerate(runs) if "gradlew" in run]
+    if SEED_RUN not in lines[seed]:
+        problems.append("SEED_COMMAND")
+    if INSPECT_RUN not in lines[inspect]:
+        problems.append("INSPECT_COMMAND")
+    if check.APK_PATH not in runs[handoff]:
+        problems.append("HANDOFF_APK_PATH")
+    if any(i <= seed for i in gradle):
+        problems.append("GRADLE_BEFORE_SEED")
+    if not any(seed < i < inspect and ":preview:assembleDebug" in runs[i] for i in gradle):
+        problems.append("NO_BUILD_BETWEEN_SEED_AND_INSPECT")
+    if any(i > inspect for i in gradle):
+        problems.append("GRADLE_AFTER_INSPECT")
+    if inspect > handoff:
+        problems.append("INSPECT_AFTER_HANDOFF")
+    for i in (seed, inspect):
+        if "if" in steps[i] or steps[i].get("continue-on-error"):
+            problems.append("STEP_MAY_BE_SKIPPED")
+    return problems
+
+
+class WorkflowWiringTest(unittest.TestCase):
+    """Pins the core.yml wiring that the real inspection depends on."""
+
+    def mutated(self):
+        workflow = copy.deepcopy(WORKFLOW)
+        steps = workflow["jobs"]["android-preview"]["steps"]
+        find = lambda text: next(i for i, step in enumerate(steps) if text in str(step.get("run", "")))
+        return workflow, steps, find
+
+    def test_current_workflow_seeds_before_the_build_and_inspects_the_handed_off_apk(self):
+        self.assertEqual(wiring_problems(WORKFLOW), [])
+
+    def test_seed_moved_after_the_build_fails(self):
+        workflow, steps, find = self.mutated()
+        seed = steps.pop(find("check_packaged_secrets.py seed"))
+        steps.insert(find(":preview:assembleDebug") + 1, seed)
+        self.assertIn("GRADLE_BEFORE_SEED", wiring_problems(workflow))
+
+    def test_removed_seed_or_inspection_fails(self):
+        for marker, code in (("check_packaged_secrets.py seed", "SEED_STEP_COUNT"),
+                             ("check_packaged_secrets.py inspect", "INSPECT_STEP_COUNT")):
+            workflow, steps, find = self.mutated()
+            steps.pop(find(marker))
+            with self.subTest(code=code):
+                self.assertIn(code, wiring_problems(workflow))
+
+    def test_inspection_of_another_apk_or_a_swallowed_failure_fails(self):
+        for replacement in (INSPECT_RUN.replace(check.APK_PATH, "/tmp/old.apk"), INSPECT_RUN + " || true"):
+            workflow, steps, find = self.mutated()
+            step = steps[find("check_packaged_secrets.py inspect")]
+            step["run"] = step["run"].replace(INSPECT_RUN, replacement)
+            with self.subTest(replacement=replacement):
+                self.assertIn("INSPECT_COMMAND", wiring_problems(workflow))
+
+    def test_rebuild_after_the_inspection_fails(self):
+        workflow, steps, find = self.mutated()
+        steps.insert(find("check_packaged_secrets.py inspect") + 1,
+                     {"name": "rebuild", "run": "./gradlew --no-daemon :preview:assembleDebug"})
+        self.assertIn("GRADLE_AFTER_INSPECT", wiring_problems(workflow))
+
+    def test_conditional_or_tolerated_steps_fail(self):
+        for marker in ("check_packaged_secrets.py seed", "check_packaged_secrets.py inspect"):
+            for key, value in (("if", "${{ false }}"), ("continue-on-error", True)):
+                workflow, steps, find = self.mutated()
+                steps[find(marker)][key] = value
+                with self.subTest(marker=marker, key=key):
+                    self.assertIn("STEP_MAY_BE_SKIPPED", wiring_problems(workflow))
 
 
 if __name__ == "__main__":

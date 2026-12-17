@@ -36,11 +36,17 @@ actually came out of the build.
    who unzips it about the build machine. A path shorter than six characters, or a
    generic host name such as `localhost`, is reported as skipped rather than searched.
 
-The inspection fails closed. A missing or malformed seed, or a Gradle user home that
-no longer carries the seeded property, fails the step, so removing the seed step can't
-turn the check into a silent pass. Findings name only the seed or metadata kind and the
-APK entry, as an `entry #N` index when the name has unusual characters or itself carries
-a seed or path; no seed, path or other APK text is printed.
+The inspection fails closed. A missing or malformed seed, a Gradle user home that no
+longer carries the seeded property, or an APK older than the seed fails the step, so
+removing the seed step, or moving it after the build, can't turn the check into a
+silent pass. The regressions also pin the wiring in `core.yml`: exactly one seed step
+before every Gradle build in the preview job, exactly one inspection of the same
+`preview-debug-unsigned.apk` that the job hashes and hands off, neither step
+conditional or allowed to fail, and no Gradle run after the inspection, so dropping,
+reordering or redirecting either step fails the Core job. Findings name only the seed
+or metadata kind and the APK entry, as an `entry #N` index when the name has unusual
+characters or itself carries a seed or path; no seed, path or other APK text is
+printed.
 
 The synthetic regressions in
 [`test_android_packaged_secrets.py`](../scripts/tests/test_android_packaged_secrets.py)

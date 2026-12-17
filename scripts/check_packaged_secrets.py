@@ -26,11 +26,14 @@ The preview job runs it in two steps:
    temporary directory or host name appears, since a build path or machine name in an
    APK tells anyone who unzips it about the build machine.
 
-`inspect` fails closed when a canary is missing or malformed, or when the Gradle user
-home no longer carries the seeded property, so a removed seed step can't turn the check
-into a silent pass. Findings name only the seed kind and the APK entry, as an index when
-the entry name is unusual or itself carries a seed or path; no canary, path or other APK
-text is ever printed.
+`inspect` fails closed when a canary is missing or malformed, when the Gradle user
+home no longer carries the seeded property, or when the APK is older than the seed, so
+a removed seed step, or one moved after the build, can't turn the check into a silent
+pass. `test_android_packaged_secrets.py` also pins the wiring in `core.yml`: one seed
+step before every Gradle build of the preview, one inspection of the exact APK the job
+hands off, with no Gradle run after the inspection. Findings name only the seed kind
+and the APK entry, as an index when the entry name is unusual or itself carries a seed
+or path; no canary, path or other APK text is ever printed.
 
 What this does not prove: the preview has no release variant (release is disabled in
 `preview/build.gradle.kts`), so this is the packaged debug preview, not a signed release.
@@ -135,6 +138,13 @@ def seeded_values(environment: dict[str, str], gradle_home: Path) -> dict[str, s
     return found
 
 
+def require_built_after_seed(apk: Path, gradle_home: Path) -> None:
+    """Fail when the APK was written before the seed, as when the seed step moved after the build."""
+    require(apk.is_file() and not apk.is_symlink(), "APK_NOT_REGULAR")
+    properties = gradle_home / "gradle.properties"
+    require(apk.stat().st_mtime_ns >= properties.stat().st_mtime_ns, "APK_PREDATES_SEED")
+
+
 def metadata_values(environment: dict[str, str], host_name: str) -> tuple[dict[str, str], list[str]]:
     """Return text -> kind for build-machine metadata, and the kinds skipped as too short."""
     found: dict[str, str] = {}
@@ -237,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Seeded {len(SEEDS)} fresh canary credentials for the packaged preview build.")
             return 0
         seeded = seeded_values(environment, gradle_home)
+        require_built_after_seed(arguments.apk, gradle_home)
         metadata, skipped = metadata_values(environment, socket.gethostname())
         findings, count = inspect(arguments.apk, seeded, metadata)
     except InspectionFailure as failure:
