@@ -202,8 +202,11 @@ finding too, so no member of those classes ships without a package name the rule
 
 This is a source-level check. It does not inspect third-party libraries, Gradle
 dependencies, platform or crash-reporter output, the platform's own crash dialog and
-tombstones, a release build or an actual device log, so it is not the seeded-secret
-logging evidence that #89 still needs.
+tombstones, a release build or an actual device log. The installed emulator case
+`acknowledged_save_survives_force_stop` adds one device-log check: the typed synthetic
+draft text must not appear in the `main`, `system`, `crash` or `events` buffer after the
+draft is saved ([EMULATOR_SMOKE.md](EMULATOR_SMOKE.md#saved-draft-text-stays-out-of-the-device-log)).
+Crash output, tombstones, release builds and physical devices stay open for #89.
 
 ## Certificate and hostname checks stay on
 

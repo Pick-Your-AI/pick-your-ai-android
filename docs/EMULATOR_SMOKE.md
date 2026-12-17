@@ -103,6 +103,31 @@ result. Failed log reads and failed UI checkpoint capture are recorded explicitl
 without replacing the original case failure. These diagnostics do not accept a
 launch timeout or relax any installed assertion; another observed run is required.
 
+### Saved draft text stays out of the device log
+
+Part of #89. `scripts/check_logging_sinks.py` shows the shipped sources have no logging
+path; it cannot see what the platform logs on the app's behalf. So
+`acknowledged_save_survives_force_stop` also reads the device log once the typed
+draft is saved and acknowledged, before HOME and force-stop.
+
+1. Before typing, the harness writes a fresh random marker under the tag
+   `PyaiSmokeLogScan` to the `main` buffer with `log`.
+2. After the save acknowledgement it dumps `main`, `system`, `crash` and `events` once
+   each with `logcat -b <buffer> -d -v epoch` (60-second limit per buffer).
+3. The case fails if any buffer was not read or exited non-zero, if the marker is not
+   in `main`, if `main`, `system` or `events` starts after the marker (its ring
+   dropped lines written while the draft was typed), or if any of the three typed
+   values (`SyntheticEmulatorDraft`, `SyntheticObjective`, `SyntheticContext`)
+   appears anywhere in any buffer, compared without regard to case. The `crash`
+   buffer is empty until a process crashes, so its first record may follow the marker.
+
+The receipt's `device_log.scan` keeps only each buffer's exit code, size, line and
+record counts, first and last timestamps, the marker's timestamp and the count of each
+typed value. It never keeps log text. The scan covers the four default buffers of one
+API 35 AOSP emulator for the text the harness types; it does not cover `radio` or
+`kernel`, tombstones, ANR traces, DropBox, bug reports, other images, release builds or
+physical devices, and it says nothing about content the app never received.
+
 ## Isolation and diagnostic signing
 
 Provisioning is restricted to a standard disposable GitHub-hosted runner; the
