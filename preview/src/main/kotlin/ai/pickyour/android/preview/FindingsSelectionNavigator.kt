@@ -142,6 +142,7 @@ internal class FindingsSelectionNavigator(
             }
         }
         dialog.show()
+        limitPreviewWindowWidth(dialog)
         dialog.window?.decorView?.layoutDirection = activity.resources.configuration.layoutDirection
     }
 
