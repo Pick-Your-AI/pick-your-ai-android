@@ -56,6 +56,7 @@ BACKUP_COMMAND_TIMEOUT_SECONDS = 90
 TITLE_LABEL = "Draft title (up to 120 characters)"
 OBJECTIVE_LABEL = "Draft objective (optional)"
 CONTEXT_LABEL = "Draft context (optional)"
+SEEDED_DRAFT_TEXT = ("SyntheticEmulatorDraft", "SyntheticObjective", "SyntheticContext")
 REQUESTS_LABEL = "Requests per day"
 PENDING_REQUESTS = "invalid"
 INVALID_WORKLOAD = "Some entered workload values are invalid. Your text is retained; correct it before saving."
@@ -136,6 +137,127 @@ class SmokeFailure(RuntimeError):
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise SmokeFailure(message)
+
+
+DEVICE_LOG_BUFFERS = ("main", "system", "crash", "events")
+DEVICE_LOG_CONTINUOUS_BUFFERS = ("main", "system", "events")
+DEVICE_LOG_MARKER_TAG = "PyaiSmokeLogScan"
+DEVICE_LOG_TIMEOUT_SECONDS = 60
+# The emulator's default 256 KiB main buffer rotated past the seeding marker before
+# the journey ended on 300b8d5 (2026-12-17), so the check enlarges the continuous
+# buffers first; logd keeps their contents when it grows them.
+DEVICE_LOG_BUFFER_SIZE = "16M"
+DEVICE_LOG_LINE = re.compile(r"\s*(\d+)\.(\d+)\s")
+# `-v epoch`: timestamp, pid, tid, priority, then the tag padded up to its colon.
+DEVICE_LOG_HEADER = re.compile(r"\s*\d+\.\d+\s+(\d+)\s+\d+\s+([VDIWEFS])\s+(.{1,80}?)\s*: ")
+DEVICE_LOG_SOURCE_LIMIT = 20
+
+
+def device_log_epoch(line: str) -> Decimal | None:
+    """Return a `logcat -v epoch` line's timestamp, or None for a header or wrapped line."""
+    match = DEVICE_LOG_LINE.match(line)
+    return Decimal(match.group(1) + "." + match.group(2)) if match else None
+
+
+# `uiautomator dump`, which this harness runs to read the screen, logs node text from
+# its own short-lived process under this tag. Its lines are the harness reading the
+# screen, not the preview logging, so they are counted apart. The same tag from the
+# preview's own process still counts against the app.
+DEVICE_LOG_HARNESS_DUMP_TAG = "AccessibilityNodeInfoDumper"
+
+
+def device_log_records(lines: list[str]):
+    """Yield (tag, priority, pid, line); a continuation line keeps the record it follows."""
+    header = ("unparsed", "?", "?")
+    for line in lines:
+        match = DEVICE_LOG_HEADER.match(line)
+        if match:
+            header = (match.group(3).strip(), match.group(2), match.group(1))
+        elif device_log_epoch(line) is not None:
+            header = ("unparsed", "?", "?")
+        yield (*header, line)
+
+
+def device_log_scan(buffers: dict, marker: str, seeded: tuple[str, ...]) -> dict:
+    """Summarize each buffer without retaining any log message text.
+
+    Only counts, sizes, timestamps and, for lines holding seeded text, their tag,
+    priority and process ID are kept, so the receipt never copies a log message.
+    Seeded values are matched without regard to case.
+    """
+    preview_pid = buffers.get("preview_pid")
+    scan = {"marker_epoch": None, "preview_pid": preview_pid, "buffers": {}}
+    folded_values = [(value, value.casefold()) for value in seeded]
+    for name in DEVICE_LOG_BUFFERS:
+        text = buffers.get(name, {}).get("stdout")
+        row = {key: buffers.get(name, {}).get(key) for key in ("exit_code", "timed_out", "stderr_tail")}
+        scan["buffers"][name] = row
+        if not isinstance(text, str):
+            continue
+        lines = text.splitlines()
+        stamps = [stamp for stamp in map(device_log_epoch, lines) if stamp is not None]
+        hits, harness_hits, sources = Counter(), Counter(), Counter()
+        for tag, priority, pid, line in device_log_records(lines):
+            folded = line.casefold()
+            found = {value: folded.count(value_folded) for value, value_folded in folded_values}
+            if not any(found.values()):
+                continue
+            if tag == DEVICE_LOG_HARNESS_DUMP_TAG and pid != preview_pid:
+                harness_hits.update(found)
+            else:
+                hits.update(found)
+                sources[(tag, priority, pid)] += 1
+        row.update(characters=len(text), lines=len(lines), records=len(stamps),
+                   first_epoch=str(stamps[0]) if stamps else None,
+                   last_epoch=str(stamps[-1]) if stamps else None,
+                   seeded_hits={value: hits[value] for value in seeded},
+                   harness_dump_hits={value: harness_hits[value] for value in seeded})
+        if sources:
+            row["seeded_sources"] = [{"tag": tag, "priority": priority, "pid": pid, "lines": count}
+                                     for (tag, priority, pid), count
+                                     in sources.most_common(DEVICE_LOG_SOURCE_LIMIT)]
+        if name == "main":
+            for line in lines:
+                if DEVICE_LOG_MARKER_TAG in line and marker in line:
+                    stamp = device_log_epoch(line)
+                    scan["marker_epoch"] = str(stamp) if stamp is not None else None
+                    break
+    return scan
+
+
+def device_log_leak_problems(scan: dict | None, seeded: tuple[str, ...]) -> list[str]:
+    """Name why a device log read does not show the seeded draft text stayed out of it."""
+    if not isinstance(scan, dict) or not isinstance(scan.get("buffers"), dict):
+        return ["no device log observation"]
+    if not seeded:
+        return ["no seeded values to look for"]
+    problems = []
+    marker = scan.get("marker_epoch")
+    if marker is None:
+        problems.append("seeding marker not found in the main buffer")
+    for name in DEVICE_LOG_BUFFERS:
+        row = scan["buffers"].get(name)
+        if not isinstance(row, dict) or "characters" not in row:
+            problems.append(f"{name} buffer was not read")
+            continue
+        if row.get("exit_code") != 0:
+            problems.append(f"{name} buffer read exited {row.get('exit_code')}")
+        first = row.get("first_epoch")
+        # main, system and events hold records from boot, so a first record after the
+        # marker means the ring dropped older lines. The crash buffer is empty until a
+        # process crashes, so a first crash record after the marker drops nothing.
+        if (name in DEVICE_LOG_CONTINUOUS_BUFFERS and marker is not None and first is not None
+                and Decimal(first) > Decimal(marker)):
+            problems.append(f"{name} buffer no longer reaches back to the seeding marker")
+        for value in seeded:
+            hits = row.get("seeded_hits", {}).get(value)
+            if hits != 0:
+                problems.append(f"seeded value '{value}' appears {hits} time(s) in the {name} buffer")
+        sources = row.get("seeded_sources")
+        if sources:
+            problems.append(f"{name} buffer sources: " + ", ".join(
+                f"{source['tag']}/{source['priority']} pid {source['pid']} x{source['lines']}" for source in sources))
+    return problems
 
 
 def check_kvm_access(device: Path = Path("/dev/kvm")) -> None:
@@ -295,10 +417,12 @@ def emulation_environment(environment: dict, mode: str) -> dict:
     return selected
 
 
-def command(args: list[str], *, env=None, timeout=30, input=None, check=True):
+def command(args: list[str], *, env=None, timeout=30, input=None, check=True, errors=None):
+    # Only a caller that asks for a decoding policy changes the default strict decode.
+    decoding = {} if errors is None else {"errors": errors}
     result = subprocess.run(
         [str(arg) for arg in args], env=env, timeout=timeout, input=input,
-        capture_output=True, text=True,
+        capture_output=True, text=True, **decoding,
     )
     if check and result.returncode != 0:
         raise SmokeFailure(
@@ -850,10 +974,11 @@ class Device:
         self.adb_path, self.env, self.process, self.avd_name = adb, env, process, avd_name
         self.receipt = receipt
 
-    def adb(self, *args, timeout=30, check=True):
+    def adb(self, *args, timeout=30, check=True, errors=None):
         require(self.process.poll() is None, "Owned emulator process exited")
+        decoding = {} if errors is None else {"errors": errors}
         return command([str(self.adb_path), "-s", SERIAL, *args], env=self.env,
-                       timeout=timeout, check=check)
+                       timeout=timeout, check=check, **decoding)
 
     def verify_identity(self):
         validate_target(SERIAL, self.adb("shell", "getprop", "ro.kernel.qemu").stdout,
@@ -861,6 +986,42 @@ class Device:
 
     def shell(self, *args, **kwargs):
         return self.adb("shell", *args, **kwargs).stdout.strip()
+
+    def mark_device_log(self) -> str:
+        """Write a fresh marker so a later read can show its buffers reach back to it."""
+        self.verify_identity()
+        selection = [flag for name in DEVICE_LOG_CONTINUOUS_BUFFERS for flag in ("-b", name)]
+        resized = self.adb("logcat", *selection, "-G", DEVICE_LOG_BUFFER_SIZE,
+                           timeout=DEVICE_LOG_TIMEOUT_SECONDS, check=False, errors="replace")
+        sizes = self.adb("logcat", *selection, "-g",
+                         timeout=DEVICE_LOG_TIMEOUT_SECONDS, check=False, errors="replace")
+        self.receipt["device_log_buffer_size"] = {
+            "requested": DEVICE_LOG_BUFFER_SIZE, "exit_code": resized.returncode,
+            "stderr_tail": bounded_text(resized.stderr, 1200),
+            "reported": bounded_text(sizes.stdout, 1200), "report_exit_code": sizes.returncode}
+        require(resized.returncode == 0, "Could not enlarge the device log buffers: "
+                + bounded_text(resized.stderr or resized.stdout, 400))
+        marker = "seed-" + uuid.uuid4().hex
+        self.shell("log", "-t", DEVICE_LOG_MARKER_TAG, marker)
+        return marker
+
+    def read_device_log(self) -> dict:
+        """Dump each buffer once; text is returned to the caller and never retained."""
+        self.verify_identity()
+        # The process ID lets a finding say whether the preview's own process logged it.
+        buffers = {"preview_pid": self.shell("pidof", PACKAGE, check=False)}
+        for name in DEVICE_LOG_BUFFERS:
+            try:
+                # A whole buffer can hold bytes that are not UTF-8; replace them so the
+                # dump is still scanned instead of failing on a codec error.
+                result = self.adb("logcat", "-b", name, "-d", "-v", "epoch",
+                                  timeout=DEVICE_LOG_TIMEOUT_SECONDS, check=False, errors="replace")
+            except subprocess.TimeoutExpired as error:
+                buffers[name] = {"timed_out": True, "stderr_tail": bounded_text(error.stderr, 1200)}
+                continue
+            buffers[name] = {"exit_code": result.returncode, "stdout": result.stdout,
+                             "stderr_tail": bounded_text(result.stderr, 1200)}
+        return buffers
 
     def launch(self):
         self.verify_identity()
@@ -2600,6 +2761,8 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.checkpoint("01-installed-launch")
         with case(receipt, CASE_IDS[1]) as row:
             row["save_trigger"] = "automatic-valid-form"
+            row["device_log"] = log_row = {"buffers": list(DEVICE_LOG_BUFFERS), "seeded": list(SEEDED_DRAFT_TEXT)}
+            marker = device.mark_device_log()
             ui.enter(TITLE_LABEL, "SyntheticEmulatorDraft")
             ui.enter(OBJECTIVE_LABEL, "SyntheticObjective")
             ui.enter(CONTEXT_LABEL, "SyntheticContext")
@@ -2610,6 +2773,11 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.text("Saved locally.")
             ui.expect_button("Save locally", False)
             ui.checkpoint("02-acknowledged-save")
+            # The typed draft text is saved and acknowledged. None of it may have reached
+            # the device log, from the app or from the platform on its behalf (#89).
+            log_row["scan"] = device_log_scan(device.read_device_log(), marker, SEEDED_DRAFT_TEXT)
+            problems = device_log_leak_problems(log_row["scan"], SEEDED_DRAFT_TEXT)
+            require(not problems, "Saved draft text reached the device log: " + "; ".join(problems))
             row["process_restart"] = device.cold_restart()
             ui.text("Saved locally.")
             ui.expect_fields("SyntheticEmulatorDraft", "SyntheticObjective", "SyntheticContext")
@@ -2683,6 +2851,12 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.text("No local draft directories found.", scroll=False)
             ui.checkpoint("08-deleted-draft-stays-absent-after-relaunch")
             ui.click("Close", scroll=False)
+            # Read the log again after the whole journey: the cold relaunch reloaded the
+            # saved text into the editors and later cases edited, rotated and deleted it.
+            row["device_log_after_journey"] = after = {"marker_case": CASE_IDS[1]}
+            after["scan"] = device_log_scan(device.read_device_log(), marker, SEEDED_DRAFT_TEXT)
+            problems = device_log_leak_problems(after["scan"], SEEDED_DRAFT_TEXT)
+            require(not problems, "Draft text reached the device log during the journey: " + "; ".join(problems))
     except Exception:
         retain_failure_log(device, output, receipt)
         try:

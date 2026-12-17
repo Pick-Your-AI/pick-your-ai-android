@@ -3,6 +3,7 @@
 import contextlib
 import copy
 import importlib.util
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -62,6 +63,28 @@ class ScenarioDevice:
 
     def launch(self):
         self.launches += 1
+
+    def mark_device_log(self):
+        self.log_marker = "seed-scenario"
+        return self.log_marker
+
+    def read_device_log(self):
+        self.log_reads = getattr(self, "log_reads", 0) + 1
+        # A marker line in main and an older first record in every buffer; the
+        # log_leak fault puts the saved title into the system buffer.
+        leak = "window"
+        if self.fault == "log_leak" and self.saved:
+            leak = self.saved[0]
+        elif self.fault == "late_log_leak" and self.log_reads > 1:
+            leak = "SyntheticContext"
+        return {
+            "main": {"exit_code": 0, "stdout": "--------- beginning of main\n"
+                     f"  100.000000  1  1 I Boot: up\n  200.000000  2  2 I {smoke.DEVICE_LOG_MARKER_TAG}: "
+                     f"{self.log_marker}\n"},
+            "system": {"exit_code": 0, "stdout": f"  90.000000  3  3 I ActivityTaskManager: shown {leak}\n"},
+            "crash": {"exit_code": 0, "stdout": ""},
+            "events": {"exit_code": 0, "stdout": "  95.000000  4  4 I am_proc_start: [0]\n"},
+        }
 
     def cold_restart(self):
         self.advance()
@@ -297,6 +320,35 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
         self.assertNotIn(("enter", TITLE, "_pending"), device.actions)
         self.assertEqual("The complete invalid workload input was not retained",
                          receipt["cases"][3]["error"])
+
+    def test_the_save_case_scans_the_device_log_and_keeps_only_counts(self):
+        device, receipt, error, log, state = self.run_scenario()
+        self.assertIsNone(error, str(error))
+        scan = receipt["cases"][1]["device_log"]["scan"]
+        self.assertEqual("200.000000", scan["marker_epoch"])
+        self.assertEqual({"SyntheticEmulatorDraft": 0, "SyntheticObjective": 0, "SyntheticContext": 0},
+                         scan["buffers"]["system"]["seeded_hits"])
+        after = receipt["cases"][-1]["device_log_after_journey"]
+        self.assertEqual(smoke.CASE_IDS[1], after["marker_case"])
+        self.assertEqual([], smoke.device_log_leak_problems(after["scan"], smoke.SEEDED_DRAFT_TEXT))
+        self.assertEqual(2, device.log_reads)
+        self.assertNotIn("shown", json.dumps(receipt))
+
+    def test_saved_draft_text_in_the_device_log_fails_the_save_case_before_restart(self):
+        device, receipt = self.require_failure("log_leak", 1)
+        self.assertEqual(0, device.restarts)
+        self.assertIn("seeded value 'SyntheticEmulatorDraft' appears 1 time(s) in the system buffer",
+                      receipt["cases"][1]["error"])
+        self.assertIn("system buffer sources: ActivityTaskManager/I pid 3 x1", receipt["cases"][1]["error"])
+        self.assertNotIn("shown", json.dumps(receipt))
+
+    def test_draft_text_logged_later_in_the_journey_fails_the_last_case(self):
+        device, receipt, error, log, state = self.run_scenario("late_log_leak")
+        self.assertIsInstance(error, smoke.SmokeFailure)
+        self.assertEqual(["passed"] * (len(smoke.CASE_IDS) - 1) + ["failed"],
+                         [row["status"] for row in receipt["cases"]])
+        self.assertIn("Draft text reached the device log during the journey: seeded value 'SyntheticContext' "
+                      "appears 1 time(s) in the system buffer", receipt["cases"][-1]["error"])
 
     def test_missing_automatic_acknowledgment_fails_before_cold_restart(self):
         device, _ = self.require_failure("missing_ack", 1)

@@ -122,6 +122,52 @@ result. Failed log reads and failed UI checkpoint capture are recorded explicitl
 without replacing the original case failure. These diagnostics do not accept a
 launch timeout or relax any installed assertion; another observed run is required.
 
+### Saved draft text stays out of the device log
+
+Part of #89. `scripts/check_logging_sinks.py` shows the shipped sources have no logging
+path; it cannot see what the platform logs on the app's behalf. So the installed run
+reads the device log twice: in `acknowledged_save_survives_force_stop` once the typed
+draft is saved and acknowledged (before HOME and force-stop), and again at the end of
+`confirmed_deletion_does_not_resurrect`, after the cold relaunch has reloaded the saved
+text and the later cases have edited, rotated and deleted it.
+
+1. Before typing, the harness grows `main`, `system` and `events` to 16 MiB each with
+   `logcat -G 16M` (the case fails if that is refused) and records `logcat -g` in the
+   receipt's `device_log_buffer_size`, then writes a fresh random marker under the tag
+   `PyaiSmokeLogScan` to the `main` buffer with `log`. On `300b8d5` the emulator's
+   default `main` buffer had dropped the marker before the end-of-journey read, so
+   the run failed without knowing whether text was logged in between.
+2. Each read records the preview's process ID, then dumps `main`, `system`, `crash`
+   and `events` once each with `logcat -b <buffer> -d -v epoch` (60-second limit per
+   buffer; bytes that are not UTF-8 are replaced, not fatal).
+3. A read fails its case if any buffer was not read or exited non-zero, if the marker
+   is not in `main`, if `main`, `system` or `events` starts after the marker (its ring
+   dropped lines written since typing began), or if any of the three typed values
+   (`SyntheticEmulatorDraft`, `SyntheticObjective`, `SyntheticContext`) appears in
+   any buffer, compared without regard to case. The `crash` buffer is empty until a
+   process crashes, so its first record may follow the marker.
+
+One source is counted apart. `uiautomator dump`, which this harness runs to read the
+screen, logs node text under the tag `AccessibilityNodeInfoDumper` from its own
+short-lived process. The first hosted runs of this check (on `934dbbd` and `291171f`)
+found every typed value about 20 times in `main`, all from that tag in 20 such
+processes and none from the preview. Lines with that tag from any process other than
+the preview's are therefore counted as `harness_dump_hits` and do not fail the case;
+the same tag from the preview's process still does. A device without UI Automator
+running does not produce those lines.
+
+The receipt's `device_log.scan` (case 1) and `device_log_after_journey.scan` (case 4)
+keep only each buffer's exit code, a 1,200-character stderr tail, size, line and
+record counts, first and last timestamps, the marker's timestamp, the preview's
+process ID and the count of each typed value, for the app and for the harness dump.
+For a buffer that holds typed text outside the harness dump they also keep, for up to
+20 sources, the tag, priority and process ID of those lines and how many there were,
+and the failure message names them. They never keep a log message. The scan covers
+the four default buffers of one API 35 AOSP emulator for the text the harness types;
+it does not cover `radio` or `kernel`, tombstones, ANR traces, DropBox, bug reports,
+other images, release builds or physical devices, and it says nothing about content
+the app never received.
+
 ## Isolation and diagnostic signing
 
 Provisioning is restricted to a standard disposable GitHub-hosted runner; the
