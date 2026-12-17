@@ -81,6 +81,20 @@ class ScenarioDevice:
         return {"terminated_pid": str(100 + self.restarts),
                 "relaunch_pid": str(200 + self.restarts), "method": "am force-stop"}
 
+    def request_cloud_backup(self):
+        self.actions.append(("cloud_backup", self.saved))
+        result = "Success" if self.fault == "backup_allowed" else smoke.BACKUP_NOT_ALLOWED
+        return backup_observation(result)
+
+
+def backup_observation(result):
+    return {"package_flags": "    flags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]\n",
+            "running_pid": "4242", "transport_parameters": "null", "enabled": smoke.BACKUP_ENABLED,
+            "transports": "  * " + smoke.LOCAL_TRANSPORT + "\n",
+            "backupnow": {"exit_code": 0, "stderr": "",
+                          "stdout": f"Package {smoke.PACKAGE} with result: {result}\n"
+                                    "Backup finished with result: Success\n"}}
+
 
 class ScenarioUi:
     def __init__(self, device, output, receipt):
@@ -103,6 +117,10 @@ class ScenarioUi:
         return self.item(value)
 
     def enter(self, label, value):
+        if (label == REQUESTS and self.device.fault == "literal_request_hint" and
+                ("enter", REQUESTS, value) not in self.device.actions):
+            # A literal value appearing before pending input must not be treated as a hint.
+            self.device.values[REQUESTS] = "Unanswered"
         self.tick(("enter", label, value))
         self.device.values[label] += value
         self.device.last_edit = self.device.clock
@@ -199,9 +217,6 @@ class ScenarioUi:
     def checkpoint(self, name):
         self.tick(("checkpoint", name))
         self.device.checkpoints.append((name, copy.deepcopy(self.device.values)))
-        if name == "03-cold-relaunch" and self.device.fault == "literal_request_hint":
-            # A literal value appearing before pending input must not be treated as a hint.
-            self.device.values[REQUESTS] = "Unanswered"
 
 
 class CurrentAutosaveScenarioTest(unittest.TestCase):
@@ -227,7 +242,7 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
         device, receipt, error, log, state = self.run_scenario(fault)
         self.assertIsInstance(error, smoke.SmokeFailure)
         self.assertEqual(["passed"] * case_index + ["failed"] +
-                         ["not_run"] * (3 - case_index), [row["status"] for row in receipt["cases"]])
+                         ["not_run"] * (len(smoke.CASE_IDS) - 1 - case_index), [row["status"] for row in receipt["cases"]])
         self.assertEqual(str(error), receipt["cases"][case_index]["error"])
         self.assertEqual("failure", device.checkpoints[-1][0])
         log.assert_called_once()
@@ -237,9 +252,11 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
     def test_actual_journey_accepts_auto_acknowledgment_and_retains_invalid_pending_input(self):
         device, receipt, error, log, state = self.run_scenario()
         self.assertIsNone(error, str(error))
-        self.assertEqual(["passed"] * 4, [row["status"] for row in receipt["cases"]])
+        self.assertEqual(["passed"] * 5, [row["status"] for row in receipt["cases"]])
         self.assertEqual("automatic-valid-form", receipt["cases"][1]["save_trigger"])
-        self.assertEqual("invalid-workload-requests", receipt["cases"][2]["pending_input_constraint"])
+        self.assertEqual("invalid-workload-requests", receipt["cases"][3]["pending_input_constraint"])
+        self.assertEqual([], smoke.cloud_backup_refusal_problems(receipt["cases"][2]["cloud_backup"]))
+        self.assertIn(("cloud_backup", SAVED + ("",)), device.actions)
         self.assertNotIn(("click", "Save locally"), device.actions)
         self.assertEqual([1, 0], device.rotations)
         self.assertEqual(2, device.restarts)
@@ -264,7 +281,7 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
                 self.assertEqual(accessible, ScenarioUi(probe, None, None).editor(REQUESTS).get("text"))
                 device, receipt, error, log, state = self.run_scenario(fault)
                 self.assertIsNone(error, str(error))
-                self.assertEqual(["passed"] * 4, [row["status"] for row in receipt["cases"]])
+                self.assertEqual(["passed"] * 5, [row["status"] for row in receipt["cases"]])
                 self.assertIn(("enter", REQUESTS, "invalid"), device.actions)
                 self.assertEqual([1, 0], device.rotations)
                 for name, values in device.checkpoints[3:7]:
@@ -273,12 +290,12 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
                 state.assert_not_called()
 
     def test_literal_hint_text_cannot_substitute_for_empty_raw_input(self):
-        device, receipt = self.require_failure("literal_request_hint", 2)
+        device, receipt = self.require_failure("literal_request_hint", 3)
         self.assertEqual("Unansweredinvalid", device.values[REQUESTS])
         self.assertIn(("enter", REQUESTS, "invalid"), device.actions)
         self.assertNotIn(("enter", TITLE, "_pending"), device.actions)
         self.assertEqual("The complete invalid workload input was not retained",
-                         receipt["cases"][2]["error"])
+                         receipt["cases"][3]["error"])
 
     def test_missing_automatic_acknowledgment_fails_before_cold_restart(self):
         device, _ = self.require_failure("missing_ack", 1)
@@ -287,30 +304,35 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
     def test_wrong_cold_reopened_field_fails_saved_case(self):
         self.require_failure("stale_reload", 1)
 
+    def test_an_accepted_cloud_backup_of_the_saved_draft_fails_its_case(self):
+        device, receipt = self.require_failure("backup_allowed", 2)
+        self.assertIn("backupnow result for the preview package was 'Success'", receipt["cases"][2]["error"])
+        self.assertNotIn(("enter", REQUESTS, "invalid"), device.actions)
+
     def test_nonempty_request_control_cannot_be_assumed_replaced(self):
-        device, _ = self.require_failure("nonempty_request_baseline", 2)
+        device, _ = self.require_failure("nonempty_request_baseline", 3)
         self.assertIn(("enter", REQUESTS, "invalid"), device.actions)
         self.assertEqual("1invalid", device.values[REQUESTS])
         self.assertNotIn(("enter", TITLE, "_pending"), device.actions)
 
     def test_invalid_input_must_disable_saving_before_pending_edits(self):
-        device, _ = self.require_failure("save_enabled_for_invalid", 2)
+        device, _ = self.require_failure("save_enabled_for_invalid", 3)
         self.assertNotIn(("enter", TITLE, "_pending"), device.actions)
 
     def test_rotation_must_preserve_exact_invalid_raw_input(self):
-        self.require_failure("drop_invalid_input", 2)
+        self.require_failure("drop_invalid_input", 3)
 
     def test_rotation_must_preserve_complete_pending_title(self):
-        self.require_failure("lose_title_on_rotation", 2)
+        self.require_failure("lose_title_on_rotation", 3)
 
     def test_library_must_still_show_the_acknowledged_saved_snapshot(self):
-        self.require_failure("wrong_library_snapshot", 3)
+        self.require_failure("wrong_library_snapshot", 4)
 
     def test_deletion_must_retain_invalid_input_and_pending_editor(self):
-        self.require_failure("lose_invalid_after_deletion", 3)
+        self.require_failure("lose_invalid_after_deletion", 4)
 
     def test_deleted_draft_must_not_reappear_after_cold_restart(self):
-        self.require_failure("resurrect_deleted", 3)
+        self.require_failure("resurrect_deleted", 4)
 
 
 if __name__ == "__main__":

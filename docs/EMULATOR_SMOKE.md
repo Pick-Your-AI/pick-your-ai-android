@@ -59,8 +59,20 @@ package, support matrix, service contract, signing policy or release.
 | --- | --- | --- |
 | `installed_synthetic_launch` | Fresh install launches the exact experimental Activity; the synthetic notice and active `guest-draft` identity are visible | One AOSP image and diagnostic package |
 | `acknowledged_save_survives_force_stop` | Enter fixed synthetic title/objective/context; require the automatic valid-form save acknowledgement and disabled Save; HOME then force-stop terminates the process; a new process reopens the same acknowledged fields and local ID | Automatic save and force-stop/cold relaunch; no installed manual-save action, low-memory process death or power-loss durability claim |
+| `saved_draft_refused_by_cloud_backup` | With the acknowledged draft saved and its process running, the installed package's own flags lack `ALLOW_BACKUP`; the backup manager is enabled, the AOSP local transport is selected with no transport parameters (cloud mode, not device transfer), and `bmgr backupnow` reports exactly one result for the preview package: `Backup is not allowed`. The saved fields and acknowledgement are unchanged afterwards | Cloud backup through the image's local transport only; no device-to-device transfer, restore, OEM or Google transport, or physical-device claim |
 | `pending_fields_survive_rotation` | Enter the exact invalid Requests-per-day workload, then pending title/objective edits; both observed rotations retain the complete raw fields and invalid-workload explanation, unchanged context, disabled Save and explicitly unsaved state | Deliberately invalid pending input across two orientations in one emulator configuration; no support-matrix or general adaptive/accessibility qualification |
 | `confirmed_deletion_does_not_resurrect` | Select the exact saved library row, inspect the ID-specific deletion confirmation, confirm removal, retain pending editor fields with Save/history disabled, then verify an empty library before and after another cold relaunch | Current readable local draft, not every corrupt/interrupted cleanup, storage-full, another-draft, secure-erasure or remote-deletion case |
+
+The cloud-backup case is part of
+[#89](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/89). The packaged-policy
+check already proves the APK declares `allowBackup="false"` and excludes every domain;
+this case shows the installed platform acting on it while private draft content exists.
+A backup manager that is disabled, or not set up, reports no per-package result, so it
+cannot pass as a refusal. The case turns the backup manager back off if it found it off,
+and leaves the transport selection, which only lives in the disposable owned AVD. Every
+observation is kept on the case row of the receipt. Restore, device-to-device transfer
+(where Android 12 and later ignore `allowBackup` and the extraction rules' exclusions
+apply instead) and other transports stay open.
 
 The harness drives the installed app through `adb` input and UI Automator hierarchy
 dumps. It locates current visible labels, adjacent editors and exact button text;

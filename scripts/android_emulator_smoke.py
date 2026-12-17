@@ -42,9 +42,17 @@ DISPLAY_COMMANDS = {"size": ("shell", "wm", "size"), "density": ("shell", "wm", 
 CASE_IDS = (
     "installed_synthetic_launch",
     "acknowledged_save_survives_force_stop",
+    "saved_draft_refused_by_cloud_backup",
     "pending_fields_survive_rotation",
     "confirmed_deletion_does_not_resurrect",
 )
+# The AOSP image's own local transport, in its default cloud-backup mode. Device-transfer
+# mode is a transport parameter; requiring it unset keeps this a cloud-backup request.
+LOCAL_TRANSPORT = "com.android.localtransport/.LocalTransport"
+LOCAL_TRANSPORT_PARAMETERS = "backup_local_transport_parameters"
+BACKUP_ENABLED = "Backup Manager currently enabled"
+BACKUP_NOT_ALLOWED = "Backup is not allowed"
+BACKUP_COMMAND_TIMEOUT_SECONDS = 90
 TITLE_LABEL = "Draft title (up to 120 characters)"
 OBJECTIVE_LABEL = "Draft objective (optional)"
 CONTEXT_LABEL = "Draft context (optional)"
@@ -778,6 +786,65 @@ def complete_receipt(receipt: dict, source_sha: str, expected_mode: str | None =
                 "Pre-install navigation readiness differs from the original guest readiness budget")
 
 
+def package_flag_tokens(dumpsys: str) -> list[list[str]]:
+    """Return the tokens of each `flags=[ ... ]` or `pkgFlags=[ ... ]` line of `dumpsys package`."""
+    found = []
+    for line in dumpsys.splitlines():
+        match = re.fullmatch(r"\s*(?:pkg)?[Ff]lags=\[(.*)\]\s*", line)
+        if match is not None:
+            found.append(match.group(1).split())
+    return found
+
+
+def backup_package_results(output: str) -> list[tuple[str, str]]:
+    """Return each `Package NAME with result: TEXT` line that `bmgr backupnow` printed."""
+    results = []
+    for line in output.splitlines():
+        match = re.fullmatch(r"Package (\S+) with result: (.+?)\s*", line)
+        if match is not None:
+            results.append((match.group(1), match.group(2)))
+    return results
+
+
+def cloud_backup_refusal_problems(observed) -> list[str]:
+    """Name every reason the observation does not show a refused cloud backup.
+
+    Passing needs all of: the installed package's own flags without ALLOW_BACKUP, a
+    running preview process, the backup manager enabled, the AOSP local transport
+    selected in its default (cloud, not device-transfer) mode, and exactly one
+    `bmgr backupnow` result for the preview package, which is the platform's
+    per-package refusal. A disabled backup manager reports no per-package result, so it
+    cannot pass as a refusal.
+    """
+    if not isinstance(observed, dict):
+        return ["no backup observation"]
+    problems = []
+    flags = package_flag_tokens(observed.get("package_flags") or "")
+    if not flags or not any("HAS_CODE" in tokens for tokens in flags):
+        problems.append("installed package flags not found")
+    elif any("ALLOW_BACKUP" in tokens for tokens in flags):
+        problems.append("installed package allows backup")
+    if re.fullmatch(r"[0-9]+", observed.get("running_pid") or "") is None:
+        problems.append("preview process not running")
+    if observed.get("transport_parameters") != "null":
+        problems.append("local transport parameters are set")
+    if observed.get("enabled") != BACKUP_ENABLED:
+        problems.append("backup manager not enabled")
+    transports = [line.strip() for line in (observed.get("transports") or "").splitlines()]
+    if "* " + LOCAL_TRANSPORT not in transports:
+        problems.append("local transport not selected")
+    backup = observed.get("backupnow")
+    if not isinstance(backup, dict):
+        problems.append("no backupnow result")
+    else:
+        own = [result for name, result in backup_package_results(backup.get("stdout") or "") if name == PACKAGE]
+        if len(own) != 1:
+            problems.append(f"expected one backupnow result for the preview package, found {len(own)}")
+        elif own[0] != BACKUP_NOT_ALLOWED:
+            problems.append(f"backupnow result for the preview package was {own[0]!r}")
+    return problems
+
+
 class Device:
     def __init__(self, adb: Path, env: dict, process: subprocess.Popen, avd_name: str, receipt: dict):
         self.adb_path, self.env, self.process, self.avd_name = adb, env, process, avd_name
@@ -837,6 +904,37 @@ class Device:
         require(re.fullmatch(r"[0-9]+", new_pid) is not None and new_pid != old_pid,
                 "Relaunch did not establish a new preview process")
         return {"terminated_pid": old_pid, "relaunch_pid": new_pid, "method": "am force-stop"}
+
+    def request_cloud_backup(self) -> dict:
+        """Ask the owned guest's local transport, in cloud mode, to back up the running preview now.
+
+        The backup manager's enabled state is put back afterwards. The returned
+        observation is judged by `cloud_backup_refusal_problems`.
+        """
+        self.verify_identity()
+        observed = {"package": PACKAGE, "transport": LOCAL_TRANSPORT,
+                    "command_timeout_seconds": BACKUP_COMMAND_TIMEOUT_SECONDS}
+        dumpsys = self.shell("dumpsys", "package", PACKAGE)
+        # Keep only the flag lines: the full dump is long, and a tail cut could drop them.
+        observed["package_flags"] = "\n".join(" ".join(["flags=[", *tokens, "]"])
+                                               for tokens in package_flag_tokens(dumpsys))
+        observed["running_pid"] = self.adb("shell", "pidof", PACKAGE, check=False).stdout.strip()
+        observed["user_setup_complete"] = self.shell("settings", "get", "secure", "user_setup_complete")
+        observed["transport_parameters"] = self.shell("settings", "get", "secure", LOCAL_TRANSPORT_PARAMETERS)
+        observed["enabled_before"] = self.shell("bmgr", "enabled")
+        try:
+            observed["enable"] = self.shell("bmgr", "enable", "true")
+            observed["enabled"] = self.shell("bmgr", "enabled")
+            observed["select_transport"] = self.shell("bmgr", "transport", LOCAL_TRANSPORT)
+            observed["transports"] = self.shell("bmgr", "list", "transports")
+            result = self.adb("shell", "bmgr", "backupnow", PACKAGE,
+                              timeout=BACKUP_COMMAND_TIMEOUT_SECONDS, check=False)
+            observed["backupnow"] = {"exit_code": result.returncode, "stdout": bounded_text(result.stdout),
+                                     "stderr": bounded_text(result.stderr)}
+        finally:
+            if observed["enabled_before"] != BACKUP_ENABLED:
+                observed["enable_restored"] = self.shell("bmgr", "enable", "false")
+        return observed
 
 
 def ui_stream_observation(value: str | bytes | None) -> dict:
@@ -2513,6 +2611,16 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.expect_button("Save locally", False)
             ui.checkpoint("03-cold-relaunch")
         with case(receipt, CASE_IDS[2]) as row:
+            # The acknowledged draft is on disk and its process is running, so a cloud
+            # backup would have private draft content to copy off the device.
+            row["cloud_backup"] = observed = device.request_cloud_backup()
+            problems = cloud_backup_refusal_problems(observed)
+            require(not problems, "Cloud backup of the saved draft was not refused: " + "; ".join(problems))
+            ui.text("Saved locally.")
+            ui.expect_fields("SyntheticEmulatorDraft", "SyntheticObjective", "SyntheticContext")
+            ui.text("Active local draft ID: guest-draft")
+            ui.expect_button("Save locally", False)
+        with case(receipt, CASE_IDS[3]) as row:
             row["pending_input_constraint"] = "invalid-workload-requests"
             ui.enter(REQUESTS_LABEL, PENDING_REQUESTS)
             require(ui.editor(REQUESTS_LABEL).get("text") == PENDING_REQUESTS,
@@ -2539,7 +2647,7 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.text(INVALID_WORKLOAD)
             ui.expect_button("Save locally", False)
             ui.checkpoint("05-pending-portrait")
-        with case(receipt, CASE_IDS[3]) as row:
+        with case(receipt, CASE_IDS[4]) as row:
             ui.click("Manage local drafts")
             entry = ui.text("Local ID: guest-draft", contains=True, scroll=False)
             require("SyntheticEmulatorDraft\n" in entry.get("text", ""), "Library row is not the saved snapshot")
