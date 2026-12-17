@@ -83,8 +83,27 @@ EXPECTED = {'Require typed hosting platform Core regressions': {'ai.pickyour.cor
                                                                                                                                    'numericInputCannotInjectAnAdditionalKeyDuplicateOrTrailingDocument()',
                                                                                                                                    'suppliedEmptyAndWhitespaceNeedCorrectionWithoutBecomingAbsent()',
                                                                                                                                    'typedValuesRoundTripThroughStorageAndExplicitValidatedBuildProjection()',
-                                                                                                                                   'untouchedAdmittedNumericNodesPreserveTheirScaleAndType()']}}
-EXACT = frozenset(['Require typed hosting platform Core regressions'])
+                                                                                                                                   'untouchedAdmittedNumericNodesPreserveTheirScaleAndType()']},
+ 'Require typed agent-framework preparation and managed storage regressions': {'ai.pickyour.core.preview.PreviewAgentFrameworkSettingsTest': [
+        'allEightOptionalPresenceCombinationsAndExplicitRemovalRemainDistinct()',
+        'allThreeFieldsKeepWideExactIntegersAndMathematicalIntegerAliases()',
+        'allThreeFieldsUseFrozenMinimumWithoutAnInventedRelativeLimit()',
+        'canonicalRejectionCannotReplaceAcknowledgedStorage()',
+        'completeSelectionAdmissionUsesFinalSiblingRemovalOrShrink()',
+        'completeSelectionBudgetRejectsOtherwiseValidGrowth()',
+        'configurePreservesCompleteSelectionAndUnrelatedDraftData()',
+        'existingParserAndControlBudgetsRemainFieldErrors()',
+        'fieldsMatchTheOptionalFrozenTypesAndBoundsWithoutAddedRelations()',
+        'independentErrorsDoNotPublishPartialSettings()',
+        'jsonSurroundingWhitespaceIsAcceptedAndNormalizedForEachNumericControl()',
+        'managedNoopAcknowledgmentStaleAndDeletedAuthorityRemainDistinct()',
+        'numericControlsRejectInjectedKeysDuplicatesAndTrailingDocuments()',
+        'numericSyntaxRejectsCoercionFractionsAndMalformedUnicode()',
+        'suppliedBlankNumbersNeedCorrectionRatherThanRemoval()',
+        'typedValuesRoundTripThroughManagedStorageAndExplicitFrozenBuildProjection()',
+        'untouchedAdmittedNumericNodesRetainClassAndScale()',
+        'wrongKindsAndDiagnosticDescriptionsRemainValueFree()']}}
+EXACT = frozenset(['Require typed hosting platform Core regressions', 'Require typed agent-framework preparation and managed storage regressions'])
 # Each guard's own diagnostics, so a rejection case is pinned to the check meant to reject it.
 DIAGNOSTICS = {
     'Require typed hosting platform Core regressions': {
@@ -106,6 +125,11 @@ DIAGNOSTICS = {
         'suite': 'Wrong typed inference regression suite',
         'identity': 'Missing or repeated typed inference regression',
         'totals': 'Typed inference totals do not match passing execution',
+    },
+    'Require typed agent-framework preparation and managed storage regressions': {
+        'suite': 'Wrong typed agent-framework regression report',
+        'identity': 'Missing, unexpected or repeated typed agent-framework regression',
+        'totals': 'Typed agent-framework totals do not match passing execution',
     },
 }
 
