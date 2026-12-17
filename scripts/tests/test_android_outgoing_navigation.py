@@ -299,6 +299,10 @@ class OutgoingNavigationTest(unittest.TestCase):
             "\nfun <T> go(x: T) { val intent = x; launch(intent) }\n",
             "\nfun go(x: android.os.Parcelable) { val intent = x; launch(intent) }\n",
             "\nfun go(intent: Any) = launch(intent)\n",
+            "\nfun bounce() = activity.run { launch(intent) }\n",
+            "\nfun bounce() { with(activity) { launch(intent) } }\n",
+            "\nfun bounce() = activity.apply { launch(intent) }\n",
+            "\nfun bounce() = activity.let { launch(it.intent) }\n",
         )
         for adapter in BROWSER_ADAPTERS_FOR_TEST:
             for addition in browser:
@@ -312,6 +316,19 @@ class OutgoingNavigationTest(unittest.TestCase):
         for addition in share:
             with self.subTest(adapter=DIAGNOSTICS, addition=addition):
                 self.assert_finding({DIAGNOSTICS: real(DIAGNOSTICS) + addition}, DIAGNOSTICS, "intent-pass-through")
+
+    def test_a_launch_reads_only_the_declaration_in_its_own_block(self) -> None:
+        # A second `launch(intent)` outside the reviewed declaration's block resolves to
+        # something else (the Activity's own `intent` in a receiver scope), even with no
+        # scope function named on the line.
+        for adapter in BROWSER_ADAPTERS_FOR_TEST:
+            with self.subTest(adapter=adapter):
+                self.assert_finding({adapter: real(adapter) + "\nfun bounce() { launch(intent) }\n"},
+                                    adapter, "intent-pass-through")
+        with self.subTest(adapter=DIAGNOSTICS):
+            self.assert_finding({DIAGNOSTICS: real(DIAGNOSTICS) +
+                                 "\nfun bounce() { launch(Intent.createChooser(send, null)) }\n"},
+                                DIAGNOSTICS, "intent-pass-through")
 
     def test_an_adapter_may_not_rename_a_platform_class(self) -> None:
         self.assert_finding({HELP: replace_once(real(HELP), "import android.net.Uri\n", "import android.net.Uri as U\n")},

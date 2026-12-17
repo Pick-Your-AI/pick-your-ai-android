@@ -30,7 +30,8 @@ keeps the three adapters the only exits:
   (`component-launch`) and no Intent built at all (`intent-construct`).
 - Inside the adapters: one launch, the constructor's `launch` default, called only with
   the adapter's own Intent, whose name is used only where it is built in the reviewed
-  form and where it is launched; nothing takes, casts or checks an Intent from outside
+  form and where it is launched, inside that declaration's block, and no scope function on
+  the Activity or a Context; nothing takes, casts or checks an Intent from outside
   (`intent-pass-through`), so an adapter cannot become a pass-through launcher. And no
   code copies an Intent or reads one out of another (`clone()`, `getParcelable*<Intent>`,
   `Intent::class`), so there is no handed Intent to pass.
@@ -164,7 +165,11 @@ _INTENT = r"(?:android\s*\.\s*content\s*\.\s*)?Intent\b"
 PASS_THROUGH = re.compile(
     rf":\s*{_INTENT}|\(\s*{_INTENT}\s*\??\s*\)|\b{_INTENT}\s*\??\s*\)\s*->|<\s*{_INTENT}|->\s*{_INTENT}|"
     rf"\bas\s*\??\s*{_INTENT}|\bis\s+{_INTENT}|"
-    r"\.\s*intent\b|\bgetIntent\s*\(|\bonNewIntent\b")
+    r"\.\s*intent\b|\bgetIntent\s*\(|\bonNewIntent\b|"
+    # A scope function on the Activity or a Context: inside one, a bare `intent` is the
+    # Activity's own incoming Intent.
+    r"\b(?:activity|context)\s*\??\s*\.\s*(?:run|apply|let|also|takeIf|takeUnless|runCatching|use)\b|"
+    r"\bwith\s*\(\s*(?:activity|context)\b")
 # Where the one Intent an adapter launches comes from: a browser adapter's `intent` is
 # only ever declared as `val intent = Intent(Intent.ACTION_VIEW, <admitted link>)` and
 # only ever read by `launch(intent)`; the diagnostics adapter's `send` is only
@@ -264,15 +269,30 @@ def stray_origins(code: str, kind: str) -> list[int]:
     if declared is None:
         declared = re.compile(r"\s*=\s*Intent\s*\(" + VIEW_INTENT.pattern)
     lines: list[int] = []
+    declarations: list[int] = []
     for match in re.finditer(rf"\b{name}\b", code):
         before = code[:match.start()]
-        is_declaration = (re.search(r"\bval\s+$", before) is not None and
-                          declared.match(code, match.end()) is not None)
+        if re.search(r"\bval\s+$", before) and declared.match(code, match.end()):
+            declarations.append(match.start())
+            continue
         is_read = (read.search(before) is not None and
                    re.match(r"\s*[,)]" if kind == "share" else r"\s*\)", code[match.end():]) is not None)
-        if not (is_declaration or is_read):
+        # A read counts only inside the block of the reviewed declaration before it, where
+        # the local `val` shadows any receiver's member of the same name (an Activity's
+        # `intent` inside `activity.run { }`, for one).
+        if not (is_read and declarations and in_scope(code, declarations[-1], match.start())):
             lines.append(line_of(code, match.start()))
     return lines
+
+
+def in_scope(code: str, declaration: int, read: int) -> bool:
+    """True when `read` is still inside the `{ }` block that holds `declaration`."""
+    depth = 0
+    for char in code[declaration:read]:
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if depth < 0:
+            return False
+    return True
 
 
 def scan_source(relative: str, raw: str) -> list[tuple[int, str]]:
