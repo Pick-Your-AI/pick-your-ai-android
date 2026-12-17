@@ -196,14 +196,45 @@ class DeviceLogCommandsTest(unittest.TestCase):
         device.verify_identity = Mock()
         return device, calls
 
-    def test_the_marker_is_fresh_and_written_under_its_tag(self):
+    RESIZE = ("logcat", "-b", "main", "-b", "system", "-b", "events", "-G", "16M")
+    SIZES = ("logcat", "-b", "main", "-b", "system", "-b", "events", "-g")
+
+    def marking_device(self, resize_code=0):
         device, calls = self.device({})
-        device.adb = lambda *args, **kwargs: calls.append(args) or subprocess.CompletedProcess(args, 0, "", "")
+        device.receipt = {}
+
+        def adb(*args, **kwargs):
+            calls.append((args, kwargs))
+            if args == self.RESIZE:
+                return subprocess.CompletedProcess(args, resize_code, "", "" if resize_code == 0 else "Permission denied")
+            if args == self.SIZES:
+                return subprocess.CompletedProcess(args, 0, "main: ring buffer is 16 MiB\n", "")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        device.adb = adb
+        return device, calls
+
+    def test_the_marker_is_fresh_and_written_under_its_tag_after_the_buffers_grow(self):
+        device, calls = self.marking_device()
         first, second = device.mark_device_log(), device.mark_device_log()
         self.assertRegex(first, r"seed-[0-9a-f]{32}")
         self.assertNotEqual(first, second)
-        self.assertEqual(("shell", "log", "-t", smoke.DEVICE_LOG_MARKER_TAG, first), calls[0])
+        self.assertEqual([self.RESIZE, self.SIZES, ("shell", "log", "-t", smoke.DEVICE_LOG_MARKER_TAG, first)],
+                         [args for args, _ in calls[:3]])
+        self.assertEqual({"timeout": smoke.DEVICE_LOG_TIMEOUT_SECONDS, "check": False, "errors": "replace"},
+                         calls[0][1])
+        self.assertEqual(("main", "system", "events"), smoke.DEVICE_LOG_CONTINUOUS_BUFFERS)
+        self.assertEqual({"requested": "16M", "exit_code": 0, "stderr_tail": "",
+                          "reported": "main: ring buffer is 16 MiB\n", "report_exit_code": 0},
+                         device.receipt["device_log_buffer_size"])
         self.assertEqual(2, device.verify_identity.call_count)
+
+    def test_a_refused_resize_stops_before_any_marker_or_typing(self):
+        device, calls = self.marking_device(resize_code=1)
+        with self.assertRaisesRegex(smoke.SmokeFailure, "Could not enlarge the device log buffers: Permission denied"):
+            device.mark_device_log()
+        self.assertNotIn("log", [args[1] for args, _ in calls if args[0] == "shell"])
+        self.assertEqual(1, device.receipt["device_log_buffer_size"]["exit_code"])
 
     def test_each_buffer_is_dumped_once_and_a_timeout_is_kept_per_buffer(self):
         replies = {("logcat", "-b", name, "-d", "-v", "epoch"):

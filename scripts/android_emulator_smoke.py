@@ -135,6 +135,10 @@ DEVICE_LOG_BUFFERS = ("main", "system", "crash", "events")
 DEVICE_LOG_CONTINUOUS_BUFFERS = ("main", "system", "events")
 DEVICE_LOG_MARKER_TAG = "PyaiSmokeLogScan"
 DEVICE_LOG_TIMEOUT_SECONDS = 60
+# The emulator's default 256 KiB main buffer rotated past the seeding marker before
+# the journey ended on 300b8d5 (2026-12-17), so the check enlarges the continuous
+# buffers first; logd keeps their contents when it grows them.
+DEVICE_LOG_BUFFER_SIZE = "16M"
 DEVICE_LOG_LINE = re.compile(r"\s*(\d+)\.(\d+)\s")
 # `-v epoch`: timestamp, pid, tid, priority, then the tag padded up to its colon.
 DEVICE_LOG_HEADER = re.compile(r"\s*\d+\.\d+\s+(\d+)\s+\d+\s+([VDIWEFS])\s+(.{1,80}?)\s*: ")
@@ -919,6 +923,17 @@ class Device:
     def mark_device_log(self) -> str:
         """Write a fresh marker so a later read can show its buffers reach back to it."""
         self.verify_identity()
+        selection = [flag for name in DEVICE_LOG_CONTINUOUS_BUFFERS for flag in ("-b", name)]
+        resized = self.adb("logcat", *selection, "-G", DEVICE_LOG_BUFFER_SIZE,
+                           timeout=DEVICE_LOG_TIMEOUT_SECONDS, check=False, errors="replace")
+        sizes = self.adb("logcat", *selection, "-g",
+                         timeout=DEVICE_LOG_TIMEOUT_SECONDS, check=False, errors="replace")
+        self.receipt["device_log_buffer_size"] = {
+            "requested": DEVICE_LOG_BUFFER_SIZE, "exit_code": resized.returncode,
+            "stderr_tail": bounded_text(resized.stderr, 1200),
+            "reported": bounded_text(sizes.stdout, 1200), "report_exit_code": sizes.returncode}
+        require(resized.returncode == 0, "Could not enlarge the device log buffers: "
+                + bounded_text(resized.stderr or resized.stdout, 400))
         marker = "seed-" + uuid.uuid4().hex
         self.shell("log", "-t", DEVICE_LOG_MARKER_TAG, marker)
         return marker

@@ -112,8 +112,12 @@ draft is saved and acknowledged (before HOME and force-stop), and again at the e
 `confirmed_deletion_does_not_resurrect`, after the cold relaunch has reloaded the saved
 text and the later cases have edited, rotated and deleted it.
 
-1. Before typing, the harness writes a fresh random marker under the tag
-   `PyaiSmokeLogScan` to the `main` buffer with `log`.
+1. Before typing, the harness grows `main`, `system` and `events` to 16 MiB each with
+   `logcat -G 16M` (the case fails if that is refused) and records `logcat -g` in the
+   receipt's `device_log_buffer_size`, then writes a fresh random marker under the tag
+   `PyaiSmokeLogScan` to the `main` buffer with `log`. On `300b8d5` the emulator's
+   default `main` buffer had dropped the marker before the end-of-journey read, so
+   the run failed without knowing whether text was logged in between.
 2. Each read records the preview's process ID, then dumps `main`, `system`, `crash`
    and `events` once each with `logcat -b <buffer> -d -v epoch` (60-second limit per
    buffer; bytes that are not UTF-8 are replaced, not fatal).
