@@ -330,6 +330,26 @@ class OutgoingNavigationTest(unittest.TestCase):
                                  "\nfun bounce() { launch(Intent.createChooser(send, null)) }\n"},
                                 DIAGNOSTICS, "intent-pass-through")
 
+    def test_a_class_level_declaration_does_not_count(self) -> None:
+        # A class-level `val` is visible in every member, where a receiver scope spelled
+        # any way would make a bare `intent` the Activity's own incoming Intent.
+        def at_class_end(text: str, addition: str) -> str:
+            end = text.rstrip().rfind("}")
+            return text[:end] + addition + text[end:]
+        view = "\n    private val intent = Intent(Intent.ACTION_VIEW, Uri.parse(accepted.link.uri.toString()))\n"
+        for adapter in BROWSER_ADAPTERS_FOR_TEST:
+            for read in ("    private fun bounce(screen: Activity) { screen.run { launch(intent) } }\n",
+                         "    private val bounce = { screen: Activity -> with(screen) { launch(intent) } }\n",
+                         "    private fun Activity.bounce() { launch(intent) }\n"):
+                with self.subTest(adapter=adapter, read=read):
+                    self.assert_finding({adapter: at_class_end(real(adapter), view + read)},
+                                        adapter, "intent-pass-through")
+        with self.subTest(adapter=DIAGNOSTICS):
+            self.assert_finding({DIAGNOSTICS: at_class_end(
+                real(DIAGNOSTICS), "\n    private val send = Intent(Intent.ACTION_SEND)\n"
+                "    private fun bounce(s: Activity) { s.run { launch(Intent.createChooser(send, null)) } }\n")},
+                DIAGNOSTICS, "intent-pass-through")
+
     def test_an_adapter_may_not_rename_a_platform_class(self) -> None:
         self.assert_finding({HELP: replace_once(real(HELP), "import android.net.Uri\n", "import android.net.Uri as U\n")},
                             HELP, "import-alias")

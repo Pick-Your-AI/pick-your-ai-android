@@ -280,9 +280,27 @@ def stray_origins(code: str, kind: str) -> list[int]:
         # A read counts only inside the block of the reviewed declaration before it, where
         # the local `val` shadows any receiver's member of the same name (an Activity's
         # `intent` inside `activity.run { }`, for one).
-        if not (is_read and declarations and in_scope(code, declarations[-1], match.start())):
+        if not (is_read and declarations and local_to_one_function(code, declarations[-1], match.start())):
             lines.append(line_of(code, match.start()))
     return lines
+
+
+FUN = re.compile(r"\bfun\b")
+
+
+def local_to_one_function(code: str, declaration: int, read: int) -> bool:
+    """True when the declaration is a local `val` in a function body and the read is in its block.
+
+    A class-level `val` is visible in every member, where a receiver scope (`with(x)`,
+    `x.run { }`, an `Activity.() -> Unit` extension) would win over it, so it does not
+    count; nor does a read past another `fun`, which starts a body of its own.
+    """
+    if FUN.search(code, declaration, read):
+        return False
+    enclosing = [m.start() for m in FUN.finditer(code, 0, declaration)
+                 if in_scope(code, m.start(), declaration) and code.count("{", m.start(), declaration) >
+                 code.count("}", m.start(), declaration)]
+    return bool(enclosing) and in_scope(code, declaration, read)
 
 
 def in_scope(code: str, declaration: int, read: int) -> bool:
