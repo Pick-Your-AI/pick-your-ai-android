@@ -74,16 +74,57 @@ class Finding:
         return f"{self.code} {self.path}:{self.line}"
 
 
-def strip_source(text: str) -> str:
-    """Blank comments and string contents, keeping offsets and line breaks."""
+def strip_source(text: str, templates: bool = False) -> str:
+    """Blank comments and string contents, keeping offsets and line breaks.
+
+    With templates (Kotlin), the code inside a "${...}" template expression is
+    kept, because it runs; only the literal text around it is blanked.
+    """
     out = list(text)
-    index, length = 0, len(text)
+    length = len(text)
 
     def blank(start: int, end: int) -> None:
         for position in range(start, end):
             if out[position] != "\n":
                 out[position] = " "
 
+    def skip_template(index: int) -> int:
+        """Keep the expression after "${" at index; return the offset after its "}"."""
+        depth = 1
+        while index < length and depth:
+            if text.startswith('"""', index) or text[index] in "\"'":
+                index = skip_literal(index)
+            elif text[index] == "{":
+                depth, index = depth + 1, index + 1
+            elif text[index] == "}":
+                depth, index = depth - 1, index + 1
+            else:
+                index += 1
+        return index
+
+    def skip_literal(index: int) -> int:
+        """Blank the string or character literal opening at index; return the offset after it."""
+        raw = text.startswith('"""', index)
+        quote = text[index]
+        segment = index = index + (3 if raw else 1)
+        while index < length:
+            if raw and text.startswith('"""', index):
+                blank(segment, index)
+                return index + 3
+            if not raw and text[index] in (quote, "\n"):
+                blank(segment, index)
+                return index + 1
+            if templates and quote == '"' and text.startswith("${", index):
+                blank(segment, index)
+                index = segment = skip_template(index + 2)
+            elif not raw and text[index] == "\\":
+                index += 2
+            else:
+                index += 1
+        blank(segment, min(index, length))
+        return length
+
+    index = 0
     while index < length:
         if text.startswith("//", index):
             end = text.find("\n", index)
@@ -102,18 +143,8 @@ def strip_source(text: str) -> str:
                     end += 1
             blank(index, end)
             index = end
-        elif text.startswith('"""', index):
-            end = text.find('"""', index + 3)
-            end = length if end < 0 else end + 3
-            blank(index + 3, max(index + 3, end - 3))
-            index = end
-        elif text[index] in "\"'":
-            quote, end = text[index], index + 1
-            while end < length and text[end] != quote and text[end] != "\n":
-                end += 2 if text[end] == "\\" else 1
-            end = min(end, length)
-            blank(index + 1, end)
-            index = end + 1
+        elif text.startswith('"""', index) or text[index] in "\"'":
+            index = skip_literal(index)
         else:
             index += 1
     return "".join(out)
@@ -148,7 +179,7 @@ def call_arguments(code: str, open_paren: int) -> list[str] | None:
 
 
 def check_source(relative: str, text: str) -> tuple[list[Finding], int]:
-    code = strip_source(text)
+    code = strip_source(text, templates=relative.endswith(".kt"))
     findings = [Finding("MOTION_API", relative, line_of(code, match.start())) for match in MOTION_API.finditer(code)]
     immediate = 0
     for match in IMMEDIATE_SCROLL_CALL.finditer(code):
@@ -158,7 +189,8 @@ def check_source(relative: str, text: str) -> tuple[list[Finding], int]:
             findings.append(Finding("ANIMATED_SCROLL_REQUEST", relative, line_of(code, match.start())))
         else:
             immediate += 1
-    return findings, immediate
+    # Two patterns can match one line; report each code at a line once.
+    return list(dict.fromkeys(findings)), immediate
 
 
 def check_xml(relative: str, text: str) -> list[Finding]:
@@ -167,7 +199,7 @@ def check_xml(relative: str, text: str) -> list[Finding]:
                 for match in MOTION_ATTRIBUTE.finditer(markup)]
     findings += [Finding("MOTION_ELEMENT", relative, line_of(markup, match.start()))
                  for match in MOTION_ELEMENT.finditer(markup)]
-    return findings
+    return list(dict.fromkeys(findings))
 
 
 @dataclass(frozen=True)

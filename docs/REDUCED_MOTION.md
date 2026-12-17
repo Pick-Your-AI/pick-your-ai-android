@@ -17,7 +17,7 @@ The synthetic preview owns no motion:
 - The four places that bring a control into view with `requestRectangleOnScreen`
   (the catalog kind control after a kind is requested, catalog search after pin
   recovery, the workload field that objective guidance points to, and the T6
-  planning heading) pass `immediate = true`, so the content jumps into place
+  planning heading) pass `true` for the `immediate` argument, so the content jumps into place
   instead of scrolling smoothly.
 
 Because nothing in the app animates, a person who turns on **Remove animations**
@@ -39,7 +39,8 @@ as everyone else. There is no motion-only meaning to lose.
 | `SYMLINK_NOT_INSPECTED` | A symbolic link to a file or directory under the preview source, which the check does not follow. |
 
 Comments and string contents are ignored, so documentation that names an API
-does not fail. A missing preview tree, or a tree with no source to inspect,
+does not fail. Code inside a Kotlin string template (`"${…}"`) runs, so it is
+still checked. A missing preview tree, or a tree with no source to inspect,
 fails closed. The **Core verification** workflow runs the check and its
 `scripts/tests/test_preview_motion.py` regressions on every pull request.
 

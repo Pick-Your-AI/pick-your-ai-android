@@ -74,6 +74,19 @@ class PreviewMotionTest(unittest.TestCase):
                   'val url = "https://example.invalid/animate()"\n')
         self.assertEqual([], codes({ACTIVITY: source}))
 
+    def test_kotlin_string_templates_are_code(self):
+        for source in ('val s = "${view.animate()}"\n',
+                       'val s = "fading: ${view.animate().alpha(0f)} done"\n',
+                       'val t = """${ValueAnimator.ofFloat(0f, 1f).apply { start() }}"""\n',
+                       'val u = "${label("}") + ValueAnimator.ofFloat(0f, 1f)}"\n',
+                       'val v = "outer ${"inner ${scroll.smoothScrollTo(0, 1)}"}"\n'):
+            with self.subTest(source=source):
+                self.assertEqual(["MOTION_API"], codes({ACTIVITY: source}))
+        self.assertEqual([], codes({ACTIVITY: 'val w = "${count} items, \\${view.animate()} and $animate"\n'
+                                              "val x = \"\"\"$name ${\"ValueAnimator\"} ${'}'}\"\"\"\n"}))
+        java = ACTIVITY.replace(".kt", ".java")
+        self.assertEqual([], codes({java: 'String s = "${view.animate()}";\n'}))
+
     def test_focus_scrolls_must_be_immediate(self):
         accepted = "target.requestRectangleOnScreen(android.graphics.Rect(0, 0, target.width, target.height), true)\n"
         directory, root = tree({ACTIVITY: accepted})
@@ -107,7 +120,7 @@ class PreviewMotionTest(unittest.TestCase):
                           '<ViewFlipper android:inAnimation="@android:anim/fade_in" />',
                           '<item name="android:windowBackground">@android:anim/fade_in</item>'):
             with self.subTest(attribute=attribute):
-                self.assertEqual({"MOTION_ATTRIBUTE"}, set(codes({STYLES: f"<resources>\n{attribute}\n</resources>\n"})))
+                self.assertEqual(["MOTION_ATTRIBUTE"], codes({STYLES: f"<resources>\n{attribute}\n</resources>\n"}))
 
     def test_static_drawables_comments_and_unrelated_window_attributes_pass(self):
         self.assertEqual([], codes({
