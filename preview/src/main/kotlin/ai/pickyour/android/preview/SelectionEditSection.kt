@@ -100,6 +100,16 @@ internal class SelectionEditSection(private val activity: Activity,
         if (expected.components.selections.isEmpty()) choose.performClick() else manage.performClick()
     }
 
+    /**
+     * Opens the existing action list for one recorded selection of [expected]. Nothing is written or
+     * selected; configure, role, enable, remove and compare keep their own later checks and confirmations.
+     */
+    internal fun reviewSelection(expected: PreviewStoredDraft, selectionId: String) {
+        if (!canReviewCurrentChoices(expected) || !manage.isEnabled) return
+        val selection = expected.components.selections.firstOrNull { it.id == selectionId } ?: return
+        chooseAction(expected, selection)
+    }
+
     fun update(record: PreviewStoredDraft?, enabled: Boolean, draftId: String? = currentDraftId) {
         if (closed) return
         if (baseline !== record || editable != enabled || currentDraftId != draftId) retireOptions()
@@ -131,6 +141,7 @@ internal class SelectionEditSection(private val activity: Activity,
             recovery is ComponentFormRecovery.TypedKnowledgeBasePending ||
             recovery is ComponentFormRecovery.TypedInferencePending ||
             recovery is ComponentFormRecovery.TypedAcceleratorPending ||
+            recovery is ComponentFormRecovery.TypedAgentFrameworkPending ||
             recovery is ComponentFormRecovery.TypedRagPipelinePending) View.VISIBLE else View.GONE
         discardRecovery.visibility = if (noRecovery) View.GONE else View.VISIBLE
         reviewRecovery.isEnabled = foreground
@@ -268,6 +279,10 @@ internal class SelectionEditSection(private val activity: Activity,
         }
         (recovery as? ComponentFormRecovery.TypedRagPipelinePending)?.let {
             reviewTypedRagPipelineInput(it.form)
+            return
+        }
+        (recovery as? ComponentFormRecovery.TypedAgentFrameworkPending)?.let {
+            reviewTypedAgentFrameworkInput(it.form)
             return
         }
         val pending = (recovery as? ComponentFormRecovery.Pending)?.form ?: return
@@ -721,6 +736,30 @@ internal class SelectionEditSection(private val activity: Activity,
             .setView(ScrollView(activity).apply { addView(layout) }).setNegativeButton(R.string.close, null).create())
     }
 
+    private fun reviewTypedAgentFrameworkInput(pending: AgentFrameworkFormCheckpoint) {
+        val expected = baseline
+        val selection = expected?.components?.selections?.singleOrNull { it.id == pending.selectionId }
+        if (editable && expected != null && currentDraftId == pending.draftId &&
+            expected.baselineIdentity == pending.baseline && !pending.wasSaving &&
+            selection != null && selection.kind == PreviewAgentFrameworkSettings.KIND &&
+            selection.catalogItemId == pending.catalogItemId && selection.catalogItemVersion == pending.catalogItemVersion) {
+            recovery = ComponentFormRecovery.None
+            update(baseline, editable)
+            agentFrameworkSettingsForm(expected, selection, pending)
+            return
+        }
+        val layout = LinearLayout(activity).apply { orientation = VERTICAL }
+        layout.addView(TextView(activity).apply {
+            setText(if (pending.wasSaving) R.string.component_recovery_saving else R.string.component_recovery_changed)
+        })
+        layout.addView(TextView(activity).apply {
+            text = activity.getString(R.string.component_recovery_identity, pending.draftId, pending.selectionId)
+        })
+        layout.addView(AgentFrameworkSettingsEditor.readOnly(activity, pending.input))
+        show(AlertDialog.Builder(activity).setTitle(R.string.component_recovery_review)
+            .setView(ScrollView(activity).apply { addView(layout) }).setNegativeButton(R.string.close, null).create())
+    }
+
     private fun chooseSelection() {
         val expected = baseline ?: return
         if (!canOpen(expected)) return
@@ -891,6 +930,7 @@ internal class SelectionEditSection(private val activity: Activity,
         val editor = EditText(activity).apply {
             id = View.generateViewId(); setText(value); setSelectAllOnFocus(false)
             isSaveEnabled = false // Only the bounded primitive checkpoint retains this raw input.
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -1006,6 +1046,10 @@ internal class SelectionEditSection(private val activity: Activity,
         }
         if (restored == null && selection.kind == PreviewRagPipelineSettings.KIND) {
             ragPipelineSettingsForm(expected, selection)
+            return
+        }
+        if (restored == null && selection.kind == PreviewAgentFrameworkSettings.KIND) {
+            agentFrameworkSettingsForm(expected, selection)
             return
         }
         if (restored == null && selection.kind == PreviewContextPolicySettings.KIND) {
@@ -1775,6 +1819,46 @@ internal class SelectionEditSection(private val activity: Activity,
                 if (active(expected) && editor.input() == raw) editor.showIssues(result.get()?.issues.orEmpty())
             }) {
                 PreviewRagPipelineSettings.configure(selection, raw).also(result::set).preparation
+            }
+        }
+    }
+
+    private fun agentFrameworkSettingsForm(expected: PreviewStoredDraft, selection: LocalSelection,
+        restored: AgentFrameworkFormCheckpoint? = null) {
+        if (!canOpen(expected) || selection.kind != PreviewAgentFrameworkSettings.KIND) return
+        val draftId = requireNotNull(currentDraftId)
+        val layout = LinearLayout(activity).apply { orientation = VERTICAL }
+        layout.addView(TextView(activity).apply { setText(R.string.component_settings_warning) })
+        agentGuidance(layout, selection.kind)
+        layout.addView(TextView(activity).apply { setText(R.string.agent_framework_recovery_guidance) })
+        lateinit var dialog: AlertDialog
+        val editor = AgentFrameworkSettingsEditor(activity, restored?.input ?: PreviewAgentFrameworkSettings.initial(selection)) {
+            active(expected) && open(dialog) && formBinding?.saving == false
+        }.also(layout::addView)
+        val feedback = feedback().also(layout::addView)
+        dialog = show(AlertDialog.Builder(activity).setTitle(label(selection))
+            .setView(ScrollView(activity).apply { addView(layout) })
+            .setNegativeButton(R.string.close, null).setPositiveButton(R.string.component_commit, null).create(), feedback)
+        val binding = FormBinding(dialog) { saving ->
+            AgentFrameworkFormCheckpoint(draftId, expected.baselineIdentity, selection.id, selection.catalogItemId,
+                selection.catalogItemVersion, editor.input(), saving).recovery()
+        }
+        binding.onFreeze = editor::freeze
+        binding.onClose = editor::close
+        binding.onStateChange = {
+            editor.freeze(binding.saving || !active(expected))
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = !binding.saving && active(expected)
+        }
+        formBinding = binding
+        update(baseline, editable)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (!active(expected) || binding.saving) return@setOnClickListener
+            val raw = editor.input()
+            val result = java.util.concurrent.atomic.AtomicReference<PreviewAgentFrameworkPreparation?>()
+            submit(dialog, expected, null, onRejected = {
+                if (active(expected) && editor.input() == raw) editor.showIssues(result.get()?.issues.orEmpty())
+            }) {
+                PreviewAgentFrameworkSettings.configure(selection, raw).also(result::set).preparation
             }
         }
     }
