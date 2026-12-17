@@ -202,6 +202,7 @@ internal class RevisionComparisonBrowser private constructor(
         }
         dialog.window?.decorView?.layoutDirection = activity.resources.configuration.layoutDirection
         dialog.show()
+        limitPreviewWindowWidth(dialog)
     }
 
     private fun dp(value: Int) = (value * activity.resources.displayMetrics.density + 0.5f).toInt()

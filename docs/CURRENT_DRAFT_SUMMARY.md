@@ -45,8 +45,11 @@ state. The list names its acknowledged revision. A confirmed empty list is
 explicitly empty; unsaved, loading and unconfirmed drafts do not borrow that
 known-empty state or a prior list.
 
-These are recorded references. The summary performs no catalog lookup and does
-not infer availability, suitability, readiness or current evaluation. It reuses
+These are recorded references. The only catalog lookup is an exact item ID and
+version membership check against the loaded on-device snapshot, described in
+[on-device snapshot disclosure](LOCAL_SNAPSHOT_DISCLOSURE.md#saved-components-on-this-device).
+The summary does not infer current availability, suitability, readiness or
+current evaluation. It reuses
 the existing bounded literal renderer: control and format characters are escaped,
 quoted values are directionally wrapped, and values longer than the existing
 160-character display bound have an explicit truncation label. The stored value

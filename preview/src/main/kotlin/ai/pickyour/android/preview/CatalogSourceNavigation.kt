@@ -32,6 +32,7 @@ internal class CatalogSourceNavigation(
         previous?.dismiss()
         dialog.setOnDismissListener { if (currentDialog === dialog) currentDialog = null }
         dialog.show()
+        limitPreviewWindowWidth(dialog)
     }
 
     fun show() = showPage(0)
