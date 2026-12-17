@@ -49,6 +49,7 @@ internal class AlternativeInspectionBrowser(
         previous?.dismiss()
         next.setOnDismissListener { if (dialog === next) retire() }
         next.show()
+        limitPreviewWindowWidth(next)
         next.findViewById<TextView>(android.R.id.message)?.apply {
             autoLinkMask = 0
             linksClickable = false

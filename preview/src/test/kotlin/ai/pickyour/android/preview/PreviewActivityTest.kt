@@ -227,6 +227,18 @@ class PreviewActivityTest {
     private fun recordedPrices(json: org.json.JSONObject) =
         (RecordedPricebook.read(json.toString().byteInputStream()) as RecordedPricebookResult.Parsed).pricebook
 
+    @Test fun launchEditorsOptOutOfAutofillAndKeyboardLearning() {
+        val editors = views().filterIsInstance<EditText>()
+        // Draft title, two context fields, catalog search and the workload answers (#89).
+        assertTrue("Expected the launch screen's private text editors", editors.size >= 4)
+        editors.forEach { editor ->
+            assertEquals("Each editor opts out of autofill itself", View.IMPORTANT_FOR_AUTOFILL_NO, editor.importantForAutofill)
+            assertFalse("No autofill service is handed private draft text", editor.isImportantForAutofill)
+            assertEquals("Each editor asks the keyboard for no personalized learning",
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING, editor.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
+        }
+    }
+
     @Test fun systemBarInsetsStayOnViewportWhenContentScrolls() {
         val viewport = views().filterIsInstance<android.widget.ScrollView>().single()
         val content = viewport.getChildAt(0)
