@@ -161,6 +161,7 @@ owns = [
   "Compatible options and their coordinators",
   "Reference / retained-snapshot evaluation adapters and inspections",
   "Frozen diagnostic evaluator",
+  "DeploymentModeRequirements.kt: T1/T2 needed / not-needed / depends-on-mode guidance from registry activation",
 ]
 does_not_own = [
   "Evidence semantics — belongs to core.evidence",
@@ -253,6 +254,9 @@ invariants = [
 [leaf_packages.core]
 description = "Unregistered single-file leaf packages inside core (no module of their own)."
 packages = ["analysis", "cache", "configuration", "invalidation", "navigation", "resources"]
+# analysis is no longer single-file: it holds AnalysisCoordinator plus the #58 asynchronous
+# boundary (AnalysisDispatcher, AnalysisFailureBoundary, AnalysisCancellation and
+# FrozenDocumentSources). See docs/ASYNC_ANALYSIS_BOUNDARY.md. It imports core.contracts and core.importing.
 
 # core.preview — the preview-logic helpers that live INSIDE :core (43 files).
 # NOTE the naming hazard: this package (ai.pickyour.core.preview) shares the word "preview"

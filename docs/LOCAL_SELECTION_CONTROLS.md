@@ -5,6 +5,9 @@ Partial [#112](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/112) 
 accepted native Views preview and canonical managed-library command adapter.
 Canonical receiving records remain the existing website paths `08.02.md` and
 `07.05.md`; this file does not relocate acceptance or close either issue.
+Separately, [deployment-mode requirement guidance](DEPLOYMENT_MODE_REQUIREMENTS.md)
+recomputes T1/T2 needed, not-needed and depends-on-mode guidance from the frozen
+registry activation after a mode change, without editing or removing any saved selection.
 The [foundation selection continuation](FOUNDATION_SELECTIONS.md) separately
 references [#83](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/83).
 It makes frozen `workload` and `deployment_mode` choices editable through these
