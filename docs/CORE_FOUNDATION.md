@@ -122,7 +122,7 @@ for the current four-check inventory and the separately observed settings gap.
 | #21 invalid fields/enums/versions and decimal round trip | Strict parsing, bundled JVM schema validation, immutable reference suite and typed decimal/version tests | Validate every actual network/storage consumer when those adapters exist |
 | #48 pinned toolchain / clean checkout | JDK21, Gradle wrapper, Kotlin module, dependency locks and verification, JVM build; accepted #34 native/package/module decision | The future product application, publisher identity and installed-app build/launch qualification remain separate; the unsigned fixture preview is a diagnostic |
 | #49 versioned fixtures and reference expectations | Exact upstream examples and 21 reference tests | Cross-language comparison, successor migration cases and accepted new semantics; frozen reference tests cannot approve queued changes |
-| #58 cancelled/superseded work and typed failures | Synchronized identity/ticket coordinator and race tests | UI observation, dispatchers, storage/network adapters and cancellation propagation |
+| #58 cancelled/superseded work and typed failures | Synchronized identity/ticket coordinator and race tests; worker/delivery dispatcher, cancellation propagation, one typed failure boundary and frozen catalog/Build/report adapters ([async boundary](ASYNC_ANALYSIS_BOUNDARY.md)) | Draft/library adapters, preview Activity and screen wiring, remote transport adapter |
 | #30/#31 untrusted import boundary | Bounded parser and adversarial tests | Disclosure projection, explicit user acceptance, Android document-provider lifecycle, actual draft import/export and receiving security review |
 | #59 reproducible checks and untrusted execution | Reference/JVM workflow, unsigned preview build/lint, restricted token, retained artifacts and the recorded frozen-byte failure in [02.05](delivery/android/work-packages/02.05.md) | Required-status application/readback, actual credential-context review, corrected installed delivery and complete receiving acceptance |
 | #115 late/out-of-order analysis | Unique attempt identity, all input pins, cancellation and duplicate tests | Automatic reevaluation, durable-save sequencing, historical report persistence and integrated UI behavior |
@@ -285,6 +285,12 @@ The [frozen Event decoder](FROZEN_EVENT_BOUNDARY.md) retains every event and pay
 field as immutable typed values, with exact subject revisions and explicit optional
 presence. Shared Python/Kotlin cases exercise the unchanged schema. Decoding adds
 no event execution, actor authority, idempotency, synchronization or telemetry.
+
+The [frozen API body admission](FROZEN_API_BOUNDARY.md) maps all fourteen frozen
+OpenAPI operations to their declared request bodies and response statuses. Bodies
+pass the bounded reader, an explicit unsupported-version check and the fixed schema;
+error bodies must be the closed `Error` object, and kind responses must match the
+pinned canonical registry. It adds no transport, header, retry or UI error mapping.
 
 The [conformance fixture preparation](CONFORMANCE_FIXTURES.md) adds a test-only
 consumer for the existing 223-case neutral wire profile and 34 private Android

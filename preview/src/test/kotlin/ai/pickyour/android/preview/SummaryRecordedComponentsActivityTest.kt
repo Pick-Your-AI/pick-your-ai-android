@@ -326,7 +326,7 @@ class SummaryRecordedComponentsActivityTest {
         assertTrue(text().contains("unknown\\nEnabled\\u202e\\\""))
         assertFalse(text().contains('\u202e'))
         assertTrue(text().contains("truncated"))
-        assertTrue(text().contains("Availability and suitability have not been checked."))
+        assertTrue(text().contains("Suitability and current availability have not been checked."))
         assertEquals(raw, loaded().components.selections.single { it.kind == "model" }.catalogItemVersion)
         assertEquals(record.baselineIdentity, loaded().baselineIdentity)
         assertEquals(before, disk())
