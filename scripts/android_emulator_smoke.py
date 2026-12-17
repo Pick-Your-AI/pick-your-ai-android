@@ -147,22 +147,23 @@ def device_log_epoch(line: str) -> Decimal | None:
     return Decimal(match.group(1) + "." + match.group(2)) if match else None
 
 
-def device_log_sources(lines: list[str], seeded: tuple[str, ...]) -> list[dict]:
-    """Name where seeded text was logged: tag, priority and process ID, never the message.
+# `uiautomator dump`, which this harness runs to read the screen, logs node text from
+# its own short-lived process under this tag. Its lines are the harness reading the
+# screen, not the preview logging, so they are counted apart. The same tag from the
+# preview's own process still counts against the app.
+DEVICE_LOG_HARNESS_DUMP_TAG = "AccessibilityNodeInfoDumper"
 
-    A continuation line without its own header counts against the record it follows.
-    """
-    sources, header, folded_values = Counter(), ("unparsed", "?", "?"), [value.casefold() for value in seeded]
+
+def device_log_records(lines: list[str]):
+    """Yield (tag, priority, pid, line); a continuation line keeps the record it follows."""
+    header = ("unparsed", "?", "?")
     for line in lines:
         match = DEVICE_LOG_HEADER.match(line)
         if match:
             header = (match.group(3).strip(), match.group(2), match.group(1))
         elif device_log_epoch(line) is not None:
             header = ("unparsed", "?", "?")
-        if any(value in line.casefold() for value in folded_values):
-            sources[header] += 1
-    return [{"tag": tag, "priority": priority, "pid": pid, "lines": count}
-            for (tag, priority, pid), count in sources.most_common(DEVICE_LOG_SOURCE_LIMIT)]
+        yield (*header, line)
 
 
 def device_log_scan(buffers: dict, marker: str, seeded: tuple[str, ...]) -> dict:
@@ -172,26 +173,42 @@ def device_log_scan(buffers: dict, marker: str, seeded: tuple[str, ...]) -> dict
     priority and process ID are kept, so the receipt never copies a log message.
     Seeded values are matched without regard to case.
     """
-    scan = {"marker_epoch": None, "preview_pid": buffers.get("preview_pid"), "buffers": {}}
+    preview_pid = buffers.get("preview_pid")
+    scan = {"marker_epoch": None, "preview_pid": preview_pid, "buffers": {}}
+    folded_values = [(value, value.casefold()) for value in seeded]
     for name in DEVICE_LOG_BUFFERS:
         text = buffers.get(name, {}).get("stdout")
-        row = {key: buffers.get(name, {}).get(key) for key in ("exit_code", "timed_out")}
+        row = {key: buffers.get(name, {}).get(key) for key in ("exit_code", "timed_out", "stderr_tail")}
         scan["buffers"][name] = row
         if not isinstance(text, str):
             continue
         lines = text.splitlines()
         stamps = [stamp for stamp in map(device_log_epoch, lines) if stamp is not None]
-        folded = text.casefold()
+        hits, harness_hits, sources = Counter(), Counter(), Counter()
+        for tag, priority, pid, line in device_log_records(lines):
+            folded = line.casefold()
+            found = {value: folded.count(value_folded) for value, value_folded in folded_values}
+            if not any(found.values()):
+                continue
+            if tag == DEVICE_LOG_HARNESS_DUMP_TAG and pid != preview_pid:
+                harness_hits.update(found)
+            else:
+                hits.update(found)
+                sources[(tag, priority, pid)] += 1
         row.update(characters=len(text), lines=len(lines), records=len(stamps),
                    first_epoch=str(stamps[0]) if stamps else None,
                    last_epoch=str(stamps[-1]) if stamps else None,
-                   seeded_hits={value: folded.count(value.casefold()) for value in seeded})
-        if any(row["seeded_hits"].values()):
-            row["seeded_sources"] = device_log_sources(lines, seeded)
+                   seeded_hits={value: hits[value] for value in seeded},
+                   harness_dump_hits={value: harness_hits[value] for value in seeded})
+        if sources:
+            row["seeded_sources"] = [{"tag": tag, "priority": priority, "pid": pid, "lines": count}
+                                     for (tag, priority, pid), count
+                                     in sources.most_common(DEVICE_LOG_SOURCE_LIMIT)]
         if name == "main":
             for line in lines:
                 if DEVICE_LOG_MARKER_TAG in line and marker in line:
-                    scan["marker_epoch"] = str(device_log_epoch(line)) if device_log_epoch(line) else None
+                    stamp = device_log_epoch(line)
+                    scan["marker_epoch"] = str(stamp) if stamp is not None else None
                     break
     return scan
 
@@ -388,10 +405,12 @@ def emulation_environment(environment: dict, mode: str) -> dict:
     return selected
 
 
-def command(args: list[str], *, env=None, timeout=30, input=None, check=True):
+def command(args: list[str], *, env=None, timeout=30, input=None, check=True, errors=None):
+    # Only a caller that asks for a decoding policy changes the default strict decode.
+    decoding = {} if errors is None else {"errors": errors}
     result = subprocess.run(
         [str(arg) for arg in args], env=env, timeout=timeout, input=input,
-        capture_output=True, text=True,
+        capture_output=True, text=True, **decoding,
     )
     if check and result.returncode != 0:
         raise SmokeFailure(
@@ -884,10 +903,11 @@ class Device:
         self.adb_path, self.env, self.process, self.avd_name = adb, env, process, avd_name
         self.receipt = receipt
 
-    def adb(self, *args, timeout=30, check=True):
+    def adb(self, *args, timeout=30, check=True, errors=None):
         require(self.process.poll() is None, "Owned emulator process exited")
+        decoding = {} if errors is None else {"errors": errors}
         return command([str(self.adb_path), "-s", SERIAL, *args], env=self.env,
-                       timeout=timeout, check=check)
+                       timeout=timeout, check=check, **decoding)
 
     def verify_identity(self):
         validate_target(SERIAL, self.adb("shell", "getprop", "ro.kernel.qemu").stdout,
@@ -910,12 +930,15 @@ class Device:
         buffers = {"preview_pid": self.shell("pidof", PACKAGE, check=False)}
         for name in DEVICE_LOG_BUFFERS:
             try:
+                # A whole buffer can hold bytes that are not UTF-8; replace them so the
+                # dump is still scanned instead of failing on a codec error.
                 result = self.adb("logcat", "-b", name, "-d", "-v", "epoch",
-                                  timeout=DEVICE_LOG_TIMEOUT_SECONDS, check=False)
-            except subprocess.TimeoutExpired:
-                buffers[name] = {"timed_out": True}
+                                  timeout=DEVICE_LOG_TIMEOUT_SECONDS, check=False, errors="replace")
+            except subprocess.TimeoutExpired as error:
+                buffers[name] = {"timed_out": True, "stderr_tail": bounded_text(error.stderr, 1200)}
                 continue
-            buffers[name] = {"exit_code": result.returncode, "stdout": result.stdout}
+            buffers[name] = {"exit_code": result.returncode, "stdout": result.stdout,
+                             "stderr_tail": bounded_text(result.stderr, 1200)}
         return buffers
 
     def launch(self):
@@ -2697,6 +2720,12 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.text("No local draft directories found.", scroll=False)
             ui.checkpoint("08-deleted-draft-stays-absent-after-relaunch")
             ui.click("Close", scroll=False)
+            # Read the log again after the whole journey: the cold relaunch reloaded the
+            # saved text into the editors and later cases edited, rotated and deleted it.
+            row["device_log_after_journey"] = after = {"marker_case": CASE_IDS[1]}
+            after["scan"] = device_log_scan(device.read_device_log(), marker, SEEDED_DRAFT_TEXT)
+            problems = device_log_leak_problems(after["scan"], SEEDED_DRAFT_TEXT)
+            require(not problems, "Draft text reached the device log during the journey: " + "; ".join(problems))
     except Exception:
         retain_failure_log(device, output, receipt)
         try:

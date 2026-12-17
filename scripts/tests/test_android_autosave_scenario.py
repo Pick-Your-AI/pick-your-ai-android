@@ -69,9 +69,14 @@ class ScenarioDevice:
         return self.log_marker
 
     def read_device_log(self):
+        self.log_reads = getattr(self, "log_reads", 0) + 1
         # A marker line in main and an older first record in every buffer; the
         # log_leak fault puts the saved title into the system buffer.
-        leak = self.saved[0] if self.fault == "log_leak" and self.saved else "window"
+        leak = "window"
+        if self.fault == "log_leak" and self.saved:
+            leak = self.saved[0]
+        elif self.fault == "late_log_leak" and self.log_reads > 1:
+            leak = "SyntheticContext"
         return {
             "main": {"exit_code": 0, "stdout": "--------- beginning of main\n"
                      f"  100.000000  1  1 I Boot: up\n  200.000000  2  2 I {smoke.DEVICE_LOG_MARKER_TAG}: "
@@ -305,6 +310,10 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
         self.assertEqual("200.000000", scan["marker_epoch"])
         self.assertEqual({"SyntheticEmulatorDraft": 0, "SyntheticObjective": 0, "SyntheticContext": 0},
                          scan["buffers"]["system"]["seeded_hits"])
+        after = receipt["cases"][-1]["device_log_after_journey"]
+        self.assertEqual(smoke.CASE_IDS[1], after["marker_case"])
+        self.assertEqual([], smoke.device_log_leak_problems(after["scan"], smoke.SEEDED_DRAFT_TEXT))
+        self.assertEqual(2, device.log_reads)
         self.assertNotIn("shown", json.dumps(receipt))
 
     def test_saved_draft_text_in_the_device_log_fails_the_save_case_before_restart(self):
@@ -314,6 +323,14 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
                       receipt["cases"][1]["error"])
         self.assertIn("system buffer sources: ActivityTaskManager/I pid 3 x1", receipt["cases"][1]["error"])
         self.assertNotIn("shown", json.dumps(receipt))
+
+    def test_draft_text_logged_later_in_the_journey_fails_the_last_case(self):
+        device, receipt, error, log, state = self.run_scenario("late_log_leak")
+        self.assertIsInstance(error, smoke.SmokeFailure)
+        self.assertEqual(["passed"] * (len(smoke.CASE_IDS) - 1) + ["failed"],
+                         [row["status"] for row in receipt["cases"]])
+        self.assertIn("Draft text reached the device log during the journey: seeded value 'SyntheticContext' "
+                      "appears 1 time(s) in the system buffer", receipt["cases"][-1]["error"])
 
     def test_missing_automatic_acknowledgment_fails_before_cold_restart(self):
         device, _ = self.require_failure("missing_ack", 1)

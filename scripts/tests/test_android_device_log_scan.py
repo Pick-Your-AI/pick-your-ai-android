@@ -5,7 +5,9 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import unittest
+import unittest.mock
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,9 +42,11 @@ class DeviceLogScanTest(unittest.TestCase):
         scan = smoke.device_log_scan(buffers(), MARKER, SEEDED)
         self.assertEqual([], smoke.device_log_leak_problems(scan, SEEDED))
         self.assertEqual("1765958460.250000", scan["marker_epoch"])
-        self.assertEqual({"exit_code": 0, "timed_out": None, "characters": len(MAIN), "lines": 4, "records": 3,
+        self.assertEqual({"exit_code": 0, "timed_out": None, "stderr_tail": None,
+                          "characters": len(MAIN), "lines": 4, "records": 3,
                           "first_epoch": "1765958400.100000", "last_epoch": "1765958470.000000",
-                          "seeded_hits": {value: 0 for value in SEEDED}}, scan["buffers"]["main"])
+                          "seeded_hits": {value: 0 for value in SEEDED},
+                          "harness_dump_hits": {value: 0 for value in SEEDED}}, scan["buffers"]["main"])
         self.assertEqual(0, scan["buffers"]["crash"]["records"])
         self.assertIsNone(scan["buffers"]["crash"]["first_epoch"])
 
@@ -81,6 +85,38 @@ class DeviceLogScanTest(unittest.TestCase):
         self.assertNotIn("typed", json.dumps(scan))
         self.assertNotIn("seeded_sources", scan["buffers"]["system"])
 
+    def test_the_harness_screen_dump_is_counted_apart_from_the_app(self):
+        dump = ("  1765958465.000000  3520  3520 I AccessibilityNodeInfoDumper: "
+                "node text=SyntheticEmulatorDraft SyntheticObjective\n"
+                "  1765958466.000000  3544  3544 I AccessibilityNodeInfoDumper: text=SyntheticEmulatorDraft\n")
+        found = buffers(main={"exit_code": 0, "stdout": MAIN + dump}, preview_pid="4242")
+        scan = smoke.device_log_scan(found, MARKER, SEEDED)
+        main = scan["buffers"]["main"]
+        self.assertEqual([], smoke.device_log_leak_problems(scan, SEEDED))
+        self.assertEqual({"SyntheticEmulatorDraft": 2, "SyntheticObjective": 1, "SyntheticContext": 0},
+                         main["harness_dump_hits"])
+        self.assertEqual({value: 0 for value in SEEDED}, main["seeded_hits"])
+        self.assertNotIn("seeded_sources", main)
+        self.assertNotIn("node text", json.dumps(scan))
+
+    def test_the_dump_tag_from_the_preview_process_still_counts_against_the_app(self):
+        line = "  1765958465.000000  4242  4250 I AccessibilityNodeInfoDumper: SyntheticContext\n"
+        found = buffers(main={"exit_code": 0, "stdout": MAIN + line}, preview_pid="4242")
+        self.assertEqual(["seeded value 'SyntheticContext' appears 1 time(s) in the main buffer",
+                          "main buffer sources: AccessibilityNodeInfoDumper/I pid 4242 x1"],
+                         smoke.device_log_leak_problems(smoke.device_log_scan(found, MARKER, SEEDED), SEEDED))
+
+    def test_a_dump_continuation_line_stays_with_the_dump_record(self):
+        lines = ("  1765958465.000000  3520  3520 I AccessibilityNodeInfoDumper: node\n"
+                 "    SyntheticObjective\n"
+                 "  1765958466.000000  9  9 D Other: SyntheticObjective\n")
+        scan = smoke.device_log_scan(buffers(main={"exit_code": 0, "stdout": MAIN + lines}, preview_pid="4242"),
+                                     MARKER, SEEDED)
+        self.assertEqual(1, scan["buffers"]["main"]["harness_dump_hits"]["SyntheticObjective"])
+        self.assertEqual(1, scan["buffers"]["main"]["seeded_hits"]["SyntheticObjective"])
+        self.assertEqual([{"tag": "Other", "priority": "D", "pid": "9", "lines": 1}],
+                         scan["buffers"]["main"]["seeded_sources"])
+
     def test_a_missing_marker_fails(self):
         main = MAIN.replace(MARKER, "seed-other")
         self.assertEqual(["seeding marker not found in the main buffer"],
@@ -105,6 +141,11 @@ class DeviceLogScanTest(unittest.TestCase):
         self.assertEqual(["system buffer was not read"], problems(system={}))
         self.assertEqual(["events buffer read exited 1"], problems(events={"exit_code": 1, "stdout": EVENTS}))
 
+    def test_a_failed_read_keeps_its_stderr(self):
+        scan = smoke.device_log_scan(buffers(events={"exit_code": 1, "stdout": "", "stderr_tail": "logcat: denied"}),
+                                     MARKER, SEEDED)
+        self.assertEqual("logcat: denied", scan["buffers"]["events"]["stderr_tail"])
+
     def test_no_observation_or_no_seeded_values_fails(self):
         self.assertEqual(["no device log observation"], smoke.device_log_leak_problems(None, SEEDED))
         self.assertEqual(["no device log observation"], smoke.device_log_leak_problems({}, SEEDED))
@@ -123,13 +164,29 @@ class DeviceLogScanTest(unittest.TestCase):
             self.assertEqual(1, source.count(f'ui.enter({label}, "{value}")'), value)
 
 
+class CommandDecodingTest(unittest.TestCase):
+    def test_only_an_explicit_policy_relaxes_strict_decoding(self):
+        completed = subprocess.CompletedProcess(["x"], 0, "", "")
+        with unittest.mock.patch.object(smoke.subprocess, "run", return_value=completed) as run:
+            smoke.command(["x"], check=False)
+            smoke.command(["x"], check=False, errors="replace")
+        self.assertNotIn("errors", run.call_args_list[0].kwargs)
+        self.assertEqual("replace", run.call_args_list[1].kwargs["errors"])
+
+    def test_an_undecodable_dump_is_still_scanned(self):
+        script = "import sys; sys.stdout.buffer.write(b'  1.000000  1  1 I Tag: \\xff SyntheticContext\\n')"
+        result = smoke.command([sys.executable, "-c", script], check=False, errors="replace")
+        self.assertIn("\ufffd", result.stdout)
+        self.assertEqual(1, result.stdout.count("SyntheticContext"))
+
+
 class DeviceLogCommandsTest(unittest.TestCase):
     def device(self, replies):
         device = smoke.Device.__new__(smoke.Device)
         calls = []
 
-        def adb(*args, timeout=30, check=True):
-            calls.append((args, timeout, check))
+        def adb(*args, timeout=30, check=True, errors=None):
+            calls.append((args, timeout, check, errors))
             reply = replies[args]
             if isinstance(reply, BaseException):
                 raise reply
@@ -159,13 +216,13 @@ class DeviceLogCommandsTest(unittest.TestCase):
         device.verify_identity.assert_called_once()
         self.assertEqual([("shell", "pidof", smoke.PACKAGE)] +
                          [("logcat", "-b", name, "-d", "-v", "epoch") for name in smoke.DEVICE_LOG_BUFFERS],
-                         [args for args, _, _ in calls])
-        self.assertEqual({(smoke.DEVICE_LOG_TIMEOUT_SECONDS, False)},
-                         {(timeout, check) for _, timeout, check in calls[1:]})
+                         [args for args, *_ in calls])
+        self.assertEqual({(smoke.DEVICE_LOG_TIMEOUT_SECONDS, False, "replace")},
+                         {(timeout, check, errors) for _, timeout, check, errors in calls[1:]})
         self.assertEqual("4242", read["preview_pid"])
         self.assertEqual("4242", smoke.device_log_scan(read, MARKER, SEEDED)["preview_pid"])
-        self.assertEqual({"timed_out": True}, read["crash"])
-        self.assertEqual({"exit_code": 0, "stdout": MAIN}, read["main"])
+        self.assertEqual({"timed_out": True, "stderr_tail": ""}, read["crash"])
+        self.assertEqual({"exit_code": 0, "stdout": MAIN, "stderr_tail": ""}, read["main"])
         self.assertEqual(["crash buffer was not read"],
                          smoke.device_log_leak_problems(smoke.device_log_scan(read, MARKER, SEEDED), SEEDED))
 
