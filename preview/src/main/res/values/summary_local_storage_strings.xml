@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android #104 (partial): whether saved component references are held in the on-device snapshot. -->
+<resources>
+    <item name="draft_summary_local_storage" type="id" />
+    <string name="draft_summary_local_unknown">Whether the saved components are stored on this device is unknown: no validated on-device catalog snapshot is loaded.</string>
+    <plurals name="draft_summary_local_all_stored">
+        <item quantity="one">%1$d saved component is stored in the on-device catalog snapshot, so its catalog details can be read without a network connection.</item>
+        <item quantity="other">All %1$d saved components are stored in the on-device catalog snapshot, so their catalog details can be read without a network connection.</item>
+    </plurals>
+    <plurals name="draft_summary_local_some_missing">
+        <item quantity="one">%1$d of %2$d saved components is not stored in the on-device catalog snapshot. Its catalog details are unavailable offline, and nothing is filled in from another version or name. Missing local coverage is not evidence that it does not exist.</item>
+        <item quantity="other">%1$d of %2$d saved components are not stored in the on-device catalog snapshot. Their catalog details are unavailable offline, and nothing is filled in from another version or name. Missing local coverage is not evidence that they do not exist.</item>
+    </plurals>
+    <string name="draft_summary_local_checked">Checked against on-device snapshot %1$s · revision %2$s. Recorded captured_at: %3$s. This is snapshot metadata, not a freshness check.</string>
+    <string name="draft_summary_local_checked_unrecorded">Checked against on-device catalog rows without a recorded snapshot identity. Their snapshot version and capture date are unknown.</string>
+    <string name="draft_summary_component_local_stored">On this device: stored in the local catalog snapshot.</string>
+    <string name="draft_summary_component_local_not_stored">On this device: not stored in the local catalog snapshot. Its catalog details are unavailable offline. This is missing local coverage, not evidence that it does not exist.</string>
+    <string name="draft_summary_component_local_unknown">On this device: unknown until a validated local catalog snapshot loads.</string>
+</resources>

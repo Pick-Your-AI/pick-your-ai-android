@@ -31,6 +31,7 @@ internal class CatalogPriceBrowser(
         dialog.setOnDismissListener { if (currentDialog === dialog) currentDialog = null }
         dialog.window?.decorView?.layoutDirection = activity.resources.configuration.layoutDirection
         dialog.show()
+        limitPreviewWindowWidth(dialog)
     }
 
     fun show() = showRates(0)

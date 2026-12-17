@@ -34,6 +34,26 @@ Recorded values stay literal and are isolated with the existing bidi formatter.
 Counts use quantity resources in the resource locale. No snapshot hash is shown
 here; the existing detail views keep their own identity display.
 
+## Saved components on this device
+
+The current draft summary also says whether each saved component reference is held
+in the loaded on-device snapshot. `PreviewSavedComponentStorage.of` checks each
+recorded catalog item ID and version, in record order, for an exact pair in that
+snapshot. A different version, a matching display name or kind, or a case-folded ID
+never counts, and nothing is filled in from another entry.
+
+| Local state | Summary |
+| --- | --- |
+| Every reference has an exact entry | Shown without expanding: all saved components are stored in the on-device snapshot, so their catalog details can be read without a network connection. |
+| Some references have no exact entry | Shown without expanding: how many of the saved components are not stored. Their details are unavailable offline, which is missing local coverage, not evidence that they do not exist. |
+| No validated snapshot loaded | Unknown. It is never reported as not stored. |
+| Expanded records | One line naming the checked snapshot's ID, revision and recorded `captured_at` (metadata, not a freshness check), or saying its identity is unrecorded, then a stored, not stored or unknown line after each record. |
+
+Unsaved, loading and unconfirmed drafts show no storage line, as they show no saved
+list. The check reads only the snapshot the browse section already loaded. It
+writes nothing, changes no recorded reference, and runs no evaluation, price
+lookup or network request. Suitability and current availability remain unchecked.
+
 ## Limits
 
 The current catalog still comes from the bundled synthetic fixture, which covers
@@ -48,6 +68,13 @@ and the remaining #104 criteria are outstanding.
 - Core: four cases in `PreviewCatalogBrowserTest` cover the recorded identity and
   complete coverage of the bundled fixture, a partially covered snapshot, a large
   revision and literal timestamp, and manually constructed rows.
+- Core: `PreviewSavedComponentStorageTest` covers exact-pair matching in record
+  order, other versions, names, kinds and case-folded IDs, a partial snapshot, the
+  unloaded state and an empty list.
+- Preview: `SavedComponentLocalStorageActivityTest` covers the stored, not stored,
+  partial-snapshot, unloaded and unrecorded-identity summaries, the hidden line for
+  unsaved and loading drafts, and the real `PreviewActivity` with a saved version the
+  bundled snapshot lacks. These are simulated Robolectric results.
 - Preview: `CatalogLocalSnapshotActivityTest` covers the unloaded and unavailable
   states, a partial snapshot with a missing-kind filter, rows without identity, and
   the real `PreviewActivity` after the bundled catalog loads. These are simulated
