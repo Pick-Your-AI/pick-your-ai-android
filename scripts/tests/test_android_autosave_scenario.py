@@ -71,12 +71,12 @@ class ScenarioDevice:
     def read_device_log(self):
         # A marker line in main and an older first record in every buffer; the
         # log_leak fault puts the saved title into the system buffer.
-        leak = self.saved[0] if self.fault == "log_leak" and self.saved else "Displayed"
+        leak = self.saved[0] if self.fault == "log_leak" and self.saved else "window"
         return {
             "main": {"exit_code": 0, "stdout": "--------- beginning of main\n"
                      f"  100.000000  1  1 I Boot: up\n  200.000000  2  2 I {smoke.DEVICE_LOG_MARKER_TAG}: "
                      f"{self.log_marker}\n"},
-            "system": {"exit_code": 0, "stdout": f"  90.000000  3  3 I ActivityTaskManager: {leak}\n"},
+            "system": {"exit_code": 0, "stdout": f"  90.000000  3  3 I ActivityTaskManager: shown {leak}\n"},
             "crash": {"exit_code": 0, "stdout": ""},
             "events": {"exit_code": 0, "stdout": "  95.000000  4  4 I am_proc_start: [0]\n"},
         }
@@ -305,14 +305,15 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
         self.assertEqual("200.000000", scan["marker_epoch"])
         self.assertEqual({"SyntheticEmulatorDraft": 0, "SyntheticObjective": 0, "SyntheticContext": 0},
                          scan["buffers"]["system"]["seeded_hits"])
-        self.assertNotIn("ActivityTaskManager", json.dumps(receipt))
+        self.assertNotIn("shown", json.dumps(receipt))
 
     def test_saved_draft_text_in_the_device_log_fails_the_save_case_before_restart(self):
         device, receipt = self.require_failure("log_leak", 1)
         self.assertEqual(0, device.restarts)
         self.assertIn("seeded value 'SyntheticEmulatorDraft' appears 1 time(s) in the system buffer",
                       receipt["cases"][1]["error"])
-        self.assertNotIn("ActivityTaskManager", json.dumps(receipt))
+        self.assertIn("system buffer sources: ActivityTaskManager/I pid 3 x1", receipt["cases"][1]["error"])
+        self.assertNotIn("shown", json.dumps(receipt))
 
     def test_missing_automatic_acknowledgment_fails_before_cold_restart(self):
         device, _ = self.require_failure("missing_ack", 1)

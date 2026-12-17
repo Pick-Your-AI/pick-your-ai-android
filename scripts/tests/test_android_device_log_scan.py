@@ -46,25 +46,40 @@ class DeviceLogScanTest(unittest.TestCase):
         self.assertEqual(0, scan["buffers"]["crash"]["records"])
         self.assertIsNone(scan["buffers"]["crash"]["first_epoch"])
 
-    def test_the_scan_keeps_counts_and_never_log_text(self):
+    def test_the_scan_keeps_counts_and_tags_but_never_message_text(self):
         leaked = SYSTEM + "  1765958465.000000  1000  1100 W InputMethod: text=SyntheticObjective\n"
         dumped = json.dumps(smoke.device_log_scan(buffers(system={"exit_code": 0, "stdout": leaked}), MARKER, SEEDED))
-        for fragment in ("ActivityTaskManager", "InputMethod", "Choreographer", "Start proc", "text="):
+        for fragment in ("ActivityTaskManager", "Choreographer", "Start proc", "Skipped", "text="):
             self.assertNotIn(fragment, dumped)
+        # Only the tag of a line that held seeded text is kept, to say where it came from.
+        self.assertIn('"tag": "InputMethod"', dumped)
 
     def test_each_seeded_value_is_found_in_any_buffer_whatever_its_case(self):
         for value in SEEDED:
             for name in smoke.DEVICE_LOG_BUFFERS:
                 with self.subTest(value=value, buffer=name):
                     text = buffers()[name]["stdout"] + f"  1765958465.000000  9  9 D Tag: {value.upper()}!\n"
-                    self.assertEqual([f"seeded value '{value}' appears 1 time(s) in the {name} buffer"],
+                    self.assertEqual([f"seeded value '{value}' appears 1 time(s) in the {name} buffer",
+                                      f"{name} buffer sources: Tag/D pid 9 x1"],
                                      problems(**{name: {"exit_code": 0, "stdout": text}}))
 
     def test_a_value_that_spans_a_wrapped_line_end_is_not_claimed_absent_by_line(self):
         # Whole-buffer matching, so a value logged over a continuation line still counts.
         text = MAIN + "  1765958466.000000  9  9 D Tag: first line\n    SyntheticContext\n"
-        self.assertEqual(["seeded value 'SyntheticContext' appears 1 time(s) in the main buffer"],
+        self.assertEqual(["seeded value 'SyntheticContext' appears 1 time(s) in the main buffer",
+                          "main buffer sources: Tag/D pid 9 x1"],
                          problems(main={"exit_code": 0, "stdout": text}))
+
+    def test_sources_name_tag_priority_and_process_but_never_the_message(self):
+        text = MAIN + ("  1765958465.000000  4242  4250 V TextView with spaces : typed SyntheticObjective\n"
+                       "  1765958466.000000  4242  4250 V TextView with spaces : typed SyntheticObjective again\n"
+                       "  1765958467.000000   777   777 I InputDispatcher: syntheticcontext\n")
+        scan = smoke.device_log_scan(buffers(main={"exit_code": 0, "stdout": text}), MARKER, SEEDED)
+        self.assertEqual([{"tag": "TextView with spaces", "priority": "V", "pid": "4242", "lines": 2},
+                          {"tag": "InputDispatcher", "priority": "I", "pid": "777", "lines": 1}],
+                         scan["buffers"]["main"]["seeded_sources"])
+        self.assertNotIn("typed", json.dumps(scan))
+        self.assertNotIn("seeded_sources", scan["buffers"]["system"])
 
     def test_a_missing_marker_fails(self):
         main = MAIN.replace(MARKER, "seed-other")
@@ -138,12 +153,17 @@ class DeviceLogCommandsTest(unittest.TestCase):
                    subprocess.CompletedProcess(name, 0, buffers()[name]["stdout"], "")
                    for name in smoke.DEVICE_LOG_BUFFERS}
         replies[("logcat", "-b", "crash", "-d", "-v", "epoch")] = subprocess.TimeoutExpired("logcat", 60)
+        replies[("shell", "pidof", smoke.PACKAGE)] = subprocess.CompletedProcess("pidof", 0, "4242\n", "")
         device, calls = self.device(replies)
         read = device.read_device_log()
         device.verify_identity.assert_called_once()
-        self.assertEqual([("logcat", "-b", name, "-d", "-v", "epoch") for name in smoke.DEVICE_LOG_BUFFERS],
+        self.assertEqual([("shell", "pidof", smoke.PACKAGE)] +
+                         [("logcat", "-b", name, "-d", "-v", "epoch") for name in smoke.DEVICE_LOG_BUFFERS],
                          [args for args, _, _ in calls])
-        self.assertEqual({(smoke.DEVICE_LOG_TIMEOUT_SECONDS, False)}, {(timeout, check) for _, timeout, check in calls})
+        self.assertEqual({(smoke.DEVICE_LOG_TIMEOUT_SECONDS, False)},
+                         {(timeout, check) for _, timeout, check in calls[1:]})
+        self.assertEqual("4242", read["preview_pid"])
+        self.assertEqual("4242", smoke.device_log_scan(read, MARKER, SEEDED)["preview_pid"])
         self.assertEqual({"timed_out": True}, read["crash"])
         self.assertEqual({"exit_code": 0, "stdout": MAIN}, read["main"])
         self.assertEqual(["crash buffer was not read"],

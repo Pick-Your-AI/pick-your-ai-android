@@ -136,6 +136,9 @@ DEVICE_LOG_CONTINUOUS_BUFFERS = ("main", "system", "events")
 DEVICE_LOG_MARKER_TAG = "PyaiSmokeLogScan"
 DEVICE_LOG_TIMEOUT_SECONDS = 60
 DEVICE_LOG_LINE = re.compile(r"\s*(\d+)\.(\d+)\s")
+# `-v epoch`: timestamp, pid, tid, priority, then the tag padded up to its colon.
+DEVICE_LOG_HEADER = re.compile(r"\s*\d+\.\d+\s+(\d+)\s+\d+\s+([VDIWEFS])\s+(.{1,80}?)\s*: ")
+DEVICE_LOG_SOURCE_LIMIT = 20
 
 
 def device_log_epoch(line: str) -> Decimal | None:
@@ -144,13 +147,32 @@ def device_log_epoch(line: str) -> Decimal | None:
     return Decimal(match.group(1) + "." + match.group(2)) if match else None
 
 
-def device_log_scan(buffers: dict, marker: str, seeded: tuple[str, ...]) -> dict:
-    """Summarize each buffer without retaining any log text.
+def device_log_sources(lines: list[str], seeded: tuple[str, ...]) -> list[dict]:
+    """Name where seeded text was logged: tag, priority and process ID, never the message.
 
-    Only counts, sizes and timestamps are kept, so the receipt never copies the device log.
+    A continuation line without its own header counts against the record it follows.
+    """
+    sources, header, folded_values = Counter(), ("unparsed", "?", "?"), [value.casefold() for value in seeded]
+    for line in lines:
+        match = DEVICE_LOG_HEADER.match(line)
+        if match:
+            header = (match.group(3).strip(), match.group(2), match.group(1))
+        elif device_log_epoch(line) is not None:
+            header = ("unparsed", "?", "?")
+        if any(value in line.casefold() for value in folded_values):
+            sources[header] += 1
+    return [{"tag": tag, "priority": priority, "pid": pid, "lines": count}
+            for (tag, priority, pid), count in sources.most_common(DEVICE_LOG_SOURCE_LIMIT)]
+
+
+def device_log_scan(buffers: dict, marker: str, seeded: tuple[str, ...]) -> dict:
+    """Summarize each buffer without retaining any log message text.
+
+    Only counts, sizes, timestamps and, for lines holding seeded text, their tag,
+    priority and process ID are kept, so the receipt never copies a log message.
     Seeded values are matched without regard to case.
     """
-    scan = {"marker_epoch": None, "buffers": {}}
+    scan = {"marker_epoch": None, "preview_pid": buffers.get("preview_pid"), "buffers": {}}
     for name in DEVICE_LOG_BUFFERS:
         text = buffers.get(name, {}).get("stdout")
         row = {key: buffers.get(name, {}).get(key) for key in ("exit_code", "timed_out")}
@@ -164,6 +186,8 @@ def device_log_scan(buffers: dict, marker: str, seeded: tuple[str, ...]) -> dict
                    first_epoch=str(stamps[0]) if stamps else None,
                    last_epoch=str(stamps[-1]) if stamps else None,
                    seeded_hits={value: folded.count(value.casefold()) for value in seeded})
+        if any(row["seeded_hits"].values()):
+            row["seeded_sources"] = device_log_sources(lines, seeded)
         if name == "main":
             for line in lines:
                 if DEVICE_LOG_MARKER_TAG in line and marker in line:
@@ -200,6 +224,10 @@ def device_log_leak_problems(scan: dict | None, seeded: tuple[str, ...]) -> list
             hits = row.get("seeded_hits", {}).get(value)
             if hits != 0:
                 problems.append(f"seeded value '{value}' appears {hits} time(s) in the {name} buffer")
+        sources = row.get("seeded_sources")
+        if sources:
+            problems.append(f"{name} buffer sources: " + ", ".join(
+                f"{source['tag']}/{source['priority']} pid {source['pid']} x{source['lines']}" for source in sources))
     return problems
 
 
@@ -878,7 +906,8 @@ class Device:
     def read_device_log(self) -> dict:
         """Dump each buffer once; text is returned to the caller and never retained."""
         self.verify_identity()
-        buffers = {}
+        # The process ID lets a finding say whether the preview's own process logged it.
+        buffers = {"preview_pid": self.shell("pidof", PACKAGE, check=False)}
         for name in DEVICE_LOG_BUFFERS:
             try:
                 result = self.adb("logcat", "-b", name, "-d", "-v", "epoch",

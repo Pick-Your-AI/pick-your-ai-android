@@ -122,8 +122,10 @@ draft is saved and acknowledged, before HOME and force-stop.
    buffer is empty until a process crashes, so its first record may follow the marker.
 
 The receipt's `device_log.scan` keeps only each buffer's exit code, size, line and
-record counts, first and last timestamps, the marker's timestamp and the count of each
-typed value. It never keeps log text. The scan covers the four default buffers of one
+record counts, first and last timestamps, the marker's timestamp, the preview's process
+ID and the count of each typed value. For a buffer that holds typed text it also keeps,
+for up to 20 sources, the tag, priority and process ID of those lines and how many
+there were, and the failure message names them. It never keeps a log message. The scan covers the four default buffers of one
 API 35 AOSP emulator for the text the harness types; it does not cover `radio` or
 `kernel`, tombstones, ANR traces, DropBox, bug reports, other images, release builds or
 physical devices, and it says nothing about content the app never received.
