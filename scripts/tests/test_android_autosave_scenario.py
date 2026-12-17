@@ -257,10 +257,6 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
         self.assertIsNone(error, str(error))
         self.assertEqual(["passed"] * 4, [row["status"] for row in receipt["cases"]])
         self.assertEqual("automatic-valid-form", receipt["cases"][1]["save_trigger"])
-        scan = receipt["cases"][1]["device_log"]["scan"]
-        self.assertEqual("200.000000", scan["marker_epoch"])
-        self.assertEqual({"SyntheticEmulatorDraft": 0, "SyntheticObjective": 0, "SyntheticContext": 0},
-                         scan["buffers"]["system"]["seeded_hits"])
         self.assertEqual("invalid-workload-requests", receipt["cases"][2]["pending_input_constraint"])
         self.assertNotIn(("click", "Save locally"), device.actions)
         self.assertEqual([1, 0], device.rotations)
@@ -301,6 +297,15 @@ class CurrentAutosaveScenarioTest(unittest.TestCase):
         self.assertNotIn(("enter", TITLE, "_pending"), device.actions)
         self.assertEqual("The complete invalid workload input was not retained",
                          receipt["cases"][2]["error"])
+
+    def test_the_save_case_scans_the_device_log_and_keeps_only_counts(self):
+        device, receipt, error, log, state = self.run_scenario()
+        self.assertIsNone(error, str(error))
+        scan = receipt["cases"][1]["device_log"]["scan"]
+        self.assertEqual("200.000000", scan["marker_epoch"])
+        self.assertEqual({"SyntheticEmulatorDraft": 0, "SyntheticObjective": 0, "SyntheticContext": 0},
+                         scan["buffers"]["system"]["seeded_hits"])
+        self.assertNotIn("ActivityTaskManager", json.dumps(receipt))
 
     def test_saved_draft_text_in_the_device_log_fails_the_save_case_before_restart(self):
         device, receipt = self.require_failure("log_leak", 1)
