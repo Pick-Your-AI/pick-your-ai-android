@@ -42,6 +42,7 @@ internal class ContextPolicySettingsEditor(
             id = View.generateViewId()
             setText(raw)
             isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             // Keep malformed/localized text intact for explicit validation and bounded recovery.
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING

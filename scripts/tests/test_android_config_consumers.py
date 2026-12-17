@@ -83,6 +83,30 @@ INTEGER_NO_CONSUMER = """<resources>
 </resources>
 """
 
+ATTRIBUTE_OPENING_NO_CONSUMER = """<resources xmlns:tools="http://schemas.android.com/tools"><color name="pyai_color_bg">#f4f8f7</color>
+</resources>
+"""
+
+PROLOG_LINE_NO_CONSUMER = """<?xml version="1.0" encoding="utf-8"?><resources><color name="pyai_color_bg">#f4f8f7</color>
+</resources>
+"""
+
+DRAWABLE_NO_CONSUMER = """<resources>
+    <drawable name="pyai_color_drawable">#ff0000</drawable>
+</resources>
+"""
+
+PLURALS_NO_CONSUMER = """<resources>
+    <plurals name="pyai_plurals_count">
+    </plurals>
+</resources>
+"""
+
+FRACTION_NO_CONSUMER = """<resources>
+    <fraction name="pyai_fraction_ratio">0.5</fraction>
+</resources>
+"""
+
 
 class ConfigConsumerCheckTest(unittest.TestCase):
     def make_config(self, colors: str, extra_files: list[str] | None = None) -> Path:
@@ -111,42 +135,10 @@ class ConfigConsumerCheckTest(unittest.TestCase):
             timeout=120,
         )
 
-    def test_multi_qualifier_values_directory_is_allowed(self) -> None:
-        root = self.make_config(COLORS_GOOD)
-        self.write(root / "config/src/main/res/values-night-v27/colors.xml", COLORS_GOOD)
-        result = self.run_checker(root)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
     def test_value_without_consumer_comment_fails(self) -> None:
         r = self.run_checker(self.make_config(COLORS_NO_COMMENT))
         self.assertNotEqual(r.returncode, 0, "a value with no consumer comment must be red")
         self.assertIn("pyai_color_bg", r.stdout, r.stdout)
-
-    def test_attributed_resources_and_other_values_require_consumers(self) -> None:
-        for value in ('<array name="choices"><item>One</item></array>',
-                      '<plurals name="count"><item quantity="one">One</item></plurals>',
-                      '<fraction name="ratio">50%</fraction>'):
-            with self.subTest(value=value):
-                tree = self.make_config(f'<resources xmlns:tools="http://schemas.android.com/tools">{value}</resources>')
-                result = self.run_checker(tree)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn('has no', result.stdout)
-
-    def test_annotated_style_with_nested_item_passes(self) -> None:
-        tree = self.make_config(
-            '<resources>\n'
-            '    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->\n'
-            '    <style name="FixtureStyle"><item name="android:padding">8dp</item></style>\n'
-            '</resources>\n'
-        )
-        result = self.run_checker(tree)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_malformed_values_xml_fails(self) -> None:
-        tree = self.make_config(COLORS_GOOD.replace('</resources>', ''))
-        result = self.run_checker(tree)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('invalid values XML', result.stdout)
 
     def test_consumer_naming_missing_file_fails(self) -> None:
         r = self.run_checker(self.make_config(COLORS_MISSING_FILE))
@@ -264,7 +256,7 @@ class ConfigConsumerCheckTest(unittest.TestCase):
         )
         r = self.run_checker(tree)
         self.assertNotEqual(r.returncode, 0, "a consumer path outside the tree must be red")
-        self.assertIn("outside", r.stdout, r.stdout)
+        self.assertIn("resolves outside the tree", r.stdout, r.stdout)
 
     def test_two_values_on_one_line_fails(self) -> None:
         tree = self.make_config(
@@ -308,10 +300,226 @@ class ConfigConsumerCheckTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, "a colour in a nested values/ folder is a smuggled value")
         self.assertIn("sub", r.stdout, r.stdout)
 
+    def consumer_case(self, path: str, files: dict[str, str], anchor: str = "TokenName") -> subprocess.CompletedProcess:
+        """A tree whose one value cites `path#anchor`; `files` are written first (a value
+        is a file's text, or `->target` makes a symlink)."""
+        tree = self.make_config(
+            "<resources>\n"
+            f"    <!-- consumer: {path}#{anchor} -->\n"
+            '    <color name="pyai_color_a">#ff0000</color>\n'
+            "</resources>\n"
+        )
+        for rel, body in files.items():
+            if body.startswith("->"):
+                link = tree / rel
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(tree / body[2:])
+            else:
+                self.write(tree / rel, body)
+        return self.run_checker(tree)
+
+    def assertRefused(self, r: subprocess.CompletedProcess, why: str) -> None:
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn(why, r.stdout, r.stdout)
+
+    NOT_READER = "is not code or a resource that reads the value (RULE 1)"
+
+    def test_consumer_that_only_mentions_the_anchor_fails(self) -> None:
+        for path in (
+            "docs/decisions/0016-android-config-module-values-only.md",
+            "docs/notes.kt",
+            "scripts/check_config_consumers.py",
+            "scripts/tests/test_android_config_consumers.py",
+            "scripts/helper.kt",
+        ):
+            with self.subTest(path=path):
+                self.assertRefused(self.consumer_case(path, {path: "TokenName\n"}), self.NOT_READER)
+
+    def test_consumer_with_a_suffix_a_build_does_not_read_fails(self) -> None:
+        for path in ("app/src/main/Foo.KT", "app/src/main/Foo.Xml", "app/src/main/Foo.txt", "app/src/main/Foo"):
+            with self.subTest(path=path):
+                self.assertRefused(self.consumer_case(path, {path: "TokenName\n"}), self.NOT_READER)
+
+    def test_consumer_reaching_docs_through_dotdot_fails(self) -> None:
+        r = self.consumer_case("app/../docs/x.md", {"docs/x.md": "TokenName\n"})
+        self.assertRefused(r, self.NOT_READER)
+
+    def test_consumer_in_a_hidden_folder_fails(self) -> None:
+        r = self.consumer_case(".github/workflows/x.xml", {".github/workflows/x.xml": "TokenName\n"})
+        self.assertRefused(r, self.NOT_READER)
+
+    def test_consumer_reached_through_a_symlink_fails(self) -> None:
+        files = {"docs/x.md": "TokenName\n", "app/src/main/Link.kt": "->docs/x.md"}
+        self.assertRefused(self.consumer_case("app/src/main/Link.kt", files), "symlink")
+        files = {"app/src/main/Real.kt": "TokenName\n", "app/src/main/Link.kt": "->app/src/main/Real.kt"}
+        self.assertRefused(self.consumer_case("app/src/main/Link.kt", files), "symlink")
+
+    def test_consumer_that_is_a_test_fails(self) -> None:
+        for path in (
+            "app/src/test/kotlin/Foo.kt",
+            "app/src/androidTest/kotlin/Foo.kt",
+            "app/src/main/kotlin/FooTest.kt",
+            "app/src/main/kotlin/FooTests.kt",
+        ):
+            with self.subTest(path=path):
+                self.assertRefused(self.consumer_case(path, {path: "TokenName\n"}), "is a test (RULE 1)")
+
+    def test_consumer_anchor_too_short_to_mean_anything_fails(self) -> None:
+        path = "app/src/main/Foo.kt"
+        self.assertRefused(self.consumer_case(path, {path: "abc\n"}, anchor="a"), "too short")
+
+    def test_consumer_that_is_real_code_passes(self) -> None:
+        for path in ("app/src/main/kotlin/Foo.kt", "app/Build.kts", "app/src/main/java/Foo.java", "app/src/main/res/values/x.xml"):
+            with self.subTest(path=path):
+                r = self.consumer_case(path, {path: "TokenName\n"})
+                self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_real_tree_config_module_is_clean(self) -> None:
         r = self.run_checker(REPO_ROOT)
         self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_color_on_attribute_bearing_opening_line_without_consumer_fails(self) -> None:
+        """A color on an attribute-bearing opening line without a consumer must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/colors.xml", ATTRIBUTE_OPENING_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "color on attribute-bearing opening line must be red")
+        self.assertIn("pyai_color_bg", r.stdout, r.stdout)
+
+    def test_color_after_xml_prolog_without_consumer_fails(self) -> None:
+        """A color after an XML prolog on the same line without a consumer must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/colors.xml", PROLOG_LINE_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "color after xml prolog without consumer must be red")
+        self.assertIn("pyai_color_bg", r.stdout, r.stdout)
+
+    def test_drawable_value_without_consumer_fails(self) -> None:
+        """A drawable color value without a consumer comment must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/colors.xml", DRAWABLE_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "drawable color value without consumer must be red")
+        self.assertIn("pyai_color_drawable", r.stdout, r.stdout)
+
+    def test_plurals_value_without_consumer_fails(self) -> None:
+        """A plurals value without a consumer comment must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/plurals.xml", PLURALS_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "plurals value without consumer must be red")
+        self.assertIn("pyai_plurals_count", r.stdout, r.stdout)
+
+    def test_fraction_value_without_consumer_fails(self) -> None:
+        """A fraction value without a consumer comment must be red."""
+        root = Path(tempfile.mkdtemp(prefix="configcheck_"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.write(root / "config/src/main/res/values/fractions.xml", FRACTION_NO_CONSUMER)
+        r = self.run_checker(root)
+        self.assertNotEqual(r.returncode, 0, "fraction value without consumer must be red")
+        self.assertIn("pyai_fraction_ratio", r.stdout, r.stdout)
+
+
+    def test_value_after_an_ordinary_comment_on_the_same_line_fails(self) -> None:
+        tree = self.make_config(
+            "<resources>\n"
+            '    <!-- note --> <color name="pyai_color_bg">#f4f8f7</color>\n'
+            "</resources>\n"
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a value after a comment must still need a consumer")
+        self.assertIn("pyai_color_bg", r.stdout, r.stdout)
+
+    def test_value_after_an_empty_comment_on_the_opening_line_fails(self) -> None:
+        tree = self.make_config('<!----><resources><color name="pyai_color_bg">#f4f8f7</color>\n</resources>\n')
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a value after an empty comment must still need a consumer")
+        self.assertIn("pyai_color_bg", r.stdout, r.stdout)
+
+    def test_an_ordinary_comment_line_before_a_consumer_comment_still_passes(self) -> None:
+        tree = self.make_config(
+            "<resources>\n"
+            "    <!-- a note about the next value -->\n"
+            "    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->\n"
+            '    <color name="pyai_color_bg">#f4f8f7</color>\n'
+            "</resources>\n"
+        )
+        r = self.run_checker(tree)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_consumer_inside_config_itself_fails(self) -> None:
+        tree = self.make_config(
+            "<resources>\n"
+            "    <!-- consumer: config/src/main/res/values/colors.xml#pyai_color_bg -->\n"
+            '    <color name="pyai_color_bg">#f4f8f7</color>\n'
+            "</resources>\n"
+        )
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a value cannot be its own consumer")
+        self.assertIn("inside :config itself", r.stdout, r.stdout)
+
+    def test_macro_value_without_consumer_fails(self) -> None:
+        tree = self.make_config('<resources>\n    <macro name="pyai_macro">#f00</macro>\n</resources>\n')
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a macro value without a consumer must be red")
+        self.assertIn("pyai_macro", r.stdout, r.stdout)
+
+    def test_non_utf8_values_file_fails_without_a_traceback(self) -> None:
+        tree = self.make_config(COLORS_GOOD)
+        (tree / "config/src/main/res/values/colors.xml").write_bytes(b"<resources>\xff\xfe</resources>\n")
+        r = self.run_checker(tree)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("not valid UTF-8", r.stdout, r.stdout)
+
+    def test_symlink_under_config_fails(self) -> None:
+        tree = self.make_config(COLORS_GOOD)
+        target = tree / "preview/src/main/res/values"
+        link = tree / "config/src/main/res/values-link"
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available here")
+        r = self.run_checker(tree)
+        self.assertNotEqual(r.returncode, 0, "a symlink under config/ must be red")
+        self.assertIn("symlink", r.stdout, r.stdout)
+
+
+    def test_multi_qualifier_values_directory_is_allowed(self) -> None:
+        root = self.make_config(COLORS_GOOD)
+        self.write(root / "config/src/main/res/values-night-v27/colors.xml", COLORS_GOOD)
+        result = self.run_checker(root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_attributed_resources_and_other_values_require_consumers(self) -> None:
+        for value in ('<array name="choices"><item>One</item></array>',
+                      '<plurals name="count"><item quantity="one">One</item></plurals>',
+                      '<fraction name="ratio">50%</fraction>'):
+            with self.subTest(value=value):
+                tree = self.make_config(f'<resources xmlns:tools="http://schemas.android.com/tools">{value}</resources>')
+                result = self.run_checker(tree)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('has no', result.stdout)
+
+    def test_annotated_style_with_nested_item_passes(self) -> None:
+        tree = self.make_config(
+            '<resources>\n'
+            '    <!-- consumer: preview/src/main/res/values/styles.xml#PreviewTheme -->\n'
+            '    <style name="FixtureStyle"><item name="android:padding">8dp</item></style>\n'
+            '</resources>\n'
+        )
+        result = self.run_checker(tree)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_malformed_values_xml_fails(self) -> None:
+        tree = self.make_config(COLORS_GOOD.replace('</resources>', ''))
+        result = self.run_checker(tree)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('invalid values XML', result.stdout)
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,16 +32,23 @@ module is deliberately not part of this slice.
 ### The consumer rule
 
 Every value carries a `<!-- consumer: path#anchor -->` comment on the line before it,
-naming a prospective consumer site: the path of the file relative to the
+naming the code that reads the value: the path of the consuming file relative to the
 tree, and an anchor that occurs in that file's text. `scripts/check_config_consumers.py`
 enforces the rule at build time with two rules: RULE 1, every value names a consumer,
-the consumer path exists inside the tree and the anchor occurs in it; RULE 2, the
-module holds one-level `values*/` XML only, so no code, scripts, tests, or values at a
-deeper path can be smuggled in. The checker runs in the plain Python unit test tier
-(`scripts/tests/test_android_config_consumers.py`) and in CI's
-`test_android*.py` pattern, so the rule holds with no Gradle wiring at all. A value without a valid anchor is rejected. The checker verifies only the path and
-substring, not that the code reads the resource. The module is not wired yet; actual
-resource consumption must be verified when wiring it. The checker does not compare values with the website; that mapping is the
+the consumer path exists inside the tree, is a .kt, .kts, .java or .xml file outside docs/,
+scripts/, hidden folders and tests and is not reached through a symlink, and the anchor
+occurs in it; RULE 2, the
+module holds one-level `values*/` XML only (a `values*` folder may carry any number of
+qualifiers, such as `values-night-v27`), so no code, scripts, tests, or values at a
+deeper path can be smuggled in. The checker parses each values file as XML: every
+direct child of `<resources>` is a value, whatever line it opens on, the `<item>`s
+nested in a `<style>`, `<array>` or `<plurals>` belong to that one value, and a file
+that is not well-formed XML with a `<resources>` root is red. The checker runs in the
+plain Python unit test tier
+(`scripts/tests/test_android_config_consumers.py`, 42 tests) and in CI's
+`test_android*.py` pattern, so the rule holds with no Gradle wiring at all. A value
+with no consumer is red on the spot, so no value can sit in the tree without code that
+reads it. The checker does not compare values with the website; that mapping is the
 table below, checked at review.
 
 ### The colours (12)
@@ -90,7 +97,7 @@ literal it will replace (path#anchor of the literal):
 | spacing_20 | 20dp | dp(20) | 6 |
 | spacing_48 | 48dp | dp(48) | 22 |
 
-Each consumer comment names one site (the first by file) and the anchor is the literal
+Each consumer comment names one site (one representative site) and the anchor is the literal
 itself; the occurrence counts above are the full set the token will replace.
 
 ### Why not wired
