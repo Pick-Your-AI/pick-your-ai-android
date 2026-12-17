@@ -202,6 +202,7 @@ internal class CatalogComparisonBrowser(
         previous?.dismiss()
         dialog.setOnDismissListener { if (currentDialog === dialog) retire() }
         dialog.show()
+        limitPreviewWindowWidth(dialog)
         dialog.window?.decorView?.layoutDirection = activity.resources.configuration.layoutDirection
         if (scrollY > 0) page.scroll.post { if (current(dialog)) page.scroll.scrollTo(0, scrollY) }
     }

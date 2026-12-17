@@ -37,6 +37,7 @@ internal class CatalogDetailBrowser(
         // A deliberate page transition already installed its successor. Any other dismissal is terminal.
         dialog.setOnDismissListener { if (currentDialog === dialog) retire() }
         dialog.show()
+        limitPreviewWindowWidth(dialog)
         dialog.window?.decorView?.layoutDirection = activity.resources.configuration.layoutDirection
     }
 
