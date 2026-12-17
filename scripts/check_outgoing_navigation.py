@@ -21,15 +21,21 @@ keeps the three adapters the only exits:
   WebView or JavaScript bridge (`webview`), no Custom Tab or Trusted Web Activity
   (`custom-tab`), no broadcast send or receiver (`broadcast`), no PendingIntent
   (`pending-intent`), no Intent parsed from a string (`intent-from-text`), and no
-  Android `Uri` built from text (`uri-from-text`). The one allowed `Uri` form is
-  `Uri.parse(<candidate>.link.uri.toString())` inside a browser adapter, the
-  admitted `ExternalLinkPolicy` link.
+  Android `Uri` built from text, a file or a content id (`uri-from-text`), no renamed
+  import or type alias of a platform class (`import-alias`), and no Intent from a
+  factory, a copy or a package's launch Intent (`intent-construct`). The one allowed
+  `Uri` form is `Uri.parse(<candidate>.link.uri.toString())` inside a browser adapter,
+  the admitted `ExternalLinkPolicy` link.
 - Outside the three adapters: no activity, service or chooser launch
-  (`component-launch`).
+  (`component-launch`) and no Intent built at all (`intent-construct`).
+- Inside the adapters: one launch, the constructor's `launch` default, called only with
+  the adapter's own Intent; nothing takes an Intent from outside
+  (`intent-pass-through`), so an adapter cannot become a pass-through launcher.
 - Inside the adapters: no payload beyond the reviewed one (`outbound-payload`): no
   extras of any kind, package, component, class name, selector, ClipData, flags, data,
-  action, URI grant or other send action, and every `Intent(...)` starts from the
-  adapter's one reviewed action. And
+  action, extra category, URI grant or other send action. A browser adapter's every
+  `Intent(...)` is `Intent(Intent.ACTION_VIEW, <admitted link>)` written in place; the
+  diagnostics adapter's is `Intent(Intent.ACTION_SEND)`. And
   each adapter keeps its contract (`adapter-contract`): a browser adapter names
   `ExternalLinkPolicy`, `LinkDecision.Candidate` and `CATEGORY_BROWSABLE` for each
   `ACTION_VIEW`; the diagnostics adapter sends `ACTION_SEND` of `text/plain` with
@@ -92,15 +98,26 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"\bandroidx\s*\.\s*browser\b|\bCustomTabs\w*\b|\bTrustedWebActivity\w*\b|\blaunchUrl\b")),
     ("broadcast", re.compile(
         r"\b(?:un)?registerReceiver\b|"
-        r"\bsend(?:Ordered|Sticky)?Broadcast(?:AsUser|WithMultiplePermissions|Sync)?\b|"
+        r"\bsend(?:Sticky)?(?:Ordered)?Broadcast(?:AsUser|WithMultiplePermissions|Sync)?\b|"
         r"\bBroadcastReceiver\b|\bLocalBroadcastManager\b")),
     ("pending-intent", re.compile(r"\bPendingIntent(?:Compat)?\b")),
     ("intent-from-text", re.compile(
         r"\bIntent\s*\.\s*(?:parseUri|getIntent(?:Old)?)\b|\bIntent\s*::\s*parseUri\b|"
         r"\bURI_(?:INTENT|ANDROID_APP)_SCHEME\b")),
     ("uri-from-text", re.compile(
-        r"\bUri\s*(?:\.\s*(?:parse|fromParts|Builder)|::\s*(?:parse|fromParts))\b|"
-        r"(?:\.|::)\s*toUri\b|\bbuildUpon\b")),
+        r"\bUri\s*(?:\.|::)\s*(?:parse|fromParts|fromFile|withAppendedPath|Builder)\b|"
+        r"(?:\.|::)\s*toUri\b|\bbuildUpon\b|\bFileProvider\b|\bContentUris\b|\bDocumentsContract\b")),
+    # The name-based rules read `Uri`, `Intent` and `Context` by name, so a renamed import
+    # or a type alias of a platform class would hide a call from them.
+    ("import-alias", re.compile(
+        r"^\s*import\s+(?:android|androidx|java\s*\.\s*net)\s*\.[\w.\s]*\bas\s+\w+|"
+        r"\btypealias\s+\w+(?:\s*<[^>]*>)?\s*=\s*(?:(?:android|androidx)\s*\.|"
+        r"(?:Uri|Intent|Context|Activity|ComponentName|PendingIntent|WebView)\b)")),
+    # An Intent that is not built with `Intent(...)`: a package's launch Intent, a copy, a
+    # constructor reference or a factory.
+    ("intent-construct", re.compile(
+        r"\bget(?:Launch|LeanbackLaunch)IntentForPackage\b|\bcloneFilter\b|::\s*Intent\b|"
+        r"\bIntent\s*\.\s*make\w+\b")),
 )
 
 LAUNCH = re.compile(
@@ -118,22 +135,47 @@ PAYLOAD = re.compile(
     r"(?:\.\s*|(?<![\w.])(?<!val )(?<!var ))"
     r"(?:`package`|component|selector|clipData|flags|data|type|identifier|action)\s*=(?!=)|"
     r"\bComponentName\b|\bmake(?:MainActivity|MainSelectorActivity|RestartActivityTask)\b|"
-    r"\bFLAG_GRANT_\w+|\bgrantUriPermission\b|\bClipData\b|\bEXTRA_(?!TEXT\b)\w+|"
+    r"\baddCategory\s*\((?!\s*Intent\s*\.\s*CATEGORY_BROWSABLE\s*\))|\b(?:get|remove)?[cC]ategories\b|"
+    r"\bremoveCategory\b|\bFLAG_GRANT_\w+|\bgrantUriPermission\b|\bClipData\b|\bEXTRA_(?!TEXT\b)\w+|"
     r"\bACTION_(?:SEND(?:TO|_MULTIPLE)?|EDIT|INSERT|DIAL|CALL|WEB_SEARCH)\b")
 # Every Intent an adapter builds starts from its one reviewed action, never a string or a
 # component: `Intent(Intent.ACTION_VIEW, ...)` in a browser adapter, `Intent(Intent.ACTION_SEND)`
 # in the diagnostics adapter.
 CONSTRUCTOR = re.compile(r"\bIntent\s*\(")
+# Outside the adapters no Intent is built at all (PreviewActivity only reads its own).
+OUTSIDE = (("component-launch", LAUNCH), ("intent-construct", CONSTRUCTOR))
+
+# The one launch an adapter makes: its constructor's default `launch`, which tests replace.
+# Every call of it passes the adapter's own Intent (`intent` in a browser adapter, the
+# chooser over `send` in the diagnostics adapter), and nothing in an adapter takes an
+# Intent from outside, so an adapter cannot become a pass-through launcher.
+REVIEWED_LAUNCH = re.compile(
+    r"\bprivate\s+val\s+launch\s*:\s*\(\s*Intent\s*\)\s*->\s*Unit\s*=\s*"
+    r"\{\s*activity\s*\.\s*startActivity\s*\(\s*it\s*\)\s*\}")
+REVIEWED_CHOOSER = re.compile(r"\blaunch\s*\(\s*Intent\s*\.\s*createChooser\s*\(\s*send\s*,")
+LAUNCH_CALL = re.compile(r"\blaunch\s*\(")
+LAUNCH_ARGUMENT = {"browser": re.compile(r"\s*intent\s*\)"),
+                   "share": re.compile(r"\s*Intent\s*\.\s*createChooser\s*\(\s*send\s*,")}
+PASS_THROUGH = re.compile(
+    r":\s*Intent\b|\(\s*Intent\s*\??\s*\)|\bIntent\s*\??\s*\)\s*->|<\s*Intent\b|->\s*Intent\b|"
+    r"\.\s*intent\b|\bgetIntent\s*\(|\bonNewIntent\b")
 
 # The admitted link, as both browser adapters write it.
 ADMITTED_URI = re.compile(
     r"\bUri\s*\.\s*parse\s*\(\s*[A-Za-z_]\w*\s*\.\s*link\s*\.\s*uri\s*\.\s*toString\s*\(\s*\)\s*\)")
+# The browser Intent's data is that link itself, written in place, never a variable or
+# another Uri: `Intent(Intent.ACTION_VIEW, <admitted>[.normalizeScheme()])`.
+VIEW_INTENT = re.compile(
+    r"\s*Intent\s*\.\s*ACTION_VIEW\s*,\s*" + ADMITTED_URI.pattern +
+    r"(?:\s*\.\s*normalizeScheme\s*\(\s*\))?\s*\)")
 # The diagnostics adapter's reviewed payload: one plain-text type and the report text.
 SHARE_PAYLOAD = re.compile(
     r"(?<![\w.])(?<!val )(?<!var )type\s*=(?!=)|\bputExtra\s*\(\s*Intent\s*\.\s*EXTRA_TEXT\s*,|"
     r"\bACTION_SEND\b")
 VIEW = re.compile(r"\bIntent\s*\.\s*ACTION_VIEW\b")
 BROWSABLE = re.compile(r"\bIntent\s*\.\s*CATEGORY_BROWSABLE\b")
+# A share Intent carries no category at all.
+CATEGORY = re.compile(r"\baddCategory\b")
 
 
 def blank(text: str, pattern: re.Pattern[str]) -> str:
@@ -182,11 +224,21 @@ def adapter_contract(relative: str, code: str, raw: str) -> list[int]:
     return problems
 
 
-def stray_constructors(code: str, action: str) -> list[int]:
-    """Lines of `Intent(...)` calls in an adapter that do not start from its reviewed action."""
-    expected = re.compile(rf"\s*Intent\s*\.\s*{action}\b")
-    return [line_of(code, m.start()) for m in CONSTRUCTOR.finditer(code)
-            if not expected.match(code, m.end())]
+def unmatched(code: str, call: re.Pattern[str], expected: re.Pattern[str]) -> list[int]:
+    """Lines of each `call` in an adapter that is not followed by its reviewed arguments."""
+    return [line_of(code, m.start()) for m in call.finditer(code) if not expected.match(code, m.end())]
+
+
+def adapter_findings(code: str, kind: str) -> list[tuple[int, str]]:
+    """Launch, pass-through and Intent-shape findings shared by every adapter."""
+    reviewed = blank(code, REVIEWED_LAUNCH)
+    if kind == "share":
+        reviewed = blank(reviewed, REVIEWED_CHOOSER)
+    findings = line_findings(reviewed, (("component-launch", LAUNCH), ("intent-pass-through", PASS_THROUGH)))
+    findings.extend((n, "intent-pass-through") for n in unmatched(code, LAUNCH_CALL, LAUNCH_ARGUMENT[kind]))
+    constructor = VIEW_INTENT if kind == "browser" else re.compile(r"\s*Intent\s*\.\s*ACTION_SEND\s*\)")
+    findings.extend((n, "outbound-payload") for n in unmatched(code, CONSTRUCTOR, constructor))
+    return findings
 
 
 def scan_source(relative: str, raw: str) -> list[tuple[int, str]]:
@@ -195,13 +247,14 @@ def scan_source(relative: str, raw: str) -> list[tuple[int, str]]:
     if relative in BROWSER_ADAPTERS:
         findings.extend(line_findings(blank(code, ADMITTED_URI), RULES))
         findings.extend(line_findings(code, (("outbound-payload", PAYLOAD),)))
-        findings.extend((number, "outbound-payload") for number in stray_constructors(code, "ACTION_VIEW"))
+        findings.extend(adapter_findings(code, "browser"))
     elif relative in SHARE_ADAPTERS:
         findings.extend(line_findings(code, RULES))
-        findings.extend(line_findings(blank(code, SHARE_PAYLOAD), (("outbound-payload", PAYLOAD),)))
-        findings.extend((number, "outbound-payload") for number in stray_constructors(code, "ACTION_SEND"))
+        findings.extend(line_findings(blank(code, SHARE_PAYLOAD),
+                                      (("outbound-payload", PAYLOAD), ("outbound-payload", CATEGORY))))
+        findings.extend(adapter_findings(code, "share"))
     else:
-        findings.extend(line_findings(code, RULES + (("component-launch", LAUNCH),)))
+        findings.extend(line_findings(code, RULES + OUTSIDE))
     if relative in ADAPTERS:
         findings.extend((number, "adapter-contract") for number in adapter_contract(relative, code, raw))
     # dict.fromkeys keeps order and drops repeats of one finding on one line.

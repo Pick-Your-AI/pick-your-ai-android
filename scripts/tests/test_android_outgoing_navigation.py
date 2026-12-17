@@ -52,6 +52,8 @@ CASES = {
     "broadcast": (
         "context.sendBroadcast(intent)",
         "context.sendOrderedBroadcast(intent, null)",
+        "context.sendStickyOrderedBroadcast(intent, receiver, null, 0, null, null)",
+        "context.sendStickyOrderedBroadcastAsUser(intent, user, receiver, null, 0, null, null)",
         "context.registerReceiver(receiver, filter)",
         "context.unregisterReceiver(receiver)",
         "class Listener : BroadcastReceiver() {",
@@ -76,6 +78,30 @@ CASES = {
         "val u = raw.toUri()",
         "val u = base.buildUpon().appendQueryParameter(k, v).build()",
         "val parse = Uri::parse",
+        "val u = Uri.fromFile(File(dir, name))",
+        "val u = Uri.withAppendedPath(base, name)",
+        "val from = Uri::fromFile",
+        "val u = FileProvider.getUriForFile(context, authority, file)",
+        "val u = ContentUris.withAppendedId(base, id)",
+        "val u = DocumentsContract.buildDocumentUri(authority, id)",
+    ),
+    "import-alias": (
+        "import android.net.Uri as U",
+        "import android.content.Intent as I",
+        "import androidx.core.net.toUri as link",
+        "import java.net.URI as Address",
+        "typealias U = android.net.Uri",
+        "typealias Link = Uri",
+        "typealias Starter = Context",
+    ),
+    "intent-construct": (
+        "val i = Intent(Intent.ACTION_VIEW, uri)",
+        "val i = Intent(context, Other::class.java)",
+        "Intent i = new Intent(context, Other.class);",
+        "val make = ::Intent",
+        "val i = Intent.makeMainActivity(component)",
+        "val i = packageManager.getLaunchIntentForPackage(name)",
+        "val i = incoming.cloneFilter()",
     ),
     "component-launch": (
         "activity.startActivity(intent)",
@@ -201,6 +227,9 @@ class OutgoingNavigationTest(unittest.TestCase):
             '.setAction("com.example.OTHER")',
             '.apply { action = "com.example.OTHER" }',
             ".apply { component = ComponentName(activity, cls) }",
+            '.addCategory("android.intent.category.APP_EMAIL")',
+            ".addCategory(Intent.CATEGORY_APP_MARKET)",
+            ".apply { categories?.clear() }",
         )
         for adapter in BROWSER_ADAPTERS_FOR_TEST:
             for addition in additions:
@@ -220,6 +249,45 @@ class OutgoingNavigationTest(unittest.TestCase):
             with self.subTest(adapter=DIAGNOSTICS, other=other):
                 tampered = replace_once(real(DIAGNOSTICS), "Intent(Intent.ACTION_SEND)", other)
                 self.assert_finding({DIAGNOSTICS: tampered}, DIAGNOSTICS, "outbound-payload")
+
+    def test_the_browser_intent_carries_only_the_admitted_link(self) -> None:
+        intent = "Intent(Intent.ACTION_VIEW, Uri.parse(accepted.link.uri.toString())"
+        for adapter in BROWSER_ADAPTERS_FOR_TEST:
+            for data in ("Intent(Intent.ACTION_VIEW, chosen", "Intent(Intent.ACTION_VIEW, accepted.link.uri.toAndroid()",
+                         'Intent(Intent.ACTION_VIEW, Uri.fromFile(java.io.File("/data/x"))'):
+                with self.subTest(adapter=adapter, data=data):
+                    self.assert_finding({adapter: replace_once(real(adapter), intent, data)},
+                                        adapter, "outbound-payload")
+
+    def test_an_adapter_launches_only_the_intent_it_builds(self) -> None:
+        additions = (
+            "\nfun openAny(a: Activity, i: Intent) = a.startActivity(i)\n",
+            "\nfun forward(i: Intent) = launch(i)\n",
+            "\nprivate val relay: (Intent) -> Unit = { launch(it) }\n",
+            "\nprivate val queue = mutableListOf<Intent>()\n",
+            "\nfun incoming() = launch(activity.intent)\n",
+        )
+        for adapter in ADAPTERS:
+            for addition in additions:
+                with self.subTest(adapter=adapter, addition=addition):
+                    self.assert_finding({adapter: real(adapter) + addition}, adapter, "intent-pass-through")
+            with self.subTest(adapter=adapter, change="a second launcher"):
+                self.assert_finding({adapter: real(adapter) + "\nfun go(c: Context) = activity.startActivity(null)\n"},
+                                    adapter, "component-launch")
+        for adapter in BROWSER_ADAPTERS_FOR_TEST:
+            with self.subTest(adapter=adapter, change="launch another value"):
+                self.assert_finding({adapter: replace_once(real(adapter), "launch(intent)", "launch(chosen)")},
+                                    adapter, "intent-pass-through")
+        with self.subTest(adapter=DIAGNOSTICS, change="send without the chooser"):
+            self.assert_finding({DIAGNOSTICS: replace_once(
+                real(DIAGNOSTICS), "launch(Intent.createChooser(send, activity.getString(R.string.diagnostics_chooser)))",
+                "launch(send)")}, DIAGNOSTICS, "intent-pass-through")
+
+    def test_an_adapter_may_not_rename_a_platform_class(self) -> None:
+        self.assert_finding({HELP: replace_once(real(HELP), "import android.net.Uri\n", "import android.net.Uri as U\n")},
+                            HELP, "import-alias")
+        self.assert_finding({DIAGNOSTICS: real(DIAGNOSTICS) + "\ntypealias Send = android.content.Intent\n"},
+                            DIAGNOSTICS, "import-alias")
 
     def test_browser_adapters_keep_policy_and_browsable_category(self) -> None:
         for adapter in BROWSER_ADAPTERS_FOR_TEST:
@@ -259,6 +327,8 @@ class OutgoingNavigationTest(unittest.TestCase):
                 replace_once(text, 'type = "text/plain"',
                              'type = "text/plain"\n                setPackage("com.example.mail")'),
                 replace_once(text, "Intent(Intent.ACTION_SEND)", "Intent(Intent.ACTION_SENDTO)"),
+                replace_once(text, 'type = "text/plain"',
+                             'type = "text/plain"\n                addCategory(Intent.CATEGORY_BROWSABLE)'),
             ),
         }
         for rule, variants in cases.items():

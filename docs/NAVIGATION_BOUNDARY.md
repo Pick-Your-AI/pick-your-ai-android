@@ -170,12 +170,15 @@ CI step.
 | --- | --- |
 | `webview` | Any `android.webkit` or `androidx.webkit` type, a JavaScript bridge, `evaluateJavascript`, `loadUrl` or enabling JavaScript |
 | `custom-tab` | Custom Tabs, Trusted Web Activities and `launchUrl` |
-| `broadcast` | Sending or registering for a broadcast, a `BroadcastReceiver`, `LocalBroadcastManager` |
+| `broadcast` | Sending (ordered, sticky and sticky-ordered too) or registering for a broadcast, a `BroadcastReceiver`, `LocalBroadcastManager` |
 | `pending-intent` | `PendingIntent` and `PendingIntentCompat` |
 | `intent-from-text` | `Intent.parseUri`, `Intent.getIntent` and the intent URI schemes |
-| `uri-from-text` | `Uri.parse`, `Uri.fromParts`, `Uri.Builder`, `toUri` and `buildUpon`, except `Uri.parse(<candidate>.link.uri.toString())` in a browser adapter |
-| `component-launch` | Starting an activity or service, `navigateUpTo`, `startNextMatchingActivity`, binding a service, an activity-result launcher, `ShareCompat` or a chooser, outside the three adapters |
-| `outbound-payload` | In an adapter, anything beyond its reviewed Intent: extras of any kind (`put*Extra*`, `replaceExtras`, `fillIn`), package, component, `ComponentName`, class name, selector, ClipData, flags, data, action, URI grants or another send action, and any `Intent(...)` that does not start from the adapter's one reviewed action |
+| `uri-from-text` | `Uri.parse`, `Uri.fromParts`, `Uri.fromFile`, `Uri.withAppendedPath`, `Uri.Builder`, `toUri`, `buildUpon`, `FileProvider`, `ContentUris` and `DocumentsContract`, except `Uri.parse(<candidate>.link.uri.toString())` in a browser adapter |
+| `import-alias` | An `import android…`, `androidx…` or `java.net… as <alias>`, or a `typealias` of an Android type, `Uri`, `Intent`, `Context`, `Activity`, `ComponentName`, `PendingIntent` or `WebView`, so a renamed class cannot slip past the name-based rules |
+| `intent-construct` | Building an Intent outside the three adapters (`Intent(...)`, `new Intent(...)`), and anywhere `::Intent`, `Intent.make*`, `cloneFilter` or a package's launch Intent |
+| `component-launch` | Starting an activity or service, `navigateUpTo`, `startNextMatchingActivity`, binding a service, an activity-result launcher, `ShareCompat` or a chooser; inside an adapter, anything but its reviewed `launch` default (`{ activity.startActivity(it) }`) and, in `LocalDiagnostics`, `launch(Intent.createChooser(send, …))` |
+| `intent-pass-through` | In an adapter, anything that takes an Intent from outside: an `Intent` parameter, property or return type, an `(Intent) -> …` function type other than the reviewed `launch`, `List<Intent>`, the Activity's own `intent`, or a `launch(...)` of anything but the adapter's own `intent` (browser) or the chooser over `send` (diagnostics) |
+| `outbound-payload` | In an adapter, anything beyond its reviewed Intent: extras of any kind (`put*Extra*`, `replaceExtras`, `fillIn`), package, component, `ComponentName`, class name, selector, ClipData, flags, data, action, a category other than `CATEGORY_BROWSABLE` (none at all in `LocalDiagnostics`), URI grants or another send action; any `Intent(...)` in a browser adapter other than `Intent(Intent.ACTION_VIEW, Uri.parse(<candidate>.link.uri.toString())[.normalizeScheme()])`, written in place, and any in `LocalDiagnostics` other than `Intent(Intent.ACTION_SEND)` |
 | `adapter-contract` | `LocalHelp` or `CatalogSourceNavigation` without `ExternalLinkPolicy`, `LinkDecision.Candidate` and a `CATEGORY_BROWSABLE` for each `ACTION_VIEW`; `LocalDiagnostics` without `ACTION_SEND`, `EXTRA_TEXT` and exactly one `type = "text/plain"` in code (a comment quoting it does not count), or with any `ACTION_VIEW` |
 | `missing-adapter` | A listed adapter file that no longer exists, so the list cannot outlive the code it allows |
 
