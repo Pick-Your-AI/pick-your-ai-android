@@ -81,10 +81,11 @@ class ScenarioDevice:
         return {"terminated_pid": str(100 + self.restarts),
                 "relaunch_pid": str(200 + self.restarts), "method": "am force-stop"}
 
-    def request_cloud_backup(self):
+    def request_cloud_backup(self, observed):
         self.actions.append(("cloud_backup", self.saved))
         result = "Success" if self.fault == "backup_allowed" else smoke.BACKUP_NOT_ALLOWED
-        return backup_observation(result)
+        observed.update(backup_observation(result))
+        return observed
 
 
 def backup_observation(result):

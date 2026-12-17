@@ -141,7 +141,7 @@ class RequestCloudBackupTest(unittest.TestCase):
 
     def test_backup_is_requested_for_the_preview_only_and_the_disabled_state_is_put_back(self):
         device, calls, state = self.device(enabled_before=False)
-        observed = device.request_cloud_backup()
+        observed = device.request_cloud_backup({})
         device.verify_identity.assert_called_once()
         self.assertEqual([], smoke.cloud_backup_refusal_problems(observed))
         commands = [args for args, _, _ in calls]
@@ -158,17 +158,17 @@ class RequestCloudBackupTest(unittest.TestCase):
     def test_only_flag_lines_are_kept_so_a_long_dump_cannot_lose_them(self):
         long_dump = DUMPSYS + "    Dexopt state:\n" + "      path: /data/app/base.apk\n" * 5000
         device, _, _ = self.device(enabled_before=False, dumpsys=long_dump)
-        observed = device.request_cloud_backup()
+        observed = device.request_cloud_backup({})
         self.assertEqual("flags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]", observed["package_flags"])
         self.assertEqual([], smoke.cloud_backup_refusal_problems(observed))
         device, _, _ = self.device(enabled_before=False,
                                    dumpsys=long_dump.replace("HAS_CODE", "HAS_CODE ALLOW_BACKUP"))
         self.assertEqual(["installed package allows backup"],
-                         smoke.cloud_backup_refusal_problems(device.request_cloud_backup()))
+                         smoke.cloud_backup_refusal_problems(device.request_cloud_backup({})))
 
     def test_an_already_enabled_backup_manager_is_left_enabled(self):
         device, calls, state = self.device(enabled_before=True)
-        observed = device.request_cloud_backup()
+        observed = device.request_cloud_backup({})
         self.assertNotIn(("bmgr", "enable", "false"), [args for args, _, _ in calls])
         self.assertNotIn("enable_restored", observed)
         self.assertTrue(state["enabled"])
@@ -183,10 +183,34 @@ class RequestCloudBackupTest(unittest.TestCase):
             return original(*args, **kwargs)
 
         device.adb = failing
+        observed = {}
         with self.assertRaises(subprocess.TimeoutExpired):
-            device.request_cloud_backup()
+            device.request_cloud_backup(observed)
         self.assertFalse(state["enabled"])
         self.assertEqual(("bmgr", "enable", "false"), calls[-1][0])
+        # What was seen before the timeout stays on the caller's row.
+        self.assertEqual("null", observed["transport_parameters"])
+        self.assertEqual("Backup Manager currently disabled", observed["enabled_before"])
+        self.assertTrue(observed["backupnow"]["timed_out"])
+        self.assertEqual("Backup Manager now disabled", observed["enable_restored"])
+
+    def test_an_earlier_failing_command_still_leaves_its_predecessors_on_the_row(self):
+        device, _, state = self.device(enabled_before=False)
+        original = device.adb
+
+        def failing(*args, **kwargs):
+            if args[1:] == ("bmgr", "list", "transports"):
+                raise smoke.SmokeFailure("adb failed (1)")
+            return original(*args, **kwargs)
+
+        device.adb = failing
+        observed = {}
+        with self.assertRaises(smoke.SmokeFailure):
+            device.request_cloud_backup(observed)
+        self.assertEqual("1", observed["user_setup_complete"])
+        self.assertEqual(smoke.BACKUP_ENABLED, observed["enabled"])
+        self.assertNotIn("backupnow", observed)
+        self.assertFalse(state["enabled"])
 
     def test_the_case_sits_between_the_acknowledged_save_and_later_edits(self):
         ids = list(smoke.CASE_IDS)

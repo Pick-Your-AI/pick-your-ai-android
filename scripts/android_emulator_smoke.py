@@ -905,15 +905,17 @@ class Device:
                 "Relaunch did not establish a new preview process")
         return {"terminated_pid": old_pid, "relaunch_pid": new_pid, "method": "am force-stop"}
 
-    def request_cloud_backup(self) -> dict:
+    def request_cloud_backup(self, observed: dict) -> dict:
         """Ask the owned guest's local transport, in cloud mode, to back up the running preview now.
 
-        The backup manager's enabled state is put back afterwards. The returned
-        observation is judged by `cloud_backup_refusal_problems`.
+        Observations go into the caller's `observed` as they are made, so a failed or
+        timed-out command still leaves what came before it on the case row. The backup
+        manager's enabled state is put back afterwards. The observation is judged by
+        `cloud_backup_refusal_problems`.
         """
+        observed.update(package=PACKAGE, transport=LOCAL_TRANSPORT,
+                        command_timeout_seconds=BACKUP_COMMAND_TIMEOUT_SECONDS)
         self.verify_identity()
-        observed = {"package": PACKAGE, "transport": LOCAL_TRANSPORT,
-                    "command_timeout_seconds": BACKUP_COMMAND_TIMEOUT_SECONDS}
         dumpsys = self.shell("dumpsys", "package", PACKAGE)
         # Keep only the flag lines: the full dump is long, and a tail cut could drop them.
         observed["package_flags"] = "\n".join(" ".join(["flags=[", *tokens, "]"])
@@ -927,8 +929,13 @@ class Device:
             observed["enabled"] = self.shell("bmgr", "enabled")
             observed["select_transport"] = self.shell("bmgr", "transport", LOCAL_TRANSPORT)
             observed["transports"] = self.shell("bmgr", "list", "transports")
-            result = self.adb("shell", "bmgr", "backupnow", PACKAGE,
-                              timeout=BACKUP_COMMAND_TIMEOUT_SECONDS, check=False)
+            try:
+                result = self.adb("shell", "bmgr", "backupnow", PACKAGE,
+                                  timeout=BACKUP_COMMAND_TIMEOUT_SECONDS, check=False)
+            except subprocess.TimeoutExpired as error:
+                observed["backupnow"] = {"timed_out": True, "stdout": bounded_text(error.stdout),
+                                         "stderr": bounded_text(error.stderr)}
+                raise
             observed["backupnow"] = {"exit_code": result.returncode, "stdout": bounded_text(result.stdout),
                                      "stderr": bounded_text(result.stderr)}
         finally:
@@ -2613,7 +2620,8 @@ def exercise(device: Device, output: Path, receipt: dict):
         with case(receipt, CASE_IDS[2]) as row:
             # The acknowledged draft is on disk and its process is running, so a cloud
             # backup would have private draft content to copy off the device.
-            row["cloud_backup"] = observed = device.request_cloud_backup()
+            row["cloud_backup"] = observed = {}
+            device.request_cloud_backup(observed)
             problems = cloud_backup_refusal_problems(observed)
             require(not problems, "Cloud backup of the saved draft was not refused: " + "; ".join(problems))
             ui.text("Saved locally.")
