@@ -5,7 +5,7 @@ Draft titles, workload context, catalog searches and every typed setting are pri
 workload content. Today each editable field in the preview asks the keyboard for no
 personalized learning, and the typed settings editors also turn autofill off, so a
 keyboard app does not learn the text and an autofill service is not handed it. Nothing
-in the app copies text to the clipboard, where every other app could read it. One new
+in the app's own code writes to the clipboard, where other apps could read it. One new
 field built without those flags, one `imeOptions` assignment that drops the flag, one
 autofill hint or one clipboard write would quietly undo that, and every happy-path test
 would still pass.
@@ -30,9 +30,11 @@ This guard checks the source before anything is built:
 - The clipboard is rejected: `ClipboardManager`, `CLIPBOARD_SERVICE`, `ClipData`,
   `ClipDescription`, `primaryClip` and `setPrimaryClip`, and Compose's
   `LocalClipboard`/`LocalClipboardManager`.
-- Compose text fields (`TextField`, `OutlinedTextField`, `BasicTextField`,
-  `SecureTextField`, `BasicSecureTextField`) are rejected as unreviewed text input. The
-  preview is built from Android Views; a Compose field needs its own reviewed rule.
+- Compose text fields (`TextField`, `OutlinedTextField`, `BasicTextField` and the
+  `SecureTextField` variants, qualified or not) are rejected as unreviewed text input.
+  The preview is built from Android Views; a Compose field needs its own reviewed rule.
+- An import alias (`import android.widget.EditText as Box`) or a `typealias` for an
+  editable text view is rejected, since a renamed editor would hide its constructions.
 - XML in every non-test source set of every module is parsed. An editable text element
   must set `android:importantForAutofill` to `no` or `noExcludeDescendants` and
   `android:imeOptions` with `flagNoPersonalizedLearning`. Any element that sets
@@ -45,9 +47,12 @@ file, line and rule, never source text. An empty tree, a missing configured root
 unscanned source set with code, or an unreadable file fails closed. Test source sets
 (`test*`, `androidTest*`) are not shipped and are skipped.
 
-This is a source check only. The IME flag is a request that a keyboard may ignore, and
-the guard does not inspect third-party libraries, reflection, a release build or a
-device.
+This is a source check only. The IME flag is a request that a keyboard may ignore. The
+clipboard rule proves only that app code never writes there: the framework's text
+selection actions (Copy, Cut, Share and process-text apps) stay available on every
+editor, so a user can still copy typed text themselves, and on the supported API 26-28
+range other apps can read the clipboard. The guard does not inspect third-party
+libraries, reflection, a release build or a device.
 """
 
 from __future__ import annotations
@@ -104,7 +109,11 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"\bIMPORTANT_FOR_AUTOFILL_(?:YES|AUTO)\b|\bautofillHints\b|\bsetAutofillHints\b|"
         r"\bAUTOFILL_HINT_\w+|\bAutofillManager\b|\bAutofillValue\b")),
     ("compose-text-field", re.compile(
-        r"(?<![\w.])(?:Basic|Outlined)?TextField\s*\(|(?<![\w.])(?:Basic)?SecureTextField\s*\(")),
+        r"(?<![\w.])(?:[A-Za-z_]\w*\s*\.\s*)*(?:Basic|Outlined)?(?:Secure)?TextField\s*\(")),
+    # A renamed editor would hide its constructions from the editor rules below.
+    ("editor-alias", re.compile(
+        r"\bimport\s+(?:[A-Za-z_]\w*\s*\.\s*)*(?:" + "|".join(EDITOR_NAMES) + r")\s+as\b|"
+        r"\btypealias\s+\w+(?:\s*<[^>]*>)?\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*)*(?:" + "|".join(EDITOR_NAMES) + r")\b")),
 )
 
 XML_EDITOR_TAGS = frozenset(EDITOR_NAMES)

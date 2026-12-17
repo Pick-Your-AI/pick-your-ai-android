@@ -270,14 +270,14 @@ built from strings, a release build or a device, and it runs no backup or restor
 installed backup/restore evidence, Keystore and session-secret protection, account-switch
 isolation and receiving review stay open.
 
-## Typed text stays out of autofill, keyboard learning and the clipboard
+## Typed text stays out of autofill and keyboard learning, and app code never writes the clipboard
 
 Draft titles, workload context, catalog searches, workload answers and every typed
 setting are private workload content. Each editable field asks the keyboard for no
 personalized learning (`IME_FLAG_NO_PERSONALIZED_LEARNING`) and opts out of autofill
 (`View.IMPORTANT_FOR_AUTOFILL_NO`, or `NO_EXCLUDE_DESCENDANTS` on a container), so a
 keyboard app is not asked to learn the text and an autofill service is not handed it.
-Nothing in the app writes to the clipboard, where any other app could read it.
+No app code writes to the clipboard, where other apps could read it.
 `scripts/check_text_input_privacy.py` (part of #89) keeps that true in the source.
 
 | Rule | Rejected in `core/src/main` and `preview/src/main` |
@@ -289,7 +289,8 @@ Nothing in the app writes to the clipboard, where any other app could read it.
 | `autofill-assignment` | Any `importantForAutofill =` or `setImportantForAutofill(...)` that does not name one of the two opt-out values |
 | `autofill-opt-in` | `IMPORTANT_FOR_AUTOFILL_YES` or `_AUTO`, autofill hints, `AutofillManager` and `AutofillValue` |
 | `clipboard` | `ClipboardManager`, `CLIPBOARD_SERVICE`, `ClipData`, `ClipDescription`, `primaryClip`/`setPrimaryClip` and Compose's `LocalClipboard` |
-| `compose-text-field` | Compose `TextField`, `OutlinedTextField`, `BasicTextField` and the secure variants, which need their own reviewed rule |
+| `compose-text-field` | Compose `TextField`, `OutlinedTextField`, `BasicTextField` and the `SecureTextField` variants, qualified or not, which need their own reviewed rule |
+| `editor-alias` | An import alias or `typealias` for an editable text view, which would hide its constructions from the editor rules |
 
 XML in every non-test source set of every module is parsed too: an editable text element
 must set `android:importantForAutofill` to `no` or `noExcludeDescendants`
@@ -302,6 +303,9 @@ handling work as for the certificate guard, whose XML and source helpers it reus
 repository in the existing `test_android*.py` CI step, and `PreviewActivityTest` checks
 that every editor on the launch screen reports both opt-outs at runtime.
 
-This is a source check. The keyboard flag is a request that an input method may ignore,
-and the guard does not inspect third-party libraries, reflection, OS accessibility
-services, a release build or a device.
+This is a source check. The keyboard flag is a request that an input method may ignore.
+The clipboard rule covers app code only: the framework's text selection actions (Copy,
+Cut, Share and process-text apps) stay on every editor, so a user can still copy typed
+text themselves, and on the supported API 26-28 range other apps can read the clipboard.
+Removing those actions would need its own decision and rule. The guard does not inspect
+third-party libraries, reflection, OS accessibility services, a release build or a device.

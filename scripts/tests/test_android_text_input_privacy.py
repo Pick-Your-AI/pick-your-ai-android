@@ -144,6 +144,13 @@ class PatternRulesTest(unittest.TestCase):
             "OutlinedTextField(value, onChange)": "compose-text-field",
             "BasicTextField(state)": "compose-text-field",
             "SecureTextField(state)": "compose-text-field",
+            "OutlinedSecureTextField(state)": "compose-text-field",
+            "androidx.compose.material.TextField(value, onChange)": "compose-text-field",
+            "androidx.compose.material3.OutlinedSecureTextField(state)": "compose-text-field",
+            "import android.widget.EditText as Box": "editor-alias",
+            "import com.google.android.material.textfield.TextInputEditText as Field": "editor-alias",
+            "typealias Box = android.widget.EditText": "editor-alias",
+            "typealias Box = SearchView": "editor-alias",
         }
         for source, rule in cases.items():
             with self.subTest(source=source):
@@ -156,6 +163,9 @@ class PatternRulesTest(unittest.TestCase):
             'val s = "copy to the clipboard with ClipData"',
             'val raw = """IMPORTANT_FOR_AUTOFILL_YES"""',
             "val f = PreviewTextField(context)",
+            "import android.widget.EditText",
+            "import android.widget.TextView as Label",
+            "typealias Editors = MutableList<EditText>",
         ]
         for source in cases:
             with self.subTest(source=source):
