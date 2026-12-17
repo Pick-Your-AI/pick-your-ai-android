@@ -209,7 +209,8 @@ to it). The app ships no network security config today; system anchors, bundled
 `@raw` anchors and pin sets stay allowed for a future one.
 
 Comments and string literals are ignored, but code inside a `${...}` template is checked.
-Findings name only the file, line and rule. An empty tree, a missing `core/src/main` or
+Findings name only the file, line and rule; an XML finding names the line of the
+element or attribute that broke the rule, not the first one with the same name. An empty tree, a missing `core/src/main` or
 `preview/src/main`, another source set with code, or an unreadable or malformed file fails
 closed. Test source sets are skipped. `scripts/tests/test_android_certificate_validation.py`
 proves each rule against fixture trees, against a copy of the real client with one added
@@ -220,3 +221,51 @@ platform trust store, a release build or a device, and it runs no TLS handshake;
 `PolicyHttpsClientTest` covers the untrusted-certificate, wrong-name, cleartext and
 redirect-downgrade failures. #89's release-build inspection, installed backup/restore,
 Keystore/session isolation and receiving review stay open.
+
+## App data stays in private storage
+
+The preview keeps drafts, retained catalog snapshots and the active draft under its own
+`filesDir` and `noBackupFilesDir`, and backup is off with every domain excluded. The
+APK inspection above proves that for the packaged preview only. `scripts/check_private_storage.py`
+(part of #89) checks the source before anything is built, in every module and build type.
+
+| Rule | Rejected in `core/src/main` and `preview/src/main` |
+| --- | --- |
+| `world-accessible-mode` | `MODE_WORLD_READABLE`, `MODE_WORLD_WRITEABLE` and `MODE_MULTI_PROCESS` |
+| `shared-storage` | External files, cache, media and OBB directories, `Environment` external and public directories, `MediaStore` and the public `DIRECTORY_*` names |
+| `file-permission-change` | `setReadable`, `setWritable`, `setExecutable`, POSIX permission sets, `chmod` and `fchmod`; private files keep the platform's owner-only mode |
+| `file-uri-share` | `FileProvider`, `getUriForFile` and `Uri.fromFile`, which hand an app file to another app |
+
+`filesDir`, `noBackupFilesDir`, `cacheDir`, `MODE_PRIVATE` and the Storage Access
+Framework (`ACTION_CREATE_DOCUMENT`, `ACTION_OPEN_DOCUMENT`, where the user picks the
+destination and no storage permission is needed) stay allowed. XML in every non-test
+source set of every module is parsed too: a manifest fails when it requests or preserves
+legacy external storage (`manifest-legacy-storage`), declares a `sharedUserId`
+(`manifest-shared-user-id`), asks for a storage or media permission
+(`manifest-storage-permission`; one stripped with `tools:node="remove"` is allowed) or
+sets `android:allowBackup` to anything but literal `false` (`manifest-backup`). The
+platform default is `true`, so a `<module>/src/main` manifest with an `<application>`
+must also set it to `false` itself, and must set `android:dataExtractionRules`
+(`manifest-data-extraction-rules`), since `allowBackup="false"` does not stop
+device-to-device transfer for apps that target Android 12 or later; build-type overlays
+inherit both. A FileProvider
+`<paths>` file fails when it shares external, media or root paths
+(`shared-file-provider-path`); a `<data-extraction-rules>` or `<full-backup-content>` file
+fails on any `<include>` (`backup-include`), and when it, or one of its cloud-backup,
+device-transfer or cross-platform-transfer modes, excludes nothing
+(`backup-without-exclude`), since such a mode backs up everything it can reach. A
+`<data-extraction-rules>` file that leaves out its cloud-backup or device-transfer
+section fails the same way, because the platform fully enables a missing mode for all
+content but `no-backup` and `cache`. A missing cross-platform-transfer section is
+allowed, since the platform does not document its default.
+
+Comments, string literals, test source sets and failure handling work as for the
+certificate guard, which this guard reuses for shipped XML and line numbers.
+`scripts/tests/test_android_private_storage.py` proves each rule against fixture trees,
+against a copy of the real `PreviewActivity` with one added shared-storage line, and
+against the real repository, in the existing `test_android*.py` CI step.
+
+This is a source check. It does not inspect third-party libraries, reflection, paths
+built from strings, a release build or a device, and it runs no backup or restore. #89's
+installed backup/restore evidence, Keystore and session-secret protection, account-switch
+isolation and receiving review stay open.
