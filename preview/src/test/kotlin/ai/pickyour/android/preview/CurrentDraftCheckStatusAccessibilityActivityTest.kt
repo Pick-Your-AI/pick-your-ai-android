@@ -100,7 +100,7 @@ class CurrentDraftCheckStatusAccessibilityActivityTest {
         val text = status().text.toString()
         for (outcome in listOf("pass", "fail", "unknown", "skipped")) {
             val count = findings.count { it.outcome == outcome }
-            assertTrue("The status must state the $outcome count in words: $text", text.contains("$count $outcome"))
+            assertTrue("The status must state the $outcome count in words: $text", Regex("\\b$count $outcome\\b").containsMatchIn(text))
         }
         assertTrue(text.contains(current.request.binding.sourceRevision.toString()))
 
