@@ -92,6 +92,29 @@ action and retire pending work on cancellation/lifecycle changes. A virtual dela
 is not observed performance. These definitions do not prove screen cancellation,
 stale-result rejection, main-thread behavior or any installed outcome.
 
+### Replay through the existing coordinator
+
+[SyntheticDeliveryReplayTest](../preview/src/test/kotlin/ai/pickyour/android/preview/SyntheticDeliveryReplayTest.kt)
+plays every script against every packaged sample through the real
+`AnalysisCoordinator`, using a test-only player on a virtual clock. The player
+performs no waiting, scheduling, IO or automatic retry, and it is not a #58
+adapter, worker or screen. Each attempt's identity is built only from the
+`synthetic` classification, the sample descriptor and the pinned input hashes.
+
+| Case | Observed through the coordinator |
+| --- | --- |
+| All 20 script/sample pairs | The visible result is the selected sample, with `synthetic`, fixture set, schema version and descriptor retained, and is owned by the last started attempt. |
+| Delayed | Pending after start and after the first virtual advance; success is accepted at virtual 750 ms. The other scripts never advance the clock. |
+| Failure then explicit retry | Simulated unavailability is the typed `SERVICE_UNAVAILABLE` failure. Play stops at the explicit retry marker with no new attempt; the retry gets a fresh, higher ticket, and the failed ticket can no longer complete or replace the retried result, including while a newer attempt with the same identity is pending. |
+| Newer first | For all five samples the selected success is accepted and the older success is rejected. With a newer attempt of the same identity pending, the older ticket still cannot complete, so the ticket check, not only the settled state, refuses it. |
+| Cancellation | Cancelling the selected attempt during the 750 ms virtual delay rejects its late delivery, the cancelled state stays visible, and the cancelled ticket cannot complete a newer pending attempt with the same identity. |
+| Every recorded state | Across all scripts, plus a cancelled delayed run, for every sample: pending, succeeded, failed and cancelled states are each observed, and each state's ticket is the attempt the script expects, with that sample's synthetic identity. |
+
+The unsigned-preview job requires these six named cases to execute and pass.
+They show what the existing coordinator accepts and rejects for these scripts.
+They are not screen transitions, Activity or process lifecycle, main-thread,
+accessibility or installed-device results, and they do not wire a scenario screen.
+
 ## Reproduction and checks
 
 Use the repository's Python 3.12 environment with all dependencies in
@@ -151,7 +174,8 @@ actual scenario-screen validation is claimed by this source note.
 ## Remaining issue scope
 
 #77 remains incomplete. The #58-owned adapter/scheduler/Activity integration,
-visible labels, actual success/failure/retry/cancel/newer-first screen transitions,
+visible labels, actual success/failure/retry/cancel/newer-first screen transitions
+(the coordinator-level replay above is not a screen result),
 no-current-draft mutation/disclosure and lifecycle/accessibility cases still need
 that accepted seam and observed tests. All native prerequisites and reviewers
 remain. This data component does not close #58 or another consumer issue.

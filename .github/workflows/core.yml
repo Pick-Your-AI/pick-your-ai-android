@@ -1842,6 +1842,29 @@ jobs:
               raise SystemExit("Synthetic scenario reader case did not execute and pass")
           print(f"All {len(expected)} synthetic scenario reader cases executed and passed; no scenario UI or installed-device inference.")
           PYSCENARIOS
+      - name: Require synthetic delivery replay regressions to execute
+        run: |
+          python - <<'PYREPLAY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          class_name = "ai.pickyour.android.preview.SyntheticDeliveryReplayTest"
+          report = pathlib.Path("preview/build/test-results/testDebugUnitTest") / f"TEST-{class_name}.xml"
+          suite = ET.parse(report).getroot()
+          expected = {
+              "everyScriptAndSampleEndsOnTheSelectedSyntheticResultThroughTheRealCoordinator",
+              "delayedScriptStaysPendingUntilVirtualTimeAdvancesWithoutAnyWait",
+              "simulatedUnavailabilityStopsAtTheExplicitRetryAndTheRetryGetsAFreshTicket",
+              "newerFirstRejectsTheOlderSuccessAndKeepsTheSelectedResultVisible",
+              "cancellationDuringTheDelayRetiresTheAttemptAndRejectsItsLateDelivery",
+              "everyRecordedStateKeepsTheSyntheticFixtureIdentity",
+          }
+          cases = suite.findall("testcase")
+          if suite.get("name") != class_name or len(cases) != len(expected) or {case.get("name") for case in cases} != expected:
+              raise SystemExit("Synthetic delivery replay cases are missing, duplicated or unexpected")
+          if any(case.get("classname") != class_name or any(case.find(tag) is not None for tag in ("failure", "error", "skipped")) for case in cases):
+              raise SystemExit("Synthetic delivery replay case did not execute and pass")
+          print(f"All {len(expected)} synthetic delivery replay cases executed and passed; coordinator only, no scenario UI or installed-device inference.")
+          PYREPLAY
       - name: Require automatic form-save regressions to execute
         run: |
           python - <<'PYAUTOSAVE'
