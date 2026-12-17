@@ -85,6 +85,29 @@ EXPECTED = {'Require typed hosting platform Core regressions': {'ai.pickyour.cor
                                                                                                                                    'typedValuesRoundTripThroughStorageAndExplicitValidatedBuildProjection()',
                                                                                                                                    'untouchedAdmittedNumericNodesPreserveTheirScaleAndType()']}}
 EXACT = frozenset(['Require typed hosting platform Core regressions'])
+# Each guard's own diagnostics, so a rejection case is pinned to the check meant to reject it.
+DIAGNOSTICS = {
+    'Require typed hosting platform Core regressions': {
+        'suite': 'Wrong typed hosting platform regression report',
+        'identity': 'Missing, unexpected or repeated typed hosting platform regression',
+        'totals': 'Typed hosting platform result totals do not match passing execution',
+    },
+    'Require typed model preparation and managed storage regressions': {
+        'suite': 'Wrong typed model regression suite',
+        'identity': 'Missing or repeated typed model regression',
+        'totals': 'Typed model totals do not match passing execution',
+    },
+    'Require typed model-provider preparation and managed storage regressions': {
+        'suite': 'Wrong typed model-provider regression suite',
+        'identity': 'Missing or repeated typed model-provider regression',
+        'totals': 'Typed model-provider totals do not match passing execution',
+    },
+    'Require typed inference preparation and managed storage regressions': {
+        'suite': 'Wrong typed inference regression suite',
+        'identity': 'Missing or repeated typed inference regression',
+        'totals': 'Typed inference totals do not match passing execution',
+    },
+}
 
 
 def extract(workflow, name):
@@ -101,6 +124,8 @@ def extract(workflow, name):
 class TypedSettingsReportShapesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if DIAGNOSTICS.keys() != EXPECTED.keys():
+            raise RuntimeError('Every guard needs its own diagnostics')
         cls.workflow = yaml.safe_load(WORKFLOW.read_text())
         cls.bodies = {name: extract(cls.workflow, name) for name in EXPECTED}
 
@@ -161,7 +186,12 @@ class TypedSettingsReportShapesTest(unittest.TestCase):
                     if change == 'duplicate': report.append(copy.deepcopy(case))
                     if change == 'foreign': case.set('classname', 'synthetic.foreign')
                     if change == 'wrong-name': report.set('name', 'synthetic.foreign')
-                    self.assertNotEqual(self.run_guard(name, report).returncode, 0)
+                    if change in ('missing', 'duplicate'):
+                        report.set('tests', str(len(report.findall('testcase'))))
+                    result = self.run_guard(name, report)
+                    self.assertNotEqual(result.returncode, 0)
+                    kind = 'identity' if change in ('missing', 'duplicate') else 'suite'
+                    self.assertIn(DIAGNOSTICS[name][kind], result.stderr)
 
     def test_root_unknown_and_nested_result_shapes_reject(self):
         for name in EXPECTED:
@@ -195,7 +225,10 @@ class TypedSettingsReportShapesTest(unittest.TestCase):
                     if change == 'case-attribute': report.find('testcase').set('status', 'skipped')
                     if change == 'properties-attribute': report.find('properties').set('result', 'failed')
                     if change == 'output-attribute': ET.SubElement(report, 'system-out', result='failed')
-                    self.assertNotEqual(self.run_guard(name, report).returncode, 0)
+                    result = self.run_guard(name, report)
+                    self.assertNotEqual(result.returncode, 0)
+                    if change == 'wrong-total':
+                        self.assertIn(DIAGNOSTICS[name]['totals'], result.stderr)
 
     def test_missing_report_is_not_a_success(self):
         for name in EXPECTED:
