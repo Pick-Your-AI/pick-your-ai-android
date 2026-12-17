@@ -9,6 +9,15 @@ This guard keeps that true by rejecting every call, callable reference (`::print
 or import of a known logging sink or crash reporter in `core/src/main` and
 `preview/src/main`. Test sources are not shipped and are not checked.
 
+Crash and diagnostic side channels are rejected the same way, because each one can
+carry private state out of the process without a log call: an uncaught-exception
+handler or process exit summary (where a crash report starts), `StrictMode` penalties
+(which write stack traces to logcat or DropBox), `DropBoxManager`, heap dumps and method
+tracing (`android.os.Debug`), system trace sections (`Trace`, `TraceCompat`,
+`androidx.tracing`), `dumpsys` output (`dump` overrides, `Dumpable`), main-looper message
+logging, `Thread.dumpStack` and the common crash-reporting, performance-monitoring and
+session-replay SDKs.
+
 Comments and string literals are removed before matching, so prose that mentions a sink
 is allowed; code inside a `${...}` string template is still checked. Findings name
 only the file, line and rule; source text is never echoed. The check proves only that these sinks are absent from source. It does not inspect
@@ -33,17 +42,47 @@ LOG_METHODS = r"(?:v|d|i|w|e|wtf|println|isLoggable)"
 RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("android-log", re.compile(
         r"\bandroid\s*\.\s*util\s*\.\s*Log\b|"
-        rf"(?<![\w.])Log\s*(?:\.\s*{LOG_METHODS}\s*\(|::\s*{LOG_METHODS}\b)")),
+        rf"(?<![\w.])Log\s*(?:\.\s*{LOG_METHODS}\s*\(|::\s*{LOG_METHODS}\b)|"
+        # LogPrinter writes to logcat; message logging prints every main-looper dispatch.
+        r"\bLogPrinter\b|\bsetMessageLogging\b|\bmessageLogging\b")),
     ("stdout-print", re.compile(
         r"(?<![\w.])(?:kotlin\s*\.\s*io\s*\.\s*)?print(?:ln)?\s*\(|::\s*print(?:ln)?\b")),
     ("system-stream", re.compile(r"\bSystem\s*\.\s*(?:out|err)\b")),
-    ("print-stack-trace", re.compile(r"\.\s*printStackTrace\s*\(|::\s*printStackTrace\b")),
+    ("print-stack-trace", re.compile(
+        r"\.\s*printStackTrace\s*\(|::\s*printStackTrace\b|"
+        r"\bThread\s*(?:\.|::)\s*dumpStack\b")),
     ("logging-framework", re.compile(
         r"\b(?:java\s*\.\s*util\s*\.\s*logging|org\s*\.\s*slf4j|timber\s*\.\s*log|"
         r"org\s*\.\s*apache\s*\.\s*(?:logging|log4j|commons\s*\.\s*logging)|"
         r"ch\s*\.\s*qos\s*\.\s*logback|mu\s*\.\s*KotlinLogging|"
         r"io\s*\.\s*github\s*\.\s*oshai\s*\.\s*kotlinlogging|"
         r"com\s*\.\s*google\s*\.\s*firebase\s*\.\s*crashlytics|io\s*\.\s*sentry)\b")),
+    # Crash and diagnostic side channels: each can move private state out of the process
+    # without a log call, so none ships until a reviewed, redacting design replaces this rule.
+    ("crash-handler", re.compile(
+        r"\b(?:[sg]et)?(?:[Dd]efault)?[Uu]ncaughtExceptionHandler\b")),
+    ("exit-info", re.compile(
+        r"\b(?:ApplicationExitInfo|getHistoricalProcessExitReasons|"
+        r"setProcessStateSummary|processStateSummary)\b")),
+    ("strict-mode", re.compile(r"\bStrictMode\b")),
+    ("dropbox", re.compile(r"\b(?:DropBoxManager|DROPBOX_SERVICE)\b")),
+    ("debug-dump", re.compile(
+        r"\bandroid\s*\.\s*os\s*\.\s*Debug\b|"
+        r"\bDebug\s*(?:\.|::)\s*(?:dumpHprofData|dumpService|attachJvmtiAgent|"
+        r"(?:start|stop)(?:Method|Native)Tracing\w*|enableEmulatorTraceOutput)\b")),
+    ("system-trace", re.compile(
+        r"\bandroid\s*\.\s*os\s*\.\s*Trace\b|\bandroidx\s*\.\s*tracing\b|\bTraceCompat\b|"
+        r"\bTrace\s*(?:\.|::)\s*(?:beginSection|endSection|beginAsyncSection|endAsyncSection|"
+        r"setCounter|traceCounter|forceEnableAppTracing)\b")),
+    ("dumpsys", re.compile(
+        r"\boverride\s+fun\s+dump\s*\(|\bvoid\s+dump\s*\(|\b(?:add|remove)?Dumpable\b")),
+    ("crash-reporter", re.compile(
+        r"\b(?:org\s*\.\s*acra|com\s*\.\s*bugsnag|com\s*\.\s*instabug|com\s*\.\s*datadog|"
+        r"com\s*\.\s*newrelic|com\s*\.\s*microsoft\s*\.\s*appcenter|io\s*\.\s*embrace|"
+        r"com\s*\.\s*raygun|(?:com|io)\s*\.\s*rollbar|io\s*\.\s*opentelemetry|"
+        r"com\s*\.\s*google\s*\.\s*firebase\s*\.\s*perf|com\s*\.\s*dynatrace|"
+        r"com\s*\.\s*appdynamics|com\s*\.\s*splunk\s*\.\s*rum|com\s*\.\s*uxcam|"
+        r"com\s*\.\s*smartlook|com\s*\.\s*logrocket|com\s*\.\s*heapanalytics)\b")),
 )
 
 

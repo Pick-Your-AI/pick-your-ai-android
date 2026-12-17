@@ -81,6 +81,96 @@ class LoggingSinkRulesTest(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual([], rules(source))
 
+    def test_crash_and_diagnostic_side_channels_are_rejected(self):
+        cases = {
+            "Thread.setDefaultUncaughtExceptionHandler { _, e -> report(e) }": "crash-handler",
+            "Thread.setDefaultUncaughtExceptionHandler(handler)": "crash-handler",
+            "Thread.defaultUncaughtExceptionHandler = handler": "crash-handler",
+            "val previous = Thread.getDefaultUncaughtExceptionHandler()": "crash-handler",
+            "worker.uncaughtExceptionHandler = handler": "crash-handler",
+            "class CrashCatcher : Thread.UncaughtExceptionHandler": "crash-handler",
+            "class C implements Thread.UncaughtExceptionHandler { }": "crash-handler",
+            "import android.app.ApplicationExitInfo": "exit-info",
+            "manager.getHistoricalProcessExitReasons(null, 0, 1)": "exit-info",
+            "manager.setProcessStateSummary(draft.name.toByteArray())": "exit-info",
+            "import android.os.StrictMode": "strict-mode",
+            "StrictMode.setVmPolicy(policy)": "strict-mode",
+            "android.os.StrictMode.ThreadPolicy.Builder().penaltyLog().build()": "strict-mode",
+            "import android.os.DropBoxManager": "dropbox",
+            "getSystemService(Context.DROPBOX_SERVICE)": "dropbox",
+            "import android.os.Debug": "debug-dump",
+            "android.os.Debug.dumpHprofData(path)": "debug-dump",
+            "Debug.dumpHprofData(path)": "debug-dump",
+            "Debug.startMethodTracing(\"draft\")": "debug-dump",
+            "Debug.startMethodTracingSampling(name, 0, 1)": "debug-dump",
+            "Debug.stopMethodTracing()": "debug-dump",
+            "Debug.dumpService(\"activity\", fd, args)": "debug-dump",
+            "Debug.attachJvmtiAgent(lib, null, loader)": "debug-dump",
+            "val dump = Debug::dumpHprofData": "debug-dump",
+            "import android.os.Trace": "system-trace",
+            "Trace.beginSection(draft.name)": "system-trace",
+            "Trace.endSection()": "system-trace",
+            "Trace.beginAsyncSection(name, 1)": "system-trace",
+            "Trace.setCounter(name, 1L)": "system-trace",
+            "import androidx.tracing.trace": "system-trace",
+            "import androidx.core.os.TraceCompat": "system-trace",
+            "TraceCompat.beginSection(name)": "system-trace",
+            "override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {}": "dumpsys",
+            "public override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {}": "dumpsys",
+            "@Override public void dump(String prefix, FileDescriptor fd, PrintWriter w, String[] a) {}": "dumpsys",
+            "addDumpable(object : Dumpable { })": "dumpsys",
+            "Looper.getMainLooper().setMessageLogging(printer)": "android-log",
+            "Looper.getMainLooper().setMessageLogging(LogPrinter(3, TAG))": "android-log",
+            "import android.util.LogPrinter": "android-log",
+            "Thread.dumpStack()": "print-stack-trace",
+            "java.lang.Thread.dumpStack()": "print-stack-trace",
+            "import java.lang.Thread.dumpStack": "print-stack-trace",
+            "val d = Thread::dumpStack": "print-stack-trace",
+            "import org.acra.ACRA": "crash-reporter",
+            "import com.bugsnag.android.Bugsnag": "crash-reporter",
+            "import com.instabug.library.Instabug": "crash-reporter",
+            "import com.datadog.android.Datadog": "crash-reporter",
+            "import com.newrelic.agent.android.NewRelic": "crash-reporter",
+            "import com.microsoft.appcenter.crashes.Crashes": "crash-reporter",
+            "import io.embrace.android.embracesdk.Embrace": "crash-reporter",
+            "import com.raygun.raygun4android.RaygunClient": "crash-reporter",
+            "import com.rollbar.android.Rollbar": "crash-reporter",
+            "import io.opentelemetry.api.GlobalOpenTelemetry": "crash-reporter",
+            "import com.google.firebase.perf.FirebasePerformance": "crash-reporter",
+            "import com.dynatrace.android.agent.Dynatrace": "crash-reporter",
+            "import com.appdynamics.eumagent.runtime.Instrumentation": "crash-reporter",
+            "import com.splunk.rum.SplunkRum": "crash-reporter",
+            "import com.uxcam.UXCam": "crash-reporter",
+            "import com.smartlook.android.core.api.Smartlook": "crash-reporter",
+            "import com.logrocket.core.SDK": "crash-reporter",
+            "import com.heapanalytics.android.Heap": "crash-reporter",
+            'val s = "${Trace.beginSection(draft.name)}"': "system-trace",
+        }
+        for source, rule in cases.items():
+            with self.subTest(source=source):
+                self.assertIn(rule, rules(source))
+
+    def test_side_channel_prose_and_lookalike_names_are_allowed(self):
+        allowed = [
+            "// StrictMode and Debug.dumpHprofData are never used here",
+            "/* Trace.beginSection(name) */ val x = 1",
+            'val text = "Thread.setDefaultUncaughtExceptionHandler"',
+            'val raw = """\nDropBoxManager\nThread.dumpStack()\n"""',
+            "CurrentDraftTrace.evaluate(this, request)",
+            "val trace = DraftTrace.beginSection(x)",
+            "val debug = BuildDebug.dumpHprofData",
+            "if (BuildConfig.DEBUG) Unit",
+            "val handler = draftUncaughtExceptionHandlerName",
+            "fun dump(state: Draft) = state.id",
+            "val summary = processSummary",
+            "val dumpable = isDumpableValue",
+            "workerThread.dumpStackLabel()",
+            "val printer = DraftLogPrinterName",
+        ]
+        for source in allowed:
+            with self.subTest(source=source):
+                self.assertEqual([], rules(source))
+
     def test_line_numbers_survive_stripped_comments_and_strings(self):
         source = '/* one\ntwo */\nval s = """\nthree\n"""\nprintln(s)\n'
         self.assertEqual([(6, "stdout-print")], check.scan_text(source))

@@ -176,9 +176,27 @@ empty or unreadable source tree fails closed. CI runs it through `scripts/tests/
 in the existing `test_android*.py` step. Diagnostics leave the app only through the
 [reviewed, consented report](LOCAL_DIAGNOSTICS.md).
 
-This is a source-level check. It does not inspect third-party libraries, platform or
-crash-reporter output, a release build or an actual device log, so it is not the
-seeded-secret logging evidence that #89 still needs.
+The same guard rejects crash and diagnostic side channels, which can carry private draft
+content, workload text or exception detail out of the process without a log call. None
+ships until a reviewed design that redacts what it carries replaces its rule.
+
+| Rule | Rejected in `core/src/main` and `preview/src/main` |
+| --- | --- |
+| `crash-handler` | Setting, reading or implementing an uncaught-exception handler (`Thread.setDefaultUncaughtExceptionHandler`, `defaultUncaughtExceptionHandler`, `uncaughtExceptionHandler`, `Thread.UncaughtExceptionHandler`), where a homemade crash report starts |
+| `exit-info` | `ApplicationExitInfo`, `getHistoricalProcessExitReasons` and `setProcessStateSummary`, which keep app-chosen state and crash traces after the process ends |
+| `strict-mode` | `StrictMode`, whose penalties write stack traces to logcat or DropBox |
+| `dropbox` | `DropBoxManager` and `DROPBOX_SERVICE`, the system's persistent diagnostic store |
+| `debug-dump` | `android.os.Debug` and its heap dump, method and native tracing, `dumpService` and JVMTI agent calls |
+| `system-trace` | `android.os.Trace`, `TraceCompat` and `androidx.tracing`, whose section names land in system traces |
+| `dumpsys` | A `dump(...)` override and `Dumpable`/`addDumpable`, which put app state into `adb shell dumpsys` output |
+| `android-log` (also) | `LogPrinter` and main-looper `setMessageLogging`, which write every dispatched message to logcat |
+| `print-stack-trace` (also) | `Thread.dumpStack()`, which prints the current stack to standard error |
+| `crash-reporter` | Crash-reporting, performance-monitoring and session-replay SDKs beyond Crashlytics and Sentry: ACRA, Bugsnag, Instabug, Datadog, New Relic, App Center, Embrace, Raygun, Rollbar, OpenTelemetry, Firebase Performance, Dynatrace, AppDynamics, Splunk RUM, UXCam, Smartlook, LogRocket and Heap |
+
+This is a source-level check. It does not inspect third-party libraries, Gradle
+dependencies, platform or crash-reporter output, the platform's own crash dialog and
+tombstones, a release build or an actual device log, so it is not the seeded-secret
+logging evidence that #89 still needs.
 
 ## Certificate and hostname checks stay on
 
