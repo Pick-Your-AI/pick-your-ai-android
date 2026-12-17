@@ -75,10 +75,10 @@ observation is kept on the case row of the receipt. Restore, device-to-device tr
 apply instead) and other transports stay open.
 
 Adding this case raised the installed job's limit from 25 to 30 minutes. With four
-cases, its last five pull-request runs before the change (heads `da74666`, `911aa5e`,
-`7d50116`, `f8cd567`, `18339b3`) took 23m10s to 23m55s of the 25. The first five-case
+cases, its last five pull-request runs before the change (heads `911aa5e`, `7d50116`,
+`da74666`, `18bf8ff`, `18339b3`) took 23m10s to 24m38s of the 25. The first five-case
 run, on `b2d1c0a`, verified all five cases about 25 minutes in and was cancelled at the
-limit before its receipt and ACL checks ran. No other timer, boot or readiness
+limit before its receipt and ACL checks ran; the next, on `a49aad1`, passed in 24m15s. No other timer, boot or readiness
 deadline changes.
 
 The harness drives the installed app through `adb` input and UI Automator hierarchy

@@ -4913,7 +4913,7 @@ jobs:
     name: Installed synthetic Android preview (hosted KVM)
     needs: android-preview
     runs-on: ubuntu-24.04
-    # Four cases took 23m10s to 23m55s on 2026-12-17; the fifth (cloud backup) went past 25m.
+    # Four cases took 23m10s to 24m38s on 2026-12-17 PR runs; the fifth (cloud backup) went past 25m.
     timeout-minutes: 30
     env:
       PYAI_EMULATOR_MODE: kvm
