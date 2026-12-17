@@ -119,6 +119,9 @@ class LoggingSinkRulesTest(unittest.TestCase):
             "public override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {}": "dumpsys",
             "@Override public void dump(String prefix, FileDescriptor fd, PrintWriter w, String[] a) {}": "dumpsys",
             "addDumpable(object : Dumpable { })": "dumpsys",
+            "WebView.setWebContentsDebuggingEnabled(true)": "webview-debugging",
+            "android.webkit.WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)": "webview-debugging",
+            "val enable = WebView::setWebContentsDebuggingEnabled": "webview-debugging",
             "Looper.getMainLooper().setMessageLogging(printer)": "android-log",
             "Looper.getMainLooper().setMessageLogging(LogPrinter(3, TAG))": "android-log",
             "import android.util.LogPrinter": "android-log",
@@ -166,6 +169,7 @@ class LoggingSinkRulesTest(unittest.TestCase):
             "val dumpable = isDumpableValue",
             "workerThread.dumpStackLabel()",
             "val printer = DraftLogPrinterName",
+            "val webContentsDebuggingEnabledLabel = 1",
         ]
         for source in allowed:
             with self.subTest(source=source):

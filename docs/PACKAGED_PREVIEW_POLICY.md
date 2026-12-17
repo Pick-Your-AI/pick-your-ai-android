@@ -189,6 +189,7 @@ ships until a reviewed design that redacts what it carries replaces its rule.
 | `debug-dump` | `android.os.Debug` and its heap dump, method and native tracing, `dumpService` and JVMTI agent calls |
 | `system-trace` | `android.os.Trace`, `TraceCompat` and `androidx.tracing`, whose section names land in system traces |
 | `dumpsys` | A `dump(...)` override and `Dumpable`/`addDumpable`, which put app state into `adb shell dumpsys` output |
+| `webview-debugging` | `WebView.setWebContentsDebuggingEnabled`, which opens every WebView's DOM, network and console to `chrome://inspect` |
 | `android-log` (also) | `LogPrinter` and main-looper `setMessageLogging`, which write every dispatched message to logcat |
 | `print-stack-trace` (also) | `Thread.dumpStack()`, which prints the current stack to standard error |
 | `crash-reporter` | Crash-reporting, performance-monitoring and session-replay SDKs beyond Crashlytics and Sentry: ACRA, Bugsnag, Instabug, Datadog, New Relic, App Center, Embrace, Raygun, Rollbar, OpenTelemetry, Firebase Performance, Dynatrace, AppDynamics, Splunk RUM, UXCam, Smartlook, LogRocket and Heap |

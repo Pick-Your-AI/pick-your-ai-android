@@ -14,7 +14,7 @@ carry private state out of the process without a log call: an uncaught-exception
 handler or process exit summary (where a crash report starts), `StrictMode` penalties
 (which write stack traces to logcat or DropBox), `DropBoxManager`, heap dumps and method
 tracing (`android.os.Debug`), system trace sections (`Trace`, `TraceCompat`,
-`androidx.tracing`), `dumpsys` output (`dump` overrides, `Dumpable`), main-looper message
+`androidx.tracing`), `dumpsys` output (`dump` overrides, `Dumpable`), WebView remote debugging, main-looper message
 logging, `Thread.dumpStack` and the common crash-reporting, performance-monitoring and
 session-replay SDKs.
 
@@ -76,6 +76,8 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"setCounter|traceCounter|forceEnableAppTracing)\b")),
     ("dumpsys", re.compile(
         r"\boverride\s+fun\s+dump\s*\(|\bvoid\s+dump\s*\(|\b(?:add|remove)?Dumpable\b")),
+    # Remote debugging opens every WebView's DOM, network and console to chrome://inspect.
+    ("webview-debugging", re.compile(r"\bsetWebContentsDebuggingEnabled\b")),
     ("crash-reporter", re.compile(
         r"\b(?:org\s*\.\s*acra|com\s*\.\s*bugsnag|com\s*\.\s*instabug|com\s*\.\s*datadog|"
         r"com\s*\.\s*newrelic|com\s*\.\s*microsoft\s*\.\s*appcenter|io\s*\.\s*embrace|"
