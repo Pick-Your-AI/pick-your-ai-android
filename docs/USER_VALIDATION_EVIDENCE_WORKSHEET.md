@@ -1,6 +1,6 @@
 # Android #73 evidence audit worksheet
 
-This local worksheet prepares the receiving audit for Android #73 against
+This worksheet prepares the receiving audit for Android #73 against
 source `c9b87f94651cd79854bf2ea5f6972effcd68a301`. Its example is fictional.
 Customer validation is **unvalidated**.
 The canonical receiving record is
@@ -20,15 +20,15 @@ inactive-state scope until the prerequisites for activation are accepted.
 [guest-local diagnostic scope](ANDROID_PREVIEW.md)
 
 The November #73 receipt records a reviewed, two-file draft against Android main
-`e1d36c4a411ca0d0001fe2cdeb738fcccb14a790`. Its patch is
-`campaign/android73-validation-protocol-final.patch`, with SHA-256
+`e1d36c4a411ca0d0001fe2cdeb738fcccb14a790`. The receipt records its patch
+file as `campaign/android73-validation-protocol-final.patch`, with SHA-256
 `f5aca9df3267c668c24feacf34d19b4c7fa28bef45341f9e762e764b52990c5e`
 and expected staged tree `0dde8e44eef6f9cae810be9321fb314b87080f2e`.
-The historical base is available locally. The patch and reviewed tree are
-missing from the inspected local sources. If the patch becomes available,
-verify its digest, apply it only in a fresh worktree at the historical base,
-check that it adds exactly two files and 273 lines and preserves all eight
-relative links, and verify its staged tree and `git diff --cached --check`.
+The patch and its reviewed tree are not in this repository. If the patch is
+recovered, verify its digest, apply it only in a fresh worktree at the
+historical base, check that it adds exactly two files and 273 lines and
+preserves all eight relative links, and verify its staged tree and
+`git diff --cached --check`.
 [November #73 receipt](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/73#issuecomment-6985195735)
 
 Research #63 owns the canonical instrument and operational approvals. The
