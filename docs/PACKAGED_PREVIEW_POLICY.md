@@ -163,3 +163,178 @@ surfaces. This check does not exercise TLS/certificate
 handling, Keystore/session isolation, seeded-secret logging, physical-device backup,
 release signing, store delivery or any of #89's release-build criteria. Those work
 packages remain open until their own accepted implementation and actual evidence exist.
+
+## No logging sinks in shipped sources
+
+`scripts/check_logging_sinks.py` (part of #89) rejects any call, callable reference
+(such as `::println` or `Throwable::printStackTrace`) or import of `android.util.Log`,
+`print`/`println`, `System.out`/`System.err`, `printStackTrace()`, a common logging
+framework or a common crash reporter (Firebase Crashlytics, Sentry) in `core/src/main`
+and `preview/src/main`. Comments and string literals are ignored, but code inside a
+`${...}` string template is checked. Findings name only the file, line and rule, and an
+empty or unreadable source tree fails closed. CI runs it through `scripts/tests/test_android_logging_sinks.py`
+in the existing `test_android*.py` step. Diagnostics leave the app only through the
+[reviewed, consented report](LOCAL_DIAGNOSTICS.md).
+
+The same guard rejects crash and diagnostic side channels, which can carry private draft
+content, workload text or exception detail out of the process without a log call. None
+ships until a reviewed design that redacts what it carries replaces its rule.
+
+| Rule | Rejected in `core/src/main` and `preview/src/main` |
+| --- | --- |
+| `crash-handler` | Setting, reading or implementing an uncaught-exception handler (`Thread.setDefaultUncaughtExceptionHandler`, `defaultUncaughtExceptionHandler`, `uncaughtExceptionHandler`, `Thread.UncaughtExceptionHandler`, a `ThreadGroup.uncaughtException` override), where a homemade crash report starts |
+| `exit-info` | `ApplicationExitInfo`, `getHistoricalProcessExitReasons` and `setProcessStateSummary`, which keep app-chosen state and crash traces after the process ends |
+| `strict-mode` | `StrictMode`, whose penalties write stack traces to logcat or DropBox |
+| `dropbox` | `DropBoxManager` and `DROPBOX_SERVICE`, the system's persistent diagnostic store |
+| `debug-dump` | `android.os.Debug` and its heap dump, method and native tracing, `dumpService` and JVMTI agent calls; `ActivityManager.setWatchHeapLimit`, whose heap dump the user can share; on-device profiling through `ProfilingManager` or androidx `requestProfiling`; and `kotlinx.coroutines.debug` (`DebugProbes`), which dumps coroutine stacks to standard output |
+| `system-trace` | `android.os.Trace`, `TraceCompat`, `androidx.core.os.trace` and `androidx.tracing`, whose section names land in system traces |
+| `dumpsys` | A `dump(...)` override and `Dumpable`/`addDumpable`, which put app state into `adb shell dumpsys` output |
+| `webview-debugging` | `WebView.setWebContentsDebuggingEnabled`, which opens every WebView's DOM, network and console to `chrome://inspect` |
+| `android-log` (also) | `LogPrinter` and main-looper `setMessageLogging`, which write every dispatched message to logcat, and `EventLog`, which writes to logcat's `events` buffer |
+| `print-stack-trace` (also) | `Thread.dumpStack()`, which prints the current stack to standard error |
+| `crash-reporter` | Crash-reporting, performance-monitoring and session-replay SDKs beyond Crashlytics and Sentry: ACRA, Bugsnag, Instabug, Datadog, New Relic, App Center, Embrace, Raygun, Rollbar, OpenTelemetry, Firebase Performance, Dynatrace, AppDynamics, Splunk RUM, UXCam, Smartlook, LogRocket, Heap, Microsoft Clarity, FullStory, PostHog, Contentsquare, bitdrift, Shake and LeakCanary; and the platform's own `ApplicationErrorReport` / `Intent.ACTION_APP_ERROR` report |
+
+Rules match across line breaks, so a call or declaration split over several lines
+(`android.os` / `.Debug` / `.dumpHprofData(p)`, or `override` and `fun dump(` on separate
+lines) is still a finding, reported on the line where it starts. After a wildcard import of
+`android.os` or `android.util`, any bare `Debug`, `Trace` or `Log` in that file is a
+finding too, so no member of those classes ships without a package name the rules can see.
+
+This is a source-level check. It does not inspect third-party libraries, Gradle
+dependencies, platform or crash-reporter output, the platform's own crash dialog and
+tombstones, a release build or an actual device log, so it is not the seeded-secret
+logging evidence that #89 still needs.
+
+## Certificate and hostname checks stay on
+
+`core/network/PolicyHttpsClient` relies on the platform's default certificate
+validation and hostname verification. Its only test seam builds a checking trust manager
+from `TrustManagerFactory` over a `KeyStore` of anchors. The network boundary guard in
+[ASYNC_ANALYSIS_BOUNDARY.md](ASYNC_ANALYSIS_BOUNDARY.md) keeps network code inside that
+package but does not look inside it, so `scripts/check_certificate_validation.py` (part
+of #89) checks everywhere, `core/network` included.
+
+| Rule | Rejected in `core/src/main` and `preview/src/main` |
+| --- | --- |
+| `custom-trust-manager` | `TrustManager`, `X509TrustManager`, `X509ExtendedTrustManager`, `checkServerTrusted`/`checkClientTrusted`, `getAcceptedIssuers`, `InsecureTrustManagerFactory`, trust-all and trust-self-signed strategies |
+| `hostname-verifier` | Any `HostnameVerifier` type, property or setter, including allow-all and no-op verifiers |
+| `insecure-socket-factory` | `SSLCertificateSocketFactory.getInsecure`, `setTrustManagers`, a builder's `insecure` switch |
+| `process-tls-default` | `SSLContext.setDefault`, `setDefaultSSLSocketFactory`, and `Security` provider or property changes |
+| `tls-error-bypass` | `onReceivedSslError` and `SslErrorHandler`, the WebView path that can proceed past a bad certificate |
+
+`TrustManagerFactory`, its `trustManagers`, `SSLContext.getInstance(...).init(...)` with
+them, and a per-connection `sslSocketFactory` stay allowed, because that is the checking
+path. XML in every non-test source set of every module is parsed too: an
+`AndroidManifest.xml` whose `android:usesCleartextTraffic` is anything but literal `false`
+fails (`manifest-cleartext`), and a `<network-security-config>`, found by its root element
+rather than its file name, fails when it permits cleartext (`nsc-cleartext`), trusts
+user-installed CAs (`nsc-user-ca`), overrides pins (`nsc-override-pins`) or has
+`<debug-overrides>` (`nsc-debug-overrides`; the preview is debuggable, so they would apply
+to it). The app ships no network security config today; system anchors, bundled
+`@raw` anchors and pin sets stay allowed for a future one.
+
+Comments and string literals are ignored, but code inside a `${...}` template is checked.
+Findings name only the file, line and rule; an XML finding names the line of the
+element or attribute that broke the rule, not the first one with the same name. An empty tree, a missing `core/src/main` or
+`preview/src/main`, another source set with code, or an unreadable or malformed file fails
+closed. Test source sets are skipped. `scripts/tests/test_android_certificate_validation.py`
+proves each rule against fixture trees, against a copy of the real client with one added
+bypass line, and against the real repository, in the existing `test_android*.py` CI step.
+
+This is a source check. It does not inspect third-party libraries, reflection, the
+platform trust store, a release build or a device, and it runs no TLS handshake;
+`PolicyHttpsClientTest` covers the untrusted-certificate, wrong-name, cleartext and
+redirect-downgrade failures. #89's release-build inspection, installed backup/restore,
+Keystore/session isolation and receiving review stay open.
+
+## App data stays in private storage
+
+The preview keeps drafts, retained catalog snapshots and the active draft under its own
+`filesDir` and `noBackupFilesDir`, and backup is off with every domain excluded. The
+APK inspection above proves that for the packaged preview only. `scripts/check_private_storage.py`
+(part of #89) checks the source before anything is built, in every module and build type.
+
+| Rule | Rejected in `core/src/main` and `preview/src/main` |
+| --- | --- |
+| `world-accessible-mode` | `MODE_WORLD_READABLE`, `MODE_WORLD_WRITEABLE` and `MODE_MULTI_PROCESS` |
+| `shared-storage` | External files, cache, media and OBB directories, `Environment` external and public directories, `MediaStore` and the public `DIRECTORY_*` names |
+| `file-permission-change` | `setReadable`, `setWritable`, `setExecutable`, POSIX permission sets, `chmod` and `fchmod`; private files keep the platform's owner-only mode |
+| `file-uri-share` | `FileProvider`, `getUriForFile` and `Uri.fromFile`, which hand an app file to another app |
+
+`filesDir`, `noBackupFilesDir`, `cacheDir`, `MODE_PRIVATE` and the Storage Access
+Framework (`ACTION_CREATE_DOCUMENT`, `ACTION_OPEN_DOCUMENT`, where the user picks the
+destination and no storage permission is needed) stay allowed. XML in every non-test
+source set of every module is parsed too: a manifest fails when it requests or preserves
+legacy external storage (`manifest-legacy-storage`), declares a `sharedUserId`
+(`manifest-shared-user-id`), asks for a storage or media permission
+(`manifest-storage-permission`; one stripped with `tools:node="remove"` is allowed) or
+sets `android:allowBackup` to anything but literal `false` (`manifest-backup`). The
+platform default is `true`, so a `<module>/src/main` manifest with an `<application>`
+must also set it to `false` itself, and must set `android:dataExtractionRules`
+(`manifest-data-extraction-rules`), since `allowBackup="false"` does not stop
+device-to-device transfer for apps that target Android 12 or later; build-type overlays
+inherit both. A FileProvider
+`<paths>` file fails when it shares external, media or root paths
+(`shared-file-provider-path`); a `<data-extraction-rules>` or `<full-backup-content>` file
+fails on any `<include>` (`backup-include`), and when it, or one of its cloud-backup,
+device-transfer or cross-platform-transfer modes, excludes nothing
+(`backup-without-exclude`), since such a mode backs up everything it can reach. A
+`<data-extraction-rules>` file that leaves out its cloud-backup or device-transfer
+section fails the same way, because the platform fully enables a missing mode for all
+content but `no-backup` and `cache`. A missing cross-platform-transfer section is
+allowed, since the platform does not document its default.
+
+Comments, string literals, test source sets and failure handling work as for the
+certificate guard, which this guard reuses for shipped XML and line numbers.
+`scripts/tests/test_android_private_storage.py` proves each rule against fixture trees,
+against a copy of the real `PreviewActivity` with one added shared-storage line, and
+against the real repository, in the existing `test_android*.py` CI step.
+
+This is a source check. It does not inspect third-party libraries, reflection, paths
+built from strings, a release build or a device, and it runs no backup or restore. #89's
+installed backup/restore evidence, Keystore and session-secret protection, account-switch
+isolation and receiving review stay open.
+
+## Typed text stays out of autofill and keyboard learning, and app code never writes the clipboard
+
+Draft titles, workload context, catalog searches, workload answers and every typed
+setting are private workload content. Each editable field asks the keyboard for no
+personalized learning (`IME_FLAG_NO_PERSONALIZED_LEARNING`) and opts out of autofill
+(`View.IMPORTANT_FOR_AUTOFILL_NO`, or `NO_EXCLUDE_DESCENDANTS` on a container), so a
+keyboard app is not asked to learn the text and an autofill service is not handed it.
+No app code writes to the clipboard, where other apps could read it.
+`scripts/check_text_input_privacy.py` (part of #89) keeps that true in the source.
+
+| Rule | Rejected in `core/src/main` and `preview/src/main` |
+| --- | --- |
+| `editor-unconfigured` | An `EditText`, `AutoCompleteTextView`, `MultiAutoCompleteTextView`, `SearchView`, `TextInputEditText`, AppCompat or `ExtractEditText` construction not configured in place with `.apply { ... }`; a subclass declaration fails the same way until it is reviewed |
+| `editor-keyboard-learning` | Such an `.apply` block with no `imeOptions` assignment that keeps `IME_FLAG_NO_PERSONALIZED_LEARNING`; only a plain statement of the block on the editor itself counts, not one inside `if`, `run { }` or a nested editor, the body of a branch on the line before, one after a `return` or `throw`, or one set on another view |
+| `editor-autofill` | Such an `.apply` block that does not set `importantForAutofill` to `IMPORTANT_FOR_AUTOFILL_NO` or `IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS`, counted the same way |
+| `editable-text-view` | An `inputType`, `rawInputType` or `keyListener` assignment, or `setInputType`/`setRawInputType`/`setKeyListener`, outside a configured editor's block, which makes a plain `TextView` editable, unless it switches editing off (`TYPE_NULL`, `0` or `null`); compound assignments and `::` references to these setters fail closed |
+| `keyboard-learning-assignment` | Any `imeOptions =` or `setImeOptions(...)` that leaves the flag out or masks bits away (`and`, `xor`, `inv()`) |
+| `autofill-assignment` | Any `importantForAutofill =` or `setImportantForAutofill(...)` that does not name one of the two opt-out values |
+| `autofill-opt-in` | `IMPORTANT_FOR_AUTOFILL_YES` or `_AUTO`, autofill hints, `AutofillManager` and `AutofillValue` |
+| `clipboard` | `ClipboardManager`, `CLIPBOARD_SERVICE`, `ClipData`, `ClipDescription`, `primaryClip`/`setPrimaryClip`, Compose's `LocalClipboard`, and the framework's Copy or Cut run from app code (`onTextContextMenuItem(...)`, `android.R.id.copy`/`cut`, accessibility `ACTION_COPY`/`ACTION_CUT`, `KEYCODE_COPY`/`CUT`) |
+| `compose-text-field` | Compose `TextField`, `OutlinedTextField`, `BasicTextField` and the `SecureTextField` variants, qualified or not, which need their own reviewed rule |
+| `editor-alias` | An import alias or `typealias` for an editable text view, which would hide its constructions from the editor rules |
+
+XML in every non-test source set of every module is parsed too: an editable text element
+(an editor tag, `<view class=...>` naming one, or any element with an `android:inputType`
+other than `none`, with `numeric`, `digits`, `capitalize` or `inputMethod` set, or with
+`editable`, `phoneNumber` or `autoText` set to `true` or a resource reference) must set `android:importantForAutofill` to `no` or `noExcludeDescendants`
+(`editor-autofill`) and `android:imeOptions` with `flagNoPersonalizedLearning`
+(`editor-keyboard-learning`), and any element with `android:autofillHints` or an
+`android:importantForAutofill` of `yes` or `auto` fails (`autofill-opt-in`). A style or
+theme `<item>` that sets one of those editing attributes fails outright (`editable-style`). The preview
+ships no layout XML today. Comments, string literals, test source sets and failure
+handling work as for the certificate guard, whose XML and source helpers it reuses.
+`scripts/tests/test_android_text_input_privacy.py` proves each rule and the real
+repository in the existing `test_android*.py` CI step, and `PreviewActivityTest` checks
+that every editor on the launch screen reports both opt-outs at runtime.
+
+This is a source check. The keyboard flag is a request that an input method may ignore.
+The clipboard rule covers app code only: the framework's text selection actions (Copy,
+Cut, Share and process-text apps) stay on every editor, so a user can still copy typed
+text themselves, and on the supported API 26-28 range other apps can read the clipboard.
+Removing those actions would need its own decision and rule. The guard does not inspect
+third-party libraries, reflection, OS accessibility services, a release build or a device.

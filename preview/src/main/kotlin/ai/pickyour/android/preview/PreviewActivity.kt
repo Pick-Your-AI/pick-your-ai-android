@@ -213,6 +213,7 @@ class PreviewActivity : Activity() {
         title = EditText(this).apply {
             id = View.generateViewId()
             isSaveEnabled = false // Explicit restoration state never acknowledges a durable save.
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             setSingleLine(true)
             filters = arrayOf(InputFilter.LengthFilter(120))
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -228,6 +229,7 @@ class PreviewActivity : Activity() {
             return EditText(this).apply {
                 id = View.generateViewId()
                 isSaveEnabled = false
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                 minLines = 2; maxLines = 4
                 filters = arrayOf(InputFilter.LengthFilter(16_384))
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -370,6 +372,7 @@ class PreviewActivity : Activity() {
         catalogSearch = EditText(this).apply {
             id = View.generateViewId()
             isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             setSingleLine(true)
             filters = arrayOf(InputFilter.LengthFilter(PreviewCatalogQuery.MAX_LENGTH))
             inputType = android.text.InputType.TYPE_CLASS_TEXT
@@ -914,7 +917,8 @@ class PreviewActivity : Activity() {
             { workloadSection.reviewObjectiveInputs(pendingInputs) },
             { if (baseline != null) componentSection.reviewCurrentChoices(baseline) },
             { if (::planningSection.isInitialized) planningSection.reviewGuidance() },
-            reviewSelection = { id -> if (baseline != null) componentSection.reviewSelection(baseline, id) })
+            reviewSelection = { id -> if (baseline != null) componentSection.reviewSelection(baseline, id) },
+            localCatalog = catalogFixture?.catalog)
     }
 
     private fun invalidateCurrentChecks(reason: PreviewCurrentUnavailable) {
