@@ -161,6 +161,7 @@ owns = [
   "Compatible options and their coordinators",
   "Reference / retained-snapshot evaluation adapters and inspections",
   "Frozen diagnostic evaluator",
+  "DeploymentModeRequirements.kt: T1/T2 needed / not-needed / depends-on-mode guidance from registry activation",
 ]
 does_not_own = [
   "Evidence semantics — belongs to core.evidence",
