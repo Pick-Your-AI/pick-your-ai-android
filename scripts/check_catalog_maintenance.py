@@ -64,7 +64,7 @@ QUALITATIVE_ROWS = [
     ("modules.toml", 39, "frozen = true"),
     ("docs/API_CONSUMER_INTAKE.md", 96, "retraction/freshness"),
     ("docs/EVIDENCE_POLICY.md", 50, "retractions, supersession and notifications"),
-    ("docs/ANDROID_PREVIEW.md", 227, "retractions, supersession and change notification"),
+    ("docs/ANDROID_PREVIEW.md", 233, "retractions, supersession and change notification"),
     ("docs/CONTRACT_ADOPTION.md", 3, "43-file"),
     ("docs/security/DATA_INVENTORY_AND_THREAT_MODEL.md", 43, "Operational metadata: audit"),
     ("docs/SECURITY_RESPONSE.md", 64, "audit records"),
