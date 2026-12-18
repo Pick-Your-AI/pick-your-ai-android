@@ -1,12 +1,51 @@
 {
- "config_sha256": "bd2386d654a06b2602ae9a379db613a44b7718a69e59e596c1aa59b3a6519e56",
- "fingerprint": "8bf2554ae35f30ce058a3dfe17e04af36ef6ea06a2d2054eec18a2653603efc2",
+ "config_sha256": "300b5450ece5975a6c6b35a7550fd3e8921fad5cd5d31a727fdd69af2f4db4e1",
+ "evidence": {
+  "config_sha256": "300b5450ece5975a6c6b35a7550fd3e8921fad5cd5d31a727fdd69af2f4db4e1",
+  "inputs": {
+   "description": "Android planning client for Pick Your AI; delivery tracked in Project 4.",
+   "icon_sha256": "d838edd99f27ccdc933c1e5cbfa91b439c33516d6450a37db92c280ba5a6502a",
+   "language": "Kotlin",
+   "license": "MIT",
+   "override_sha256": "f54eec3e4380139ba221a4a6733c00a1f87832b784357a72a49b9b9c4f8c2901",
+   "owner": "Pick-Your-AI",
+   "repo": "pick-your-ai-android",
+   "topics": [
+    "ai",
+    "ai-stack",
+    "android",
+    "compatibility",
+    "kotlin",
+    "llm",
+    "mobile",
+    "pick-your-ai"
+   ],
+   "type": "mobile-app",
+   "visibility": "public"
+  },
+  "missing": [],
+  "outputs": {
+   "README.md": {
+    "sha256": "b0ea27f8939f9d620705bf319fa4c3d8643633eb94a7dd3826d0653dc898bee7"
+   },
+   "docs/images/banner.png": {
+    "sha256": "f0d0af95dcef1eab7c6afc63bcf7b4e3878324d9f0e8b4858cfd0778af65c02b"
+   },
+   "docs/images/card.svg": {
+    "sha256": "95961f093b8d3dd0c8832bbd8bd9dba2ce3d23303b1d31c61c3f0d432873fda6"
+   }
+  },
+  "pending_jobs": false,
+  "scope": "recorded-outputs",
+  "version": 1
+ },
+ "fingerprint": "3e177a62026124e7271357fdce4de6f81ded88d42ec5bdca0ec51c75a1bc0f44",
  "inputs": {
   "description": "Android planning client for Pick Your AI; delivery tracked in Project 4.",
   "icon_sha256": "d838edd99f27ccdc933c1e5cbfa91b439c33516d6450a37db92c280ba5a6502a",
   "language": "Kotlin",
   "license": "MIT",
-  "override_sha256": "477f4149fff8b96c867319d019d4f4bc4e781cccc534d0c3ee3cb305c696dde8",
+  "override_sha256": "f54eec3e4380139ba221a4a6733c00a1f87832b784357a72a49b9b9c4f8c2901",
   "owner": "Pick-Your-AI",
   "repo": "pick-your-ai-android",
   "topics": [
@@ -24,55 +63,78 @@
  },
  "outputs": {
   "banner.png": {
-   "bytes": 76989,
+   "bytes": 95373,
    "chips": [
     {
      "box": [
       520,
       243.0,
-      111.8,
+      84.3,
       38
      ],
      "kind": "key",
      "source": "override",
+     "text": "Kotlin"
+    },
+    {
+     "box": [
+      616.3,
+      243.0,
+      195.6,
+      38
+     ],
+     "kind": "attr",
+     "source": "override",
+     "text": "Unsigned preview"
+    },
+    {
+     "box": [
+      823.9,
+      243.0,
+      111.8,
+      38
+     ],
+     "kind": "attr",
+     "source": "override",
      "text": "Project 4"
-    },
-    {
-     "box": [
-      643.8,
-      243.0,
-      156.6,
-      38
-     ],
-     "kind": "attr",
-     "source": "override",
-     "text": "Planning only"
-    },
-    {
-     "box": [
-      812.4,
-      243.0,
-      132.6,
-      38
-     ],
-     "kind": "attr",
-     "source": "override",
-     "text": "MIT license"
     }
    ],
-   "icon_source": "repo",
+   "fingerprint": "3e177a62026124e7271357fdce4de6f81ded88d42ec5bdca0ec51c75a1bc0f44",
+   "icon_source": "override",
    "px": [
     2560,
     720
    ],
    "repository_id": 1422897313,
    "scale": 2,
-   "sha256": "a2a6e4ad426730050bc01a366afffcb8766132503c001ca4c0b97099c53d0d1b"
+   "sha256": "f0d0af95dcef1eab7c6afc63bcf7b4e3878324d9f0e8b4858cfd0778af65c02b"
   },
   "card.svg": {
-   "bytes": 20211,
+   "bytes": 21986,
+   "fingerprint": "3e177a62026124e7271357fdce4de6f81ded88d42ec5bdca0ec51c75a1bc0f44",
    "repository_id": 1422897313,
-   "sha256": "e660d93f9888e5df48e4b75007f07124a1f57e8a9d804eca7b784986ed996c08"
+   "sha256": "95961f093b8d3dd0c8832bbd8bd9dba2ce3d23303b1d31c61c3f0d432873fda6"
+  }
+ },
+ "provenance": {
+  "fingerprint": "3e177a62026124e7271357fdce4de6f81ded88d42ec5bdca0ec51c75a1bc0f44",
+  "first_run_at": "2026-12-18T02:06:12Z",
+  "last_changed_at": "2026-12-18T02:06:12Z",
+  "last_run_at": "2026-12-18T02:06:12Z",
+  "publisher": "CompleteTech LLC",
+  "run_count": 1,
+  "skill": "github-showcase-skill",
+  "skill_url": "https://github.com/CompleteTech-Skills/github-showcase-skill",
+  "skill_version": "1.0.0",
+  "standard": "ct-std-v1",
+  "surfaces": [
+   "README.md",
+   "docs/images/banner.png",
+   "docs/images/card.svg"
+  ],
+  "target": {
+   "id": "Pick-Your-AI/pick-your-ai-android",
+   "kind": "repo"
   }
  },
  "schema": 1,
