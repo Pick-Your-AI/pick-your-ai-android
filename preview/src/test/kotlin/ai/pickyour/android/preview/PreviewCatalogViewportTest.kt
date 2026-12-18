@@ -9,6 +9,8 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.TextView
+import ai.pickyour.core.preview.PreviewCurrentDraftAnalysis
+import ai.pickyour.core.preview.PreviewCurrentDraftState
 import ai.pickyour.core.preview.PreviewDraftLibrary
 import ai.pickyour.core.preview.PreviewDraftLoad
 import org.junit.After
@@ -70,13 +72,20 @@ class PreviewCatalogViewportTest {
         row.getLocationInWindow(item); scroll.getLocationInWindow(viewport)
         return item[1] - viewport[1]
     }
+    /** The saved draft's current check grows the summary above the catalog when it completes, so measure after it. */
+    private fun checkSettled(): Boolean {
+        val section = PreviewActivity::class.java.getDeclaredField("currentChecks").apply { isAccessible = true }.get(activity)
+        val analysis = CurrentDraftCheckSection::class.java.getDeclaredField("analysis").apply { isAccessible = true }
+            .get(section) as PreviewCurrentDraftAnalysis
+        return analysis.state is PreviewCurrentDraftState.Current
+    }
     private fun baseline() = (readDraftAfterOwnedWork(activity) {
         PreviewDraftLibrary(activity.noBackupFilesDir.toPath()).openLegacy()
     } as PreviewDraftLoad.Available).record.baselineIdentity
 
     @Test fun catalogRowPositionSurvivesDetailsAndActivityRecreationWithoutDraftWrites() {
         button(R.string.save_draft).performClick()
-        await { hasText(R.string.draft_saved) }
+        await { hasText(R.string.draft_saved) && checkSettled() }
         val saved = baseline()
         search().setText("fictional")
         button(R.string.catalog_next).performClick()
@@ -94,7 +103,7 @@ class PreviewCatalogViewportTest {
         val state = Bundle()
         controller.pause().saveInstanceState(state).stop().destroy()
         controller = Robolectric.buildActivity(PreviewActivity::class.java).create(state).start().resume().visible()
-        await { hasText(R.string.draft_saved) && hasText(R.string.catalog_ready) }
+        await { hasText(R.string.draft_saved) && hasText(R.string.catalog_ready) && checkSettled() }
         scroll = layout()
         val restored = views().filterIsInstance<Button>().single { it.text.toString() == rowText }
         assertEquals("fictional", search().text.toString())

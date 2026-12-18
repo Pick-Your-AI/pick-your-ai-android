@@ -46,6 +46,7 @@ class WorkloadSection(context: Context, initial: PreviewWorkloadInputs,
             addView(caption)
             val editor = EditText(context).apply {
                 id = View.generateViewId(); isSaveEnabled = false; setSingleLine(true)
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
                 imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
                 setHint(R.string.workload_unanswered)

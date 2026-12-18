@@ -59,8 +59,27 @@ package, support matrix, service contract, signing policy or release.
 | --- | --- | --- |
 | `installed_synthetic_launch` | Fresh install launches the exact experimental Activity; the synthetic notice and active `guest-draft` identity are visible | One AOSP image and diagnostic package |
 | `acknowledged_save_survives_force_stop` | Enter fixed synthetic title/objective/context; require the automatic valid-form save acknowledgement and disabled Save; HOME then force-stop terminates the process; a new process reopens the same acknowledged fields and local ID | Automatic save and force-stop/cold relaunch; no installed manual-save action, low-memory process death or power-loss durability claim |
+| `saved_draft_refused_by_cloud_backup` | With the acknowledged draft saved and its process running, the installed package's own flags lack `ALLOW_BACKUP`; the backup manager is enabled, the AOSP local transport is selected with no transport parameters (cloud mode, not device transfer), and `bmgr backupnow` reports exactly one result for the preview package: `Backup is not allowed`. The saved fields and acknowledgement are unchanged afterwards | Cloud backup through the image's local transport only; no device-to-device transfer, restore, OEM or Google transport, or physical-device claim |
 | `pending_fields_survive_rotation` | Enter the exact invalid Requests-per-day workload, then pending title/objective edits; both observed rotations retain the complete raw fields and invalid-workload explanation, unchanged context, disabled Save and explicitly unsaved state | Deliberately invalid pending input across two orientations in one emulator configuration; no support-matrix or general adaptive/accessibility qualification |
 | `confirmed_deletion_does_not_resurrect` | Select the exact saved library row, inspect the ID-specific deletion confirmation, confirm removal, retain pending editor fields with Save/history disabled, then verify an empty library before and after another cold relaunch | Current readable local draft, not every corrupt/interrupted cleanup, storage-full, another-draft, secure-erasure or remote-deletion case |
+
+The cloud-backup case is part of
+[#89](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/89). The packaged-policy
+check already proves the APK declares `allowBackup="false"` and excludes every domain;
+this case shows the installed platform acting on it while private draft content exists.
+A backup manager that is disabled, or not set up, reports no per-package result, so it
+cannot pass as a refusal. The case turns the backup manager back off if it found it off,
+and leaves the transport selection, which only lives in the disposable owned AVD. Every
+observation is kept on the case row of the receipt. Restore, device-to-device transfer
+(where Android 12 and later ignore `allowBackup` and the extraction rules' exclusions
+apply instead) and other transports stay open.
+
+Adding this case raised the installed job's limit from 25 to 30 minutes. With four
+cases, its last five pull-request runs before the change (heads `911aa5e`, `7d50116`,
+`da74666`, `18bf8ff`, `18339b3`) took 23m10s to 24m38s of the 25. The first five-case
+run, on `b2d1c0a`, verified all five cases about 25 minutes in and was cancelled at the
+limit before its receipt and ACL checks ran; the next, on `a49aad1`, passed in 24m15s. No other timer, boot or readiness
+deadline changes.
 
 The harness drives the installed app through `adb` input and UI Automator hierarchy
 dumps. It locates current visible labels, adjacent editors and exact button text;
@@ -102,6 +121,52 @@ from the owned fresh emulator, retaining at most 131,072 characters and its comm
 result. Failed log reads and failed UI checkpoint capture are recorded explicitly
 without replacing the original case failure. These diagnostics do not accept a
 launch timeout or relax any installed assertion; another observed run is required.
+
+### Saved draft text stays out of the device log
+
+Part of #89. `scripts/check_logging_sinks.py` shows the shipped sources have no logging
+path; it cannot see what the platform logs on the app's behalf. So the installed run
+reads the device log twice: in `acknowledged_save_survives_force_stop` once the typed
+draft is saved and acknowledged (before HOME and force-stop), and again at the end of
+`confirmed_deletion_does_not_resurrect`, after the cold relaunch has reloaded the saved
+text and the later cases have edited, rotated and deleted it.
+
+1. Before typing, the harness grows `main`, `system` and `events` to 16 MiB each with
+   `logcat -G 16M` (the case fails if that is refused) and records `logcat -g` in the
+   receipt's `device_log_buffer_size`, then writes a fresh random marker under the tag
+   `PyaiSmokeLogScan` to the `main` buffer with `log`. On `300b8d5` the emulator's
+   default `main` buffer had dropped the marker before the end-of-journey read, so
+   the run failed without knowing whether text was logged in between.
+2. Each read records the preview's process ID, then dumps `main`, `system`, `crash`
+   and `events` once each with `logcat -b <buffer> -d -v epoch` (60-second limit per
+   buffer; bytes that are not UTF-8 are replaced, not fatal).
+3. A read fails its case if any buffer was not read or exited non-zero, if the marker
+   is not in `main`, if `main`, `system` or `events` starts after the marker (its ring
+   dropped lines written since typing began), or if any of the three typed values
+   (`SyntheticEmulatorDraft`, `SyntheticObjective`, `SyntheticContext`) appears in
+   any buffer, compared without regard to case. The `crash` buffer is empty until a
+   process crashes, so its first record may follow the marker.
+
+One source is counted apart. `uiautomator dump`, which this harness runs to read the
+screen, logs node text under the tag `AccessibilityNodeInfoDumper` from its own
+short-lived process. The first hosted runs of this check (on `934dbbd` and `291171f`)
+found every typed value about 20 times in `main`, all from that tag in 20 such
+processes and none from the preview. Lines with that tag from any process other than
+the preview's are therefore counted as `harness_dump_hits` and do not fail the case;
+the same tag from the preview's process still does. A device without UI Automator
+running does not produce those lines.
+
+The receipt's `device_log.scan` (case 1) and `device_log_after_journey.scan` (case 4)
+keep only each buffer's exit code, a 1,200-character stderr tail, size, line and
+record counts, first and last timestamps, the marker's timestamp, the preview's
+process ID and the count of each typed value, for the app and for the harness dump.
+For a buffer that holds typed text outside the harness dump they also keep, for up to
+20 sources, the tag, priority and process ID of those lines and how many there were,
+and the failure message names them. They never keep a log message. The scan covers
+the four default buffers of one API 35 AOSP emulator for the text the harness types;
+it does not cover `radio` or `kernel`, tombstones, ANR traces, DropBox, bug reports,
+other images, release builds or physical devices, and it says nothing about content
+the app never received.
 
 ## Isolation and diagnostic signing
 
@@ -210,20 +275,21 @@ explicit temporary device-access boundary described above.
 The successful Linux job exposes the unsigned APK's SHA-256 and its immutable
 uploaded artifact ID as job outputs. The installed job requires a single nonempty
 numeric artifact ID, downloads only that ID from the same workflow run with pinned
-`actions/download-artifact` v4.3.0, and compares the APK bytes against the producer's
+`actions/download-artifact` v8.0.2, and compares the APK bytes against the producer's
 separate digest before signing or installation. Both checkouts must match the same
 workflow commit. The build/lint/simulation job must succeed before the installed
 job can start. A missing handoff or a different APK cannot become installed evidence;
 the digest alone is not a publisher attestation or release signature.
 
 The download explicitly sets `merge-multiple: true` while still accepting only one
-numeric artifact ID. In the pinned action's
-[extraction implementation](https://github.com/actions/download-artifact/blob/d3f86a106a0bac45b974a628896c90dbdf5c8093/src/download-artifact.ts),
-an ID-only lookup otherwise adds the artifact-name directory even when the list
-contains one ID. The explicit setting restores the archive's `outputs/...` path
-directly under `preview/build`, matching the harness; it broadens no artifact selection.
-The workflow layout regression applies those pinned extraction rules and reproduces
-the wrong nested APK path when the setting is removed.
+numeric artifact ID. In the pinned v8.0.2 action's
+[extraction implementation](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/src/download-artifact.ts),
+a single artifact (`artifacts.length === 1`) extracts directly into `path` even
+without `merge-multiple`, while multiple IDs without `merge-multiple` add the
+artifact-name directory. Keeping `merge-multiple: true` preserves the flat extraction
+destination explicitly and broadens no artifact selection. The workflow layout
+regression applies those pinned extraction rules, confirming direct extraction for
+a single ID and reproducing the nested APK path for two IDs without `merge-multiple`.
 
 This change preserves the exact guest user/storage readiness gate, successful
 launch predicate, fresh UI hierarchy rules and all four installed case bodies.
@@ -2819,8 +2885,8 @@ root. The corrected destination is `.`, preserving the APK and all accepted
 environment/test/lint evidence at their declared repository-relative paths.
 
 This behavior is supported by the complete pinned primary implementations:
-[upload search/LCA at ea165f8d](https://github.com/actions/upload-artifact/blob/ea165f8d65b6e75b540449e92b4886f43607fa02/src/shared/search.ts)
-and [download destination at d3f86a10](https://github.com/actions/download-artifact/blob/d3f86a106a0bac45b974a628896c90dbdf5c8093/src/download-artifact.ts).
+[upload search/LCA at cf430e03](https://github.com/actions/upload-artifact/blob/cf430e030ddbb5b0abf93d22962f4752f3646cd9/src/shared/search.ts)
+and [download destination at 9000827c](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/src/download-artifact.ts).
 The one-line workflow correction leaves the exact artifact ID, producer APK
 digest, checkout validation, regular-file/no-symlink requirement and original
 APK hash comparison intact. It changes no KVM, privilege, lifecycle, readiness,

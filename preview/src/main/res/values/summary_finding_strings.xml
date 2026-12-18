@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="draft_summary_findings">Current rule observations for saved revision %1$s. Failed: %2$d (error: %3$d, warning: %4$d, info: %5$d). Unknown evidence: %6$d. Skipped: %7$d. Passed: %8$d. Unknown and skipped are not passes, and these counts are not a readiness or compatibility verdict.</string>
+    <string name="draft_summary_finding_action">Review affected component %1$s (failed %2$s rule %3$s)</string>
+    <item name="draft_summary_findings" type="id" />
+    <item name="draft_summary_finding_action" type="id" />
+</resources>
