@@ -161,6 +161,7 @@ owns = [
   "Compatible options and their coordinators",
   "Reference / retained-snapshot evaluation adapters and inspections",
   "Frozen diagnostic evaluator",
+  "DeploymentModeRequirements.kt: T1/T2 needed / not-needed / depends-on-mode guidance from registry activation",
 ]
 does_not_own = [
   "Evidence semantics — belongs to core.evidence",
@@ -253,6 +254,9 @@ invariants = [
 [leaf_packages.core]
 description = "Unregistered single-file leaf packages inside core (no module of their own)."
 packages = ["analysis", "cache", "configuration", "invalidation", "navigation", "resources"]
+# analysis is no longer single-file: it holds AnalysisCoordinator plus the #58 asynchronous
+# boundary (AnalysisDispatcher, AnalysisFailureBoundary, AnalysisCancellation and
+# FrozenDocumentSources). See docs/ASYNC_ANALYSIS_BOUNDARY.md. It imports core.contracts and core.importing.
 
 # core.preview — the preview-logic helpers that live INSIDE :core (43 files).
 # NOTE the naming hazard: this package (ai.pickyour.core.preview) shares the word "preview"
@@ -306,6 +310,19 @@ invariants = [
   "Preview is synthetic and opt-in; it does not ship and does not own canonical semantics",
   "All preview behavior depends on :core; preview never duplicates core logic",
 ]
+
+# The app's look configuration module: Android resources ONLY (values/, values-night/,
+# later font/), holding every editable look value with a consumer comment naming the
+# code that reads it. NOT created yet as a Gradle module: registering it edits pinned
+# foundation inputs (settings.gradle.kts, preview/build.gradle.kts), so wiring is a
+# follow-up that needs the maintainer's decision on how pins are updated. The consumer
+# rule is enforced by scripts/check_config_consumers.py and runs in the plain Python
+# check tier, so it holds with no Gradle wiring at all.
+[module.config]
+path = "config"
+status = "future"
+depends_on = []
+description = "The app's look configuration module: Android resources (colours, type scale, spacing, fonts) editable in one place, each value naming its consumer. res/ only: no code, no scripts, no tests. NOT wired yet: registering it edits pinned foundation inputs, so wiring is a follow-up that needs the maintainer's decision on how pins are updated."
 
 # ---------------------------------------------------------------------------
 # FUTURE MODULES (registered as planned, not yet created)

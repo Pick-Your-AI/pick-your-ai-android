@@ -1,5 +1,16 @@
 package ai.pickyour.android.preview
 
+import ai.pickyour.core.preview.FoundationChoiceGap
+import ai.pickyour.core.preview.PreviewCatalogBrowser
+import ai.pickyour.core.preview.PreviewCurrentFindingSummary
+import ai.pickyour.core.preview.PreviewFoundationGuidance
+import ai.pickyour.core.preview.PreviewLocalComponentStorage
+import ai.pickyour.core.preview.PreviewObjectiveGuidance
+import ai.pickyour.core.preview.PreviewSavedComponentReference
+import ai.pickyour.core.preview.PreviewSavedComponentStorage
+import ai.pickyour.core.preview.PreviewStoredDraft
+import ai.pickyour.core.preview.PreviewWorkloadInputs
+import ai.pickyour.core.preview.RequiredObjectiveInput
 import android.app.Activity
 import android.text.BidiFormatter
 import android.text.TextDirectionHeuristics
@@ -7,12 +18,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import ai.pickyour.core.preview.FoundationChoiceGap
-import ai.pickyour.core.preview.PreviewFoundationGuidance
-import ai.pickyour.core.preview.PreviewObjectiveGuidance
-import ai.pickyour.core.preview.PreviewStoredDraft
-import ai.pickyour.core.preview.PreviewWorkloadInputs
-import ai.pickyour.core.preview.RequiredObjectiveInput
 
 /** Current local input state only. Fixed/retained reports cannot become a current result here. */
 internal class CurrentDraftSummarySection(
@@ -23,6 +28,8 @@ internal class CurrentDraftSummarySection(
     private var generation: Any? = null
     private val source: TextView
     private val components: TextView
+    /** Whether the acknowledged references are held in the on-device snapshot (Android #104, partial). */
+    private val localStorage: TextView
     private val componentDetails: LinearLayout
     private var detailsRecord: PreviewStoredDraft? = null
     private var detailsExpanded = false
@@ -32,6 +39,14 @@ internal class CurrentDraftSummarySection(
     private val foundations: TextView
     private val actions: LinearLayout
     private val evaluation: TextView
+    private val findings: TextView
+    private class FindingBinding(val token: Any, val record: PreviewStoredDraft?, val enabled: Boolean,
+        val current: () -> Boolean, val review: (String) -> Unit)
+    private var findingBinding: FindingBinding? = null
+    private var findingSlot = 0
+    private var findingButton: Button? = null
+    private var findingRecord: PreviewStoredDraft? = null
+    private var findingSummary: PreviewCurrentFindingSummary? = null
 
     init {
         id = R.id.draft_summary
@@ -47,6 +62,8 @@ internal class CurrentDraftSummarySection(
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }.also(::addView)
         components = TextView(activity).apply { id = R.id.draft_summary_components }.also(::addView)
+        // Attached only while it has something to say, so a hidden line never joins layout or accessibility.
+        localStorage = TextView(activity).apply { id = R.id.draft_summary_local_storage }
         componentDetails = LinearLayout(activity).apply { orientation = VERTICAL }.also(::addView)
         sample = TextView(activity).apply { id = R.id.draft_summary_sample }.also(::addView)
         addView(TextView(activity).apply { setText(R.string.draft_summary_selection_limits) })
@@ -62,6 +79,10 @@ internal class CurrentDraftSummarySection(
             id = R.id.draft_summary_evaluation
             setText(R.string.draft_summary_evaluation_unavailable)
         }.also(::addView)
+        findings = TextView(activity).apply {
+            id = R.id.draft_summary_findings
+            visibility = View.GONE
+        }.also(::addView)
         addView(TextView(activity).apply {
             id = R.id.draft_summary_cost
             setText(R.string.draft_summary_cost_unavailable)
@@ -70,6 +91,53 @@ internal class CurrentDraftSummarySection(
     }
 
     fun currentCheckStatus(text: String) { if (!closed) evaluation.text = text }
+
+    /**
+     * The completed current check for [record], or null when none is current. It is shown only while the
+     * summary describes that same acknowledged record with no pending main-form edits.
+     */
+    fun currentFindings(record: PreviewStoredDraft?, summary: PreviewCurrentFindingSummary?) {
+        if (closed) return
+        findingRecord = record?.takeIf { summary != null }
+        findingSummary = summary?.takeIf { record != null }
+        renderFindings()
+    }
+
+    private fun literal(raw: String) = BidiFormatter.getInstance(activity.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+        .unicodeWrap(CatalogDetailText.literal(activity, raw), TextDirectionHeuristics.LTR)
+
+    /** Replaces only the finding-directed control; the other actions and their generation are untouched. */
+    private fun renderFindings() {
+        findingButton?.let { it.isEnabled = false; actions.removeView(it) }
+        findingButton = null
+        val binding = findingBinding
+        val record = binding?.record
+        val summary = findingSummary?.takeIf { record != null && findingRecord === record }
+        if (binding == null || record == null || summary == null) {
+            findings.text = ""
+            findings.visibility = View.GONE
+            return
+        }
+        findings.text = activity.getString(R.string.draft_summary_findings, record.revision.toString(),
+            summary.failed, summary.failedErrors, summary.failedWarnings, summary.failedInfo,
+            summary.unknown, summary.skipped, summary.passed)
+        findings.visibility = View.VISIBLE
+        val target = summary.target ?: return
+        if (generation !== binding.token) return
+        val button = Button(activity).apply {
+            id = R.id.draft_summary_finding_action
+            text = activity.getString(R.string.draft_summary_finding_action, literal(target.selectionId),
+                literal(target.severity), literal(target.ruleId))
+            minimumHeight = (48 * resources.displayMetrics.density + 0.5f).toInt()
+            isEnabled = binding.enabled && active() && binding.current()
+            setOnClickListener {
+                if (isEnabled && generation === binding.token && findingButton === this && active() && binding.current() &&
+                    findingRecord === record && findingSummary === summary) binding.review(target.selectionId)
+            }
+        }
+        actions.addView(button, findingSlot.coerceIn(0, actions.childCount))
+        findingButton = button
+    }
 
     private fun active() = !closed && alive() && !activity.isFinishing && !activity.isDestroyed
 
@@ -83,14 +151,20 @@ internal class CurrentDraftSummarySection(
     fun close() {
         closed = true
         retireActions()
+        findingBinding = null
+        findingButton = null
+        findingRecord = null
+        findingSummary = null
         detailsRecord = null
         detailsExpanded = false
         detailsToggle = null
         componentDetails.removeAllViews()
+        hideLocalStorage()
     }
 
     /** Inspect only this acknowledged record, including while main-form edits remain pending. */
-    private fun showRecordedComponents(record: PreviewStoredDraft?, token: Any, current: () -> Boolean) {
+    private fun showRecordedComponents(record: PreviewStoredDraft?, storage: PreviewSavedComponentStorage?,
+        token: Any, current: () -> Boolean) {
         if (detailsRecord !== record) detailsExpanded = false
         detailsRecord = record
         detailsToggle = null
@@ -108,8 +182,6 @@ internal class CurrentDraftSummarySection(
             isEnabled = active() && current()
         }.also { detailsToggle = it; componentDetails.addView(it) }
         val body = LinearLayout(activity).apply { orientation = VERTICAL }.also(componentDetails::addView)
-        fun literal(raw: String) = BidiFormatter.getInstance(activity.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
-            .unicodeWrap(CatalogDetailText.literal(activity, raw), TextDirectionHeuristics.LTR)
         fun text(value: String) { body.addView(TextView(activity).apply { text = value }) }
         fun render() {
             toggle.setText(if (detailsExpanded) R.string.draft_summary_hide_components else R.string.draft_summary_show_components)
@@ -117,12 +189,18 @@ internal class CurrentDraftSummarySection(
             if (!detailsExpanded) return
             text(activity.getString(R.string.draft_summary_components_revision, record.revision.toString()))
             text(activity.getString(R.string.draft_summary_components_unresolved))
-            for (selection in selections) {
+            text(localSnapshotLine(storage))
+            for ((index, selection) in selections.withIndex()) {
                 text(activity.getString(R.string.draft_summary_component_record,
                     literal(selection.id), literal(selection.kind), literal(selection.role),
                     literal(selection.catalogItemId), literal(selection.catalogItemVersion),
                     activity.getString(if (selection.enabled) R.string.draft_summary_component_enabled
                         else R.string.draft_summary_component_disabled)))
+                text(activity.getString(when (storage?.states?.getOrNull(index)) {
+                    PreviewLocalComponentStorage.STORED -> R.string.draft_summary_component_local_stored
+                    PreviewLocalComponentStorage.NOT_STORED -> R.string.draft_summary_component_local_not_stored
+                    PreviewLocalComponentStorage.UNKNOWN, null -> R.string.draft_summary_component_local_unknown
+                }))
             }
         }
         toggle.setOnClickListener {
@@ -132,6 +210,39 @@ internal class CurrentDraftSummarySection(
             }
         }
         render()
+    }
+
+    /** Which local snapshot the expanded records were checked against; its recorded date is metadata only. */
+    private fun localSnapshotLine(storage: PreviewSavedComponentStorage?): String {
+        val snapshot = storage?.snapshot
+        return when {
+            storage == null || !storage.loaded -> activity.getString(R.string.draft_summary_local_unknown)
+            snapshot == null -> activity.getString(R.string.draft_summary_local_checked_unrecorded)
+            else -> activity.getString(R.string.draft_summary_local_checked, literal(snapshot.id),
+                snapshot.revision.toString(), literal(snapshot.capturedAt))
+        }
+    }
+
+    /** Shown without expansion so a reference missing from this device is visible before any inspection. */
+    private fun showLocalStorage(record: PreviewStoredDraft?, storage: PreviewSavedComponentStorage?) {
+        val total = record?.components?.selections?.size ?: 0
+        if (record == null || storage == null || total == 0) {
+            hideLocalStorage()
+            return
+        }
+        localStorage.text = when {
+            !storage.loaded -> activity.getString(R.string.draft_summary_local_unknown)
+            storage.notStored == 0 -> activity.resources.getQuantityString(R.plurals.draft_summary_local_all_stored,
+                total, total)
+            else -> activity.resources.getQuantityString(R.plurals.draft_summary_local_some_missing,
+                storage.notStored, storage.notStored, total)
+        }
+        if (localStorage.parent == null) addView(localStorage, indexOfChild(components) + 1)
+    }
+
+    private fun hideLocalStorage() {
+        localStorage.text = ""
+        if (localStorage.parent === this) removeView(localStorage)
     }
 
     fun update(
@@ -144,10 +255,14 @@ internal class CurrentDraftSummarySection(
         reviewInputs: () -> Unit,
         reviewComponents: () -> Unit,
         reviewPlanning: () -> Unit,
+        reviewSelection: (String) -> Unit = {},
+        /** The exact validated on-device snapshot, or null while none is loaded; never a substitute catalog. */
+        localCatalog: PreviewCatalogBrowser? = null,
     ) {
         if (closed || activity.isDestroyed) return
         retireActions()
         actions.removeAllViews()
+        findingButton = null
         val token = Any().also { generation = it }
         val available = state == PlanningDraftState.UNSAVED || state == PlanningDraftState.SAVED ||
             state == PlanningDraftState.PENDING_EDITS
@@ -164,7 +279,13 @@ internal class CurrentDraftSummarySection(
             activity.getString(R.string.draft_summary_component_counts,
                 selected.count { it.enabled }, selected.count { !it.enabled })
         }
-        showRecordedComponents(captured, token, current)
+        val storage = captured?.let { saved ->
+            PreviewSavedComponentStorage.of(localCatalog, saved.components.selections.map {
+                PreviewSavedComponentReference(it.catalogItemId, it.catalogItemVersion)
+            })
+        }
+        showLocalStorage(captured, storage)
+        showRecordedComponents(captured, storage, token, current)
         sample.setText(when {
             !available -> R.string.draft_summary_sample_unavailable
             sampleSelected -> R.string.draft_summary_sample_present
@@ -200,6 +321,11 @@ internal class CurrentDraftSummarySection(
                 R.string.draft_summary_next_input, true, reviewInputs)
             else -> Unit
         }
+        // Ranked after a missing or invalid required input and before the generic component chooser.
+        findingSlot = actions.childCount
+        findingBinding = FindingBinding(token, captured?.takeIf { state == PlanningDraftState.SAVED },
+            canReviewComponents, current, reviewSelection)
+        renderFindings()
         action(R.id.draft_summary_component_action, R.string.draft_summary_review_components,
             canReviewComponents, reviewComponents)
         action(R.id.draft_summary_planning_action, R.string.draft_summary_review_planning,

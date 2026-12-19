@@ -1,7 +1,11 @@
 package ai.pickyour.core.preview
 
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import java.math.BigInteger
 import java.util.Locale
 
 class PreviewCatalogBrowserTest {
@@ -112,5 +116,70 @@ class PreviewCatalogBrowserTest {
         assertNull(PreviewCatalogBrowser.read("{}".toByteArray()))
         assertNull(PreviewCatalogBrowser.read(fixture().toString(Charsets.UTF_8)
             .replace("cat.deployment_mode.fixture", "cat.workload.fixture").toByteArray()))
+    }
+
+    // Android #104 (partial): disclose the exact on-device snapshot and its local coverage.
+    private val mapper = ObjectMapper()
+    private fun edited(change: (ObjectNode) -> Unit): ByteArray =
+        (mapper.readTree(fixture()) as ObjectNode).also(change).let(mapper::writeValueAsBytes)
+
+    @Test fun `read snapshot records its exact recorded identity and complete canonical coverage`() {
+        val catalog = browser()
+        val identity = requireNotNull(catalog.identity)
+        assertEquals("catalog.fixture.1", identity.id)
+        assertEquals(BigInteger.ONE, identity.revision)
+        assertEquals("2026-10-16T09:00:00Z", identity.capturedAt)
+        assertEquals("PreviewCatalogSnapshotIdentity", identity.toString())
+        val coverage = catalog.coverage
+        assertEquals(29, coverage.items)
+        assertEquals(29, coverage.canonicalKinds)
+        assertEquals(PreviewCatalogKinds.all, coverage.kindsWithEntries)
+        assertTrue(coverage.kindsWithoutEntries.isEmpty())
+        assertTrue(PreviewCatalogKinds.all.all { coverage.hasEntries(it.id) })
+    }
+
+    @Test fun `partially covered snapshot names missing kinds instead of presenting an empty or unavailable catalog`() {
+        val partial = requireNotNull(PreviewCatalogBrowser.read(edited { root ->
+            val kept = (root["items"] as ArrayNode).filter { it["kind"].asText() !in setOf("model", "workload") }
+            root.putArray("items").addAll(kept)
+            root.put("id", "catalog.partial.1")
+            root.put("revision", 7)
+        }))
+        assertEquals("catalog.partial.1", partial.identity?.id)
+        assertEquals(BigInteger.valueOf(7), partial.identity?.revision)
+        val coverage = partial.coverage
+        assertEquals(27, coverage.items)
+        assertEquals(29, coverage.canonicalKinds)
+        // Registry order is retained for missing kinds, and present kinds keep theirs.
+        assertEquals(PreviewCatalogKinds.all.filter { it.id in setOf("model", "workload") }, coverage.kindsWithoutEntries)
+        assertEquals(PreviewCatalogKinds.all.filter { it.id !in setOf("model", "workload") }, coverage.kindsWithEntries)
+        assertFalse(coverage.hasEntries("model"))
+        assertFalse(coverage.hasEntries("not-a-kind"))
+        assertEquals(0, partial.browse(PreviewCatalogBrowseState(kind = "model")).total)
+        // An unreadable snapshot has no browser at all: missing data is never converted into zero coverage.
+        assertNull(PreviewCatalogBrowser.read(edited { it.putArray("items") }))
+        assertNull(PreviewCatalogBrowser.read(edited { it.remove("captured_at") }))
+    }
+
+    @Test fun `identity keeps large revisions and literal timestamps without reformatting`() {
+        val large = requireNotNull(PreviewCatalogBrowser.read(edited { root ->
+            root.put("revision", BigInteger("10000000000000000000"))
+            root.put("captured_at", "2026-10-16T09:00:00.123+05:30")
+        }))
+        assertEquals(BigInteger("10000000000000000000"), large.identity?.revision)
+        assertEquals("2026-10-16T09:00:00.123+05:30", large.identity?.capturedAt)
+        assertNotEquals(browser().hash, large.hash)
+    }
+
+    @Test fun `manually constructed rows carry no recorded identity but still report their local coverage`() {
+        val rows = browser().items.filter { it.tier == "T1" }
+        val manual = PreviewCatalogBrowser(hash, rows)
+        assertNull(manual.identity)
+        assertEquals(rows.size, manual.coverage.items)
+        assertEquals(rows.map { it.kind }.distinct().size, manual.coverage.kindsWithEntries.size)
+        assertEquals(29 - manual.coverage.kindsWithEntries.size, manual.coverage.kindsWithoutEntries.size)
+        val empty = PreviewCatalogBrowser(hash, emptyList())
+        assertEquals(0, empty.coverage.items)
+        assertEquals(PreviewCatalogKinds.all, empty.coverage.kindsWithoutEntries)
     }
 }

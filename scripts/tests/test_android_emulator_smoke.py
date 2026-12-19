@@ -536,12 +536,11 @@ class EmulatorSmokeGuardTest(unittest.TestCase):
         device.adb.assert_not_called()
 
     def test_hvf_workflow_artifact_id_download_reaches_the_harness_apk_path(self):
-        # v4.3.0 src/download-artifact.ts treats only a name lookup as a single
-        # artifact download. An ID list needs merge-multiple even with one ID.
-        # Exercise that pinned dependency's extraction rule with the workflow
-        # inputs, including the previously broken default as a negative case.
+        # v8.0.2 src/download-artifact.ts extracts straight into path when name is set,
+        # merge-multiple is true, or artifacts.length === 1 (even without merge-multiple).
+        # Multiple artifact IDs without merge-multiple still nest under artifact_name.
         workflow = (ROOT / ".github/workflows/core.yml").read_text()
-        action = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093"
+        action = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
         matches = re.findall(r"(?m)^      - uses: " + re.escape(action) + r"[^\n]*\n((?:        [^\n]*\n)+)", workflow)
         self.assertEqual(1, len(matches))
         inputs = dict(line.strip().split(":", 1) for line in matches[0].splitlines() if line.startswith("          "))
@@ -558,13 +557,17 @@ class EmulatorSmokeGuardTest(unittest.TestCase):
 
         def extracted_path(options):
             root = Path(options["path"])
-            return (root if options.get("name") or options.get("merge-multiple") == "true"
+            id_count = len([item.strip() for item in options.get("artifact-ids", "").split(",") if item.strip()])
+            return (root if options.get("name") or options.get("merge-multiple") == "true" or id_count == 1
                     else root / artifact_name) / archive_entry
 
         self.assertEqual(expected, extracted_path(inputs))
         without_merge = dict(inputs)
         without_merge.pop("merge-multiple")
-        self.assertNotEqual(expected, extracted_path(without_merge))
+        self.assertEqual(expected, extracted_path(without_merge))
+        two_ids_without_merge = dict(without_merge)
+        two_ids_without_merge["artifact-ids"] = "1,2"
+        self.assertNotEqual(expected, extracted_path(two_ids_without_merge))
 
     def test_hvf_accepts_only_observed_host_support_without_kvm_or_permission_changes(self):
         with patch.dict(os.environ, {"PYAI_EMULATOR_MODE": "hvf", "RUNNER_ENVIRONMENT": "github-hosted",
@@ -2005,8 +2008,8 @@ class EmulatorSmokeGuardTest(unittest.TestCase):
             smoke.write_reports(output, receipt)
             suite = ET.parse(output / "junit.xml").getroot()
             self.assertEqual("1", suite.get("failures"))
-            self.assertEqual("4", suite.get("skipped"))
-            self.assertEqual(4, len(suite.findall("testcase/skipped")))
+            self.assertEqual(str(len(smoke.CASE_IDS)), suite.get("skipped"))
+            self.assertEqual(len(smoke.CASE_IDS), len(suite.findall("testcase/skipped")))
             self.assertEqual("No KVM", suite.find("testcase/failure").text)
 
 
