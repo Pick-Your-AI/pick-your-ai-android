@@ -74,3 +74,37 @@ Source: docs/REPOSITORY_SCOPE.md:163.
 - It is not a release approval. No row grants release, store or production authority.
 - It is not a change proposal. No row asks for a value to be raised or lowered.
 - It does not replace the canonical policy register or the acceptance record.
+
+## Pin review states
+
+Keep observations at their measured revision separate from decisions. A **proposed**
+version is a candidate, with its source and intended compatibility cells recorded; it
+is not supported or installed merely because it appears here. A **verified** candidate
+has reproducible, dated receipts showing successful checks for the exact candidate and
+all required applicable cells, with no unresolved required cells. Retain failures and
+gaps in the review record; unresolved failures or gaps leave the candidate proposed or
+incomplete. Verification is evidence, not receiving acceptance or release authority.
+A **superseded** pin remains identifiable with its earlier evidence, the
+replacement and reason; supersession does not erase shipped-build provenance or imply
+that old clients or saved records can migrate safely.
+
+For each review retain the app/build, API, contract, catalog, rules and price versions,
+SDK/toolchain and platform configuration, source revision, artifact and mapping references,
+reviewer role, trigger, dated receipts, and unresolved cells. Record unknowns as unknown.
+For a service or schema change, assess existing clients and saved records, including
+read, migration, rollback and unavailable-version behavior; do not rewrite historical
+pins or invent contract semantics. Consult the contract owners and accepted migration
+fixtures before asserting compatibility.
+
+### Fictional illustration (not product versions or evidence)
+
+| Pin | State | Review record |
+| --- | --- | --- |
+| Example SDK A.1 | superseded | Example build X retained its A.1 artifact and mapping; A.2 is the proposed replacement. |
+| Example SDK A.2 | proposed | Candidate source and intended test cells recorded; installed-release and migration receipts absent. |
+| Example contract C.1 | verified | Fictional receipt R1 covers a named test matrix only; it does not establish product support. |
+
+A proposed A.2 becomes verified only after its exact candidate and applicable matrix
+have successful receipts and no unresolved required cells. Missing migration evidence
+stays an explicit gap, even if a unit test passes. The example does not establish any
+actual dependency update or shipped build.
