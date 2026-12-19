@@ -1,6 +1,6 @@
 # Pick Your AI — Android Client (pick-your-ai-android)
 
-> Android (Kotlin / Jetpack Compose) client for Pick Your AI that reads and displays frozen-v1 catalog items, pricebooks, cost and resource estimates, evaluation reports, and source-rights records. This file is a repository entry point for agents reading these files on GitHub.
+> The Pick Your AI Android client has an SDK-independent Kotlin/JVM `:core` and an opt-in `:preview` built with platform Android Views. It works with frozen-v1 catalog items, pricebooks, cost and resource estimates, evaluation reports, and source-rights records. This file is a repository entry point for agents reading these files on GitHub.
 
 ## Local references
 
