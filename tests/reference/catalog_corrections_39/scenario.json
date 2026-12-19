@@ -1,0 +1,55 @@
+{
+  "fixture": "android-39-freshness-and-corrections/1",
+  "policies": {
+    "fictional-store": {"max_age_seconds": 172800, "allowed_triggers": ["user_reevaluate"]},
+    "fictional-stock": {"max_age_seconds": 3600, "allowed_triggers": []}
+  },
+  "evidence": {
+    "engine-v1": {"item": "fictional-engine", "release": "1.0", "source": "fictional-publisher", "field": "supports_memory", "kind": "pinned", "as_of": "2030-01-01T00:00:00Z", "value": true},
+    "engine-v1-mirror": {"item": "fictional-engine", "release": "1.0", "source": "fictional-mirror", "field": "supports_memory", "kind": "pinned", "as_of": "2030-01-01T00:00:00Z", "value": true},
+    "engine-v2": {"item": "fictional-engine", "release": "2.0", "source": "fictional-publisher", "field": "supports_memory", "kind": "pinned", "as_of": "2030-01-03T00:00:00Z", "value": true},
+    "engine-v1-c1": {"item": "fictional-engine", "release": "1.0", "source": "fictional-publisher", "field": "supports_memory", "kind": "pinned", "as_of": "2030-01-03T22:00:00Z", "value": false},
+    "engine-v1-c2": {"item": "fictional-engine", "release": "1.0", "source": "fictional-publisher", "field": "supports_memory", "kind": "pinned", "as_of": "2030-01-06T00:00:00Z", "value": "unknown"},
+    "engine-v1-undocumented": {"item": "fictional-engine", "release": "1.0", "source": "fictional-publisher", "field": "supports_tools", "kind": "pinned", "as_of": "2030-01-01T00:00:00Z"},
+    "price-old": {"item": "fictional-engine", "release": "1.0", "source": "fictional-store", "field": "price_minor_units", "kind": "current", "as_of": "2030-01-01T00:00:00Z", "value": 2500},
+    "price-new": {"item": "fictional-engine", "release": "1.0", "source": "fictional-store", "field": "price_minor_units", "kind": "current", "as_of": "2030-01-05T00:00:00Z", "value": 2700},
+    "price-unknown": {"item": "fictional-engine", "release": "1.0", "source": "fictional-store", "field": "price_minor_units", "kind": "current", "as_of": "2030-01-06T00:00:00Z", "value": "unknown"},
+    "stock-old": {"item": "fictional-engine", "release": "1.0", "source": "fictional-stock", "field": "available", "kind": "current", "as_of": "2030-01-01T00:00:00Z", "value": true},
+    "stock-new": {"item": "fictional-engine", "release": "1.0", "source": "fictional-stock", "field": "available", "kind": "current", "as_of": "2030-01-06T00:00:00Z", "value": false},
+    "terms-no-policy": {"item": "fictional-engine", "release": "1.0", "source": "fictional-terms", "field": "terms", "kind": "current", "as_of": "2030-01-01T00:00:00Z", "value": "fixture-terms-a"}
+  },
+  "snapshots": {
+    "snapshot-original": {"engine": "engine-v1", "mirror": "engine-v1-mirror", "price": "price-old", "availability": "stock-old", "terms": "terms-no-policy", "missing_engine": "engine-v1-exact-absent", "missing_field": "engine-v1-undocumented"},
+    "snapshot-first-correction": {"engine": "engine-v1-c1"},
+    "snapshot-new-release": {"engine": "engine-v2"},
+    "snapshot-current-observations": {"price": "price-unknown", "availability": "stock-new"}
+  },
+  "builds": {
+    "saved-build-original": {"snapshot": "snapshot-original", "evaluation": "recorded-evaluation-1"},
+    "saved-build-first-correction": {"snapshot": "snapshot-first-correction", "evaluation": "recorded-evaluation-2"},
+    "saved-build-new-release": {"snapshot": "snapshot-new-release", "evaluation": "recorded-evaluation-3"},
+    "saved-build-current-observations": {"snapshot": "snapshot-current-observations", "evaluation": "recorded-evaluation-4"}
+  },
+  "corrections": [
+    {"id": "notice-1", "original": "engine-v1", "previous": null, "replacement": "engine-v1-c1", "disposition": "superseded", "at": "2030-01-04T00:00:00Z"},
+    {"id": "notice-2", "original": "engine-v1", "previous": "notice-1", "replacement": "engine-v1-c2", "disposition": "superseded", "at": "2030-01-06T00:00:00Z"},
+    {"id": "notice-3", "original": "engine-v1", "previous": "notice-2", "replacement": null, "disposition": "retracted", "at": "2030-01-08T00:00:00Z"}
+  ],
+  "views": {
+    "equal_age_different_policies": {"build": "saved-build-original", "as_of": "2030-01-01T01:00:00Z"},
+    "new_release_leaves_old_pin": {"build": "saved-build-original", "as_of": "2030-01-03T00:00:00Z"},
+    "first_correction": {"build": "saved-build-original", "as_of": "2030-01-04T00:00:00Z"},
+    "superseded_correction": {"build": "saved-build-original", "as_of": "2030-01-06T00:00:00Z"},
+    "reopened_first_correction": {"build": "saved-build-first-correction", "as_of": "2030-01-06T00:00:00Z"},
+    "new_release_own_pin": {"build": "saved-build-new-release", "as_of": "2030-01-06T00:00:00Z"},
+    "withdrawn_evidence": {"build": "saved-build-original", "as_of": "2030-01-08T00:00:00Z"},
+    "fresh_unknown_and_explicit_false": {"build": "saved-build-current-observations", "as_of": "2030-01-06T00:00:00Z"}
+  },
+  "previews": {
+    "explicit_price_change": {"build": "saved-build-original", "snapshot": "snapshot-original", "link": "price", "candidate": "price-new", "as_of": "2030-01-06T00:00:00Z", "trigger": "user_reevaluate"},
+    "explicit_correction": {"build": "saved-build-original", "snapshot": "snapshot-original", "link": "engine", "candidate": "engine-v1-c1", "as_of": "2030-01-04T00:00:00Z", "trigger": "user_reevaluate"},
+    "superseded_correction_denied": {"build": "saved-build-original", "snapshot": "snapshot-original", "link": "engine", "candidate": "engine-v1-c1", "as_of": "2030-01-06T00:00:00Z", "trigger": "user_reevaluate"},
+    "unknown_correction_denied": {"build": "saved-build-original", "snapshot": "snapshot-original", "link": "engine", "candidate": "engine-v1-c2", "as_of": "2030-01-06T00:00:00Z", "trigger": "user_reevaluate"},
+    "inference_denied": {"build": "saved-build-original", "snapshot": "snapshot-original", "link": "engine", "candidate": "engine-v1-c1", "as_of": "2030-01-04T00:00:00Z", "trigger": "run_inference"}
+  }
+}
