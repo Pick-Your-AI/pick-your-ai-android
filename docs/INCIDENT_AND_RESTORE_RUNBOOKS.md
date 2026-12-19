@@ -17,8 +17,8 @@ What this repository provides today (measured at `c948b709`):
 - The release build variant is disabled: `preview/build.gradle.kts:34` sets
   `beforeVariants(selector().withBuildType("release")) { it.enable = false }`. The
   repository produces only the synthetic preview build (versionCode 1,
-  versionName "0.0.1-synthetic", `preview/build.gradle.kts:20-21`; minSdk 26,
-  `:18`).
+  versionName "0.0.1-synthetic", `preview/build.gradle.kts:20-21`;
+  minSdk 26 (`preview/build.gradle.kts:18`) and targetSdk 35 (`preview/build.gradle.kts:19`)).
 - Staging and production are refused at build time: `preview/build.gradle.kts:9`
   throws "Android real-data configuration is unavailable ... required by #35/#57."
 - The client has a fail-closed environment-admission gate, not a kill-switch:
@@ -121,7 +121,7 @@ What this repository provides today (measured at `c948b709`):
 - Stored drafts are bounded and deletable, but deletion is not erasure:
   `core/src/main/kotlin/ai/pickyour/core/drafts/LocalDraftStore.kt` stores private
   local envelopes through the atomic artifact cache, bounded by `MAX_BYTES =
-  1_048_576` (1 MiB, `:291`) and `MAX_HISTORY = 128` (`:292`). There is no
+  1_048_576` (1 MiB, `LocalDraftStore.kt:291`) and `MAX_HISTORY = 128` (`:292`). There is no
   artifact-eviction policy or aggregate disk quota, and "successful deletion does
   not promise forensic erasure or removal of external copies."
 - Backup and data extraction are disabled in the preview app:

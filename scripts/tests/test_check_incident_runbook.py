@@ -42,7 +42,57 @@ class RealRunbookPassesTest(unittest.TestCase):
         total += check.check_sections(_runbook_text(ROOT))
         total += check.check_counts_recomputed(ROOT, _runbook_text(ROOT))
         # Exact count: a check that silently returns 0 cannot pass.
-        self.assertEqual(63, total)
+        self.assertEqual(73, total)
+
+
+class EvidenceTest(unittest.TestCase):
+    def test_both_range_endpoints_must_resolve_in_order(self):
+        text = _runbook_text(ROOT)
+        for citation in ("PreviewCatalogPinResolver.kt:59-61", ":36-39"):
+            for span in ("0-1", "39-36", "36-99999", "36-"):
+                with self.subTest(citation=citation, span=span):
+                    broken = text.replace(citation, citation.split(":")[0] + ":" + span)
+                    self.assertNotEqual(text, broken)
+                    with self.assertRaises(check.RunbookCheckFailure):
+                        check.check_runbook_citations(ROOT, broken)
+
+    def test_alias_cannot_replace_a_lost_range(self):
+        text = _runbook_text(ROOT)
+        broken = text.replace("FrozenDeploymentManifest.kt:14-16", "FrozenDeploymentManifest.kt:18-20")
+        with self.assertRaisesRegex(check.RunbookCheckFailure, "expected at least"):
+            check.check_runbook_citations(ROOT, broken)
+
+    def test_relative_citations_need_a_local_source(self):
+        text = _runbook_text(ROOT)
+        for suffix in ("\n\nSee `:18`.", "\n- New item `:18`."):
+            with self.subTest(suffix=suffix), self.assertRaises(check.RunbookCheckFailure):
+                check.check_runbook_citations(ROOT, text + suffix)
+
+    def test_sdk_values_and_their_exact_source_lines_are_required(self):
+        text = _runbook_text(ROOT)
+        for label, value, line in (("minSdk", 26, 18), ("targetSdk", 35, 19)):
+            claim = f"{label} {value} (`preview/build.gradle.kts:{line}`)"
+            self.assertIn(claim, text)
+            for replacement in ("", claim.replace(str(value), str(value + 1)),
+                                claim.replace(f":{line}", ":15")):
+                with self.subTest(label=label, replacement=replacement):
+                    with self.assertRaises(check.RunbookCheckFailure):
+                        check.check_doc_values(ROOT, text.replace(claim, replacement))
+
+    def test_changed_sdk_source_fails_even_with_unchanged_runbook(self):
+        rel = "preview/build.gradle.kts"
+        original = (ROOT / rel).read_text(encoding="utf-8")
+        for label, value in (("minSdk", 26), ("targetSdk", 35)):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / rel
+                path.parent.mkdir()
+                assignment = f"{label} = {value}"
+                for mutant in (f"{label} = {value + 1}", f"// {assignment}", f"{assignment} + 1"):
+                    changed = original.replace(assignment, mutant)
+                    self.assertNotEqual(original, changed)
+                    path.write_text(changed, encoding="utf-8")
+                    with self.assertRaisesRegex(check.RunbookCheckFailure, label):
+                        check.check_label_value(Path(tmp))
 
 
 class RedCaseTest(unittest.TestCase):
