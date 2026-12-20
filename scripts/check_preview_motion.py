@@ -92,7 +92,9 @@ def strip_source(text: str, templates: bool = False) -> str:
         """Keep the expression after "${" at index; return the offset after its "}"."""
         depth = 1
         while index < length and depth:
-            if text.startswith('"""', index) or text[index] in "\"'":
+            if text.startswith(("//", "/*"), index):
+                index = skip_comment(index)
+            elif text.startswith('"""', index) or text[index] in "\"'":
                 index = skip_literal(index)
             elif text[index] == "{":
                 depth, index = depth + 1, index + 1
@@ -124,14 +126,12 @@ def strip_source(text: str, templates: bool = False) -> str:
         blank(segment, min(index, length))
         return length
 
-    index = 0
-    while index < length:
+    def skip_comment(index: int) -> int:
+        """Blank a comment in ordinary code or a Kotlin template expression."""
         if text.startswith("//", index):
             end = text.find("\n", index)
             end = length if end < 0 else end
-            blank(index, end)
-            index = end
-        elif text.startswith("/*", index):
+        else:
             # Kotlin block comments nest; Java ones do not contain "/*" in practice.
             depth, end = 1, index + 2
             while end < length and depth:
@@ -141,8 +141,13 @@ def strip_source(text: str, templates: bool = False) -> str:
                     depth, end = depth - 1, end + 2
                 else:
                     end += 1
-            blank(index, end)
-            index = end
+        blank(index, end)
+        return end
+
+    index = 0
+    while index < length:
+        if text.startswith(("//", "/*"), index):
+            index = skip_comment(index)
         elif text.startswith('"""', index) or text[index] in "\"'":
             index = skip_literal(index)
         else:
