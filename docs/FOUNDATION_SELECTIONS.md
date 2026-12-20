@@ -132,3 +132,36 @@ T0/T1 readiness. Real catalog/price/source evidence, product forms, installed
 lifecycle qualification and full domain/UX receiving acceptance retain their
 separate requirements. The canonical durable snapshot archive/UI continuation
 remains with the existing #26 owner.
+
+## Required foundation guidance
+
+A later [#83](https://github.com/Pick-Your-AI/pick-your-ai-android/issues/83)
+slice shows which required T0/T1 choices are still unanswered, separately from
+compatibility findings. `DraftFoundationRequirement` holds the four kinds and the
+`primary` role that frozen `rule.required.foundation` checks. Snapshot preparation
+and `PreviewFoundationGuidance` both read that one list, and a Core test pins it
+to the frozen baseline ruleset.
+
+For one acknowledged revision, each kind without exactly one enabled `primary`
+selection is reported with one of three gaps:
+
+| Gap | Meaning |
+| --- | --- |
+| `NOT_SELECTED` | No selection of this kind is recorded |
+| `NOT_ENABLED` | Selections of this kind are recorded, but all are disabled |
+| `NO_ENABLED_PRIMARY` | An enabled selection exists, but none of the enabled ones has the `primary` role |
+
+The current draft summary lists the gaps in frozen order with the saved revision
+number and says that this is incomplete input, not a compatibility failure. When
+none are missing it says the four choices are present and that compatibility,
+placement and overall readiness have not been evaluated. Unsaved, loading and
+unconfirmed drafts show the line as unavailable. Pending main-form edits leave it
+unchanged until a save is acknowledged.
+
+The guidance is read-only. It never picks, enables or re-roles a selection, never
+evaluates the ruleset, and adds no stored field, contract change or history entry.
+A Core test checks that it names exactly the kinds that snapshot preparation
+withholds as `MISSING_FOUNDATION` for the same selections. Optional extra
+selections, such as a second enabled model with another role, do not affect it.
+The #37 placement and applicability decisions, real-data mode and receiving review
+listed above are still open.

@@ -36,6 +36,12 @@ counts. Empty optional workload values remain unanswered. Answering those three
 fields does not establish overall T0/T1, compatibility or deployment readiness.
 Unfinished forms remain saveable whenever the existing editor permits it.
 
+`PreviewFoundationGuidance` adds one separate line for the four kinds that frozen
+`rule.required.foundation` names: workload, deployment mode, model and context
+policy. See [required foundation guidance](FOUNDATION_SELECTIONS.md#required-foundation-guidance).
+It reads only the acknowledged revision's selections, so pending main-form edits
+do not change it, and unsaved or loading drafts show it as unavailable.
+
 ## Inspecting saved components
 
 The saved-component summary can be expanded without opening an editor. Every
