@@ -87,6 +87,21 @@ class PreviewMotionTest(unittest.TestCase):
         java = ACTIVITY.replace(".kt", ".java")
         self.assertEqual([], codes({java: 'String s = "${view.animate()}";\n'}))
 
+    def test_comments_inside_kotlin_templates_are_not_motion(self):
+        source = ('val label = "Count: ${/* old /* view.animate() */ call */ count}"\n'
+                  'val hint = """${\n    // no smoothScrollTo here\n    count\n}"""\n')
+        self.assertEqual([], codes({ACTIVITY: source}))
+
+    def test_braces_in_template_comments_do_not_hide_motion(self):
+        for comment in ("// }", "/* } */"):
+            with self.subTest(comment=comment):
+                source = ('val moved = """${\n'
+                          f'    {comment}\n'
+                          '    target.requestRectangleOnScreen(rect, false)\n'
+                          '}"""\n')
+                findings, _ = check.check_source(ACTIVITY, source)
+                self.assertEqual([check.Finding("ANIMATED_SCROLL_REQUEST", ACTIVITY, 3)], findings)
+
     def test_focus_scrolls_must_be_immediate(self):
         accepted = "target.requestRectangleOnScreen(android.graphics.Rect(0, 0, target.width, target.height), true)\n"
         directory, root = tree({ACTIVITY: accepted})
