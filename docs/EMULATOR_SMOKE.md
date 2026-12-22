@@ -928,8 +928,8 @@ finishes that moving gesture with `ACTION_UP`; the same tag's
 can then fling above its minimum velocity. Consecutive hierarchy scans therefore
 have no source-level guarantee of overlapping viewports.
 
-The correction sends one `input mouse scroll X Y --axis VSCROLL,-2` event when
-scanning down and `VSCROLL,2` when scanning up. The cited input implementation
+The correction sends one `input mouse scroll X Y --axis VSCROLL,-4` event when
+scanning down and `VSCROLL,4` when scanning up. The cited input implementation
 injects one `ACTION_SCROLL` and waits for its dispatch. ScrollView applies the
 vertical factor, clips the resulting offset to its range and scrolls
 synchronously. Although it calls
@@ -942,15 +942,19 @@ track X, Y and SCROLL, without VSCROLL velocity. The
 returns zero for that unsupported velocity. This supports the selected mouse
 wheel path without a touch-release fling in the inspected source. The source's
 [default vertical factor](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/res/res/values/config.xml)
-is 64dp, making two units 128dp before clipping. The actual image's factor,
-resource overlays and viewport are not measured by these source reads; an exact
-source/binary equivalence or successful installed navigation is not asserted.
+is 64dp, making four units 256dp (`448px` at `280dpi`, keeping overlap within
+the `678px` unobstructed landscape viewport) before clipping. The actual image's
+factor, resource overlays and viewport are not measured by these source reads;
+an exact source/binary equivalence or successful installed navigation is not
+asserted.
 
 Each search inspects a fresh initial hierarchy and the result of every wheel
-event, including the final permitted event. It allows at most 64 events in each
-direction, resets its previous-viewport comparison before scanning down, and
-stops a direction when consecutive parsed hierarchies are identical. A missing
-control still fails after the bounded scan. Non-scrolling searches retain their
+event, including the final permitted event. It allows at most 32 events in each
+direction (preserving the 128-unit scan reach), reuses the already-observed
+unchanged hierarchy when switching directions instead of taking a duplicate
+snapshot, and stops early when no `ScrollView` is present or when consecutive
+parsed hierarchies are identical. A missing control still fails after the
+bounded scan. Non-scrolling searches retain their
 eight fresh observations and 250-millisecond waits. There is no timeout, launch,
 HOME-readiness, case, selector, app, image, display-profile or ACL change. The
 wheel command itself must return an integer zero and complete empty stdout and

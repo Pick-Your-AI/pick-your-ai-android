@@ -72,8 +72,8 @@ HOME_FOCUS_QUERY = ("shell", "dumpsys", "-t", "3", "activity", "activities")
 HOME_ROOT_ATTEMPT_LIMIT = 3
 NAVIGATION_READINESS_ATTEMPT_LIMIT = 36
 HOME_ROOT_UNAVAILABLE = "ERROR: null root node returned by UiTestAutomationBridge.\n"
-UI_SCROLL_WHEEL_UNITS = 2
-UI_SCROLL_MAX_STEPS = 64
+UI_SCROLL_WHEEL_UNITS = 4
+UI_SCROLL_MAX_STEPS = 32
 UI_ROTATION_TIMEOUT_SECONDS = 30
 UI_ROTATION_STATE_TEXT_LIMIT = 65536
 ROTATION_STATE_QUERY = ("shell", "dumpsys", "-t", "3", "activity", "activities")
@@ -2476,20 +2476,26 @@ class Ui:
         started = time.monotonic()
         try:
             directions = ((False, UI_SCROLL_MAX_STEPS), (True, UI_SCROLL_MAX_STEPS)) if scroll else ((False, 7),)
+            reused = None
+            no_scroll_container = False
             for direction, limit in directions:
                 previous = None
                 # Inspect the initial viewport and every resulting viewport,
                 # including the one after the final permitted wheel event.
                 for step in range(limit + 1):
-                    root = self.snapshot()
-                    current = ET.tostring(root)
+                    if step == 0 and reused is not None:
+                        root, current = reused
+                        reused = None
+                    else:
+                        root = self.snapshot()
+                        current = ET.tostring(root)
+                        attempt["snapshots"] += 1
                     texts = [item.get("text") for item in root.iter("node") if visible(item) and item.get("text")]
                     frame = {"direction": ("down" if direction else "up") if scroll else "wait",
                              "step": step, "snapshot_sequence": self.observations["attempted"],
                              "parsed_xml_sha256": hashlib.sha256(current).hexdigest(),
                              "visible_label_count": len(texts), "visible_labels": [text[:120] for text in texts[:24]],
                              "visible_labels_truncated": len(texts) > 24 or any(len(text) > 120 for text in texts[:24])}
-                    attempt["snapshots"] += 1
                     attempt["recent_frames"].append(frame)
                     del attempt["recent_frames"][:-16]
                     bars = system_bar_bounds(root)
@@ -2510,16 +2516,21 @@ class Ui:
                         continue
                     if current == previous:
                         frame["result"] = "unchanged"
+                        reused = (root, current)
                         break
                     if step == limit:
                         frame["result"] = "step_limit"
+                        reused = (root, current)
                         break
                     if not self.scroll(root, direction, observation=frame.setdefault("wheel_command", {})):
                         frame["result"] = "no_scroll_container"
+                        no_scroll_container = True
                         break
                     attempt["wheel_events"] += 1
                     frame["result"] = "scrolled"
                     previous = current
+                if no_scroll_container:
+                    break
             raise SmokeFailure("UI control not found: " + description)
         except Exception as error:
             attempt.update(status="failed", error={"type": type(error).__name__, "message": bounded_text(str(error), 1200)})

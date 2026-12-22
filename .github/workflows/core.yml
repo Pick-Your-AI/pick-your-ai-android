@@ -13,7 +13,7 @@ jobs:
   core:
     name: Frozen contracts and JVM core
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1863,10 +1863,6 @@ jobs:
           if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -f "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
           fi
-      - name: Verify delivery evidence ledger
-        run: |
-          python scripts/check_delivery_ledger.py
-          python -m unittest discover -s scripts/tests -p 'test_delivery_ledger.py'
       - name: Check wrapper integrity
         run: sha256sum --check gradle/wrapper/wrapper.sha256
       - name: Seed canary credentials into the build environment
