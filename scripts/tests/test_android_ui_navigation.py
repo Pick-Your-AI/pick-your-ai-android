@@ -72,27 +72,27 @@ class UiNavigationGuardTest(unittest.TestCase):
         with patch.object(ui, "snapshot", side_effect=document.snapshot):
             found = ui.text("Save locally", kind=smoke.BUTTON)
         self.assertEqual("SAVE LOCALLY", found.get("text"))
-        self.assertEqual([0, 0, 0, 128, 256], document.offsets)
-        self.assertEqual(3, len(document.commands))
+        self.assertEqual([0, 0, 256], document.offsets)
+        self.assertEqual(2, len(document.commands))
         self.assertTrue(all(command[:4] == ("shell", "input", "mouse", "scroll") for command in document.commands))
         search = receipt["ui_hierarchy_observations"]["navigation"]["last_search"]
         self.assertEqual("found", search["status"])
-        self.assertEqual(["scrolled", "unchanged", "scrolled", "scrolled", "found"],
+        self.assertEqual(["scrolled", "unchanged", "scrolled", "found"],
                          [frame["result"] for frame in search["recent_frames"]])
 
-    def test_viewport_after_the_sixty_fourth_event_is_checked_before_failure(self):
+    def test_viewport_after_the_thirty_second_event_is_checked_before_failure(self):
         # Before the final event, the control is just outside the viewport.
-        target = 63 * 128 + 400 + 1
+        target = 31 * 256 + 400 + 1
         document, receipt = ScrollDocument(target=target, extent=12000), {}
         ui = smoke.Ui(document, Path("unused"), receipt)
         with patch.object(ui, "snapshot", side_effect=document.snapshot):
             self.assertEqual("SAVE LOCALLY", ui.text("Save locally", kind=smoke.BUTTON).get("text"))
-        down = [c for c in document.commands if c[-1] == "VSCROLL,-2"]
-        self.assertEqual(64, len(down))
+        down = [c for c in document.commands if c[-1] == "VSCROLL,-4"]
+        self.assertEqual(32, len(down))
         self.assertEqual(8192, document.offsets[-1])
         search = receipt["ui_hierarchy_observations"]["navigation"]["last_search"]
-        self.assertEqual(67, search["snapshots"])
-        self.assertEqual({"direction": "down", "step": 64, "result": "found"},
+        self.assertEqual(34, search["snapshots"])
+        self.assertEqual({"direction": "down", "step": 32, "result": "found"},
                          {key: search["recent_frames"][-1][key] for key in ("direction", "step", "result")})
         self.assertNotIn("wheel_command", search["recent_frames"][-1])
 
@@ -102,9 +102,9 @@ class UiNavigationGuardTest(unittest.TestCase):
         with patch.object(ui, "snapshot", side_effect=document.snapshot):
             with self.assertRaisesRegex(smoke.SmokeFailure, "UI control not found: Save locally"):
                 ui.text("Save locally", kind=smoke.BUTTON)
-        self.assertEqual(64, sum(c[-1] == "VSCROLL,2" for c in document.commands))
-        self.assertEqual(64, sum(c[-1] == "VSCROLL,-2" for c in document.commands))
-        self.assertEqual(130, document.snapshots)
+        self.assertEqual(32, sum(c[-1] == "VSCROLL,4" for c in document.commands))
+        self.assertEqual(32, sum(c[-1] == "VSCROLL,-4" for c in document.commands))
+        self.assertEqual(65, document.snapshots)
         search = receipt["ui_hierarchy_observations"]["navigation"]["last_search"]
         self.assertEqual("failed", search["status"])
         self.assertEqual("step_limit", search["recent_frames"][-1]["result"])
@@ -117,8 +117,8 @@ class UiNavigationGuardTest(unittest.TestCase):
         with patch.object(ui, "snapshot", side_effect=document.snapshot):
             with self.assertRaises(smoke.SmokeFailure):
                 ui.text("Save locally", kind=smoke.BUTTON)
-        self.assertEqual(1, sum(c[-1] == "VSCROLL,2" for c in document.commands))
-        self.assertLess(sum(c[-1] == "VSCROLL,-2" for c in document.commands), 64)
+        self.assertEqual(1, sum(c[-1] == "VSCROLL,4" for c in document.commands))
+        self.assertLess(sum(c[-1] == "VSCROLL,-4" for c in document.commands), 32)
         self.assertEqual(1800, document.offsets[-1])
         search = receipt["ui_hierarchy_observations"]["navigation"]["last_search"]
         self.assertEqual("unchanged", search["recent_frames"][-1]["result"])
@@ -175,7 +175,7 @@ class UiNavigationGuardTest(unittest.TestCase):
                     device.adb.return_value = subprocess.CompletedProcess([], 0, "", "")
                     self.assertTrue(smoke.Ui(device, Path("unused"), {}).scroll(root, True, observation=observed))
                     device.adb.assert_called_once_with("shell", "input", "mouse", "scroll", *expected,
-                                                       "--axis", "VSCROLL,-2", timeout=30, check=False)
+                                                       "--axis", "VSCROLL,-4", timeout=30, check=False)
                     self.assertNotEqual(observed["scroll_view_bounds"], observed["unobscured_scroll_bounds"])
 
     def test_foreign_duplicate_invalid_or_ambiguous_bars_fail_before_device_input(self):
@@ -260,7 +260,7 @@ class UiNavigationGuardTest(unittest.TestCase):
     def test_wheel_point_stays_inside_observed_bounds_and_direction_is_explicit(self):
         for box, expected in (("[10,30][710,1030]", ("698", "530")),
                               ("[10,30][11,31]", ("10", "30"))):
-            for down, axis in ((False, "VSCROLL,2"), (True, "VSCROLL,-2")):
+            for down, axis in ((False, "VSCROLL,4"), (True, "VSCROLL,-4")):
                 with self.subTest(box=box, down=down):
                     device, observed = Mock(spec=smoke.Device), {}
                     device.adb.return_value = subprocess.CompletedProcess([], 0, "", "")
@@ -345,6 +345,30 @@ class UiNavigationGuardTest(unittest.TestCase):
         self.assertTrue(frame["visible_labels_truncated"])
         self.assertEqual(24, len(frame["visible_labels"]))
         self.assertTrue(all(len(text) == 120 for text in frame["visible_labels"]))
+
+    def test_direction_switch_reuses_unchanged_hierarchy_without_duplicate_snapshot(self):
+        document, receipt = ScrollDocument(target=450, offset=0), {}
+        ui = smoke.Ui(document, Path("unused"), receipt)
+        with patch.object(ui, "snapshot", side_effect=document.snapshot):
+            found = ui.text("Save locally", kind=smoke.BUTTON)
+        self.assertEqual("SAVE LOCALLY", found.get("text"))
+        self.assertEqual(3, document.snapshots)
+        self.assertEqual([("shell", "input", "mouse", "scroll", "288", "200", "--axis", "VSCROLL,4"),
+                          ("shell", "input", "mouse", "scroll", "288", "200", "--axis", "VSCROLL,-4")],
+                         document.commands)
+
+    def test_missing_scroll_container_stops_without_second_direction_snapshot(self):
+        device, receipt = Mock(spec=smoke.Device), {}
+        ui = smoke.Ui(device, Path("unused"), receipt)
+        flat = ET.Element("hierarchy", rotation="0")
+        flat.append(node("Unrelated label"))
+        with patch.object(ui, "snapshot", return_value=flat) as snapshot:
+            with self.assertRaisesRegex(smoke.SmokeFailure, "UI control not found: Save locally"):
+                ui.text("Save locally", kind=smoke.BUTTON)
+        self.assertEqual(1, snapshot.call_count)
+        device.adb.assert_not_called()
+        search = receipt["ui_hierarchy_observations"]["navigation"]["last_search"]
+        self.assertEqual(["no_scroll_container"], [f["result"] for f in search["recent_frames"]])
 
 
 if __name__ == "__main__":
