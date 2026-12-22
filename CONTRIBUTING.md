@@ -8,7 +8,7 @@ Use a scoped branch, signed commits and a pull request. Obtain independent recei
 
 ## Access, branches and reviews
 
-Early contributors push branches named `contrib/<your-login>/<topic>` to this repository; other contributors work from a fork. Every pull request into `main` needs one approval from someone other than its author, and only maintainers merge. The [organization contributing rules](https://github.com/Pick-Your-AI/.github/blob/main/CONTRIBUTING.md) define roles, credentials and enforcement.
+Early contributors push branches named `contrib/<your-login>/<topic>` to this repository; other contributors work from a fork. Every pull request into `main` needs approvals from two different reviewers other than the author, and only maintainers merge. The [organization contributing rules](https://github.com/Pick-Your-AI/.github/blob/main/CONTRIBUTING.md) define roles, credentials and enforcement.
 
 The organization's team model assigns Triage to the `Mobile Apps` parent team and Write to the `Android` child team. Triage permits issue and pull-request triage but does not itself grant push access. `Lead Maintainers - Mobile Apps` receives team-granted Admin access; organization owners retain their repository administration rights, and a person's effective access can also include other grants. Early Contributors use their Write access only for their `contrib/<your-login>/<topic>` branches. Team membership and settings are managed by organization owners and designated GitHub team maintainers under the [accepted delegation record](https://github.com/Pick-Your-AI/.github/issues/18); repository Admin access and operational ownership are separate.
 
