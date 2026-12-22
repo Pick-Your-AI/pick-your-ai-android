@@ -1495,7 +1495,49 @@ jobs:
         run: |
           python - <<'PYAGENT'
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
+          def require_report_structure(suite):
+              allowed = {'name', 'tests', 'failures', 'errors', 'skipped', 'time', 'timestamp', 'hostname'}
+              required = {'name', 'tests', 'failures', 'errors', 'skipped'}
+              if suite.tag != 'testsuite' or not required <= set(suite.attrib) or set(suite.attrib) - allowed:
+                  raise SystemExit('Unsupported typed Core suite structure')
+              if any(re.fullmatch(r'0|[1-9][0-9]*', suite.attrib[key]) is None for key in ('tests', 'failures', 'errors', 'skipped')):
+                  raise SystemExit('Malformed typed Core result counter')
+              def whitespace(value):
+                  return value is None or not value.strip()
+              def output(node):
+                  if node.attrib or len(node):
+                      raise SystemExit('Structured content inside typed Core output')
+              if not whitespace(suite.text):
+                  raise SystemExit('Unexpected typed Core suite text')
+              metadata = set()
+              for child in suite:
+                  if not whitespace(child.tail):
+                      raise SystemExit('Unexpected typed Core result text')
+                  if child.tag != 'testcase':
+                      if child.tag in metadata:
+                          raise SystemExit('Repeated typed Core metadata')
+                      metadata.add(child.tag)
+                  if child.tag in {'system-out', 'system-err'}:
+                      output(child)
+                  elif child.tag == 'properties':
+                      if child.attrib or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core properties')
+                      for prop in child:
+                          if prop.tag != 'property' or set(prop.attrib) != {'name', 'value'} or len(prop) or not whitespace(prop.text) or not whitespace(prop.tail):
+                              raise SystemExit('Structured content inside typed Core properties')
+                  elif child.tag == 'testcase':
+                      if not {'name', 'classname'} <= set(child.attrib) or set(child.attrib) - {'name', 'classname', 'time'} or not whitespace(child.text):
+                          raise SystemExit('Malformed typed Core testcase')
+                      seen = set()
+                      for result in child:
+                          if result.tag not in {'system-out', 'system-err'} or result.tag in seen or not whitespace(result.tail):
+                              raise SystemExit('Failed, skipped or unknown typed Core result')
+                          seen.add(result.tag)
+                          output(result)
+                  else:
+                      raise SystemExit('Unknown or misplaced typed Core report element')
           required = {
               'ai.pickyour.core.preview.PreviewAgentFrameworkSettingsTest': {
                   'fieldsMatchTheOptionalFrozenTypesAndBoundsWithoutAddedRelations()',
@@ -1522,13 +1564,16 @@ jobs:
               module = 'core' if qualified.startswith('ai.pickyour.core.') else 'preview'
               task = 'test' if module == 'core' else 'testDebugUnitTest'
               suite = ET.parse(pathlib.Path(module) / 'build/test-results' / task / ('TEST-' + qualified + '.xml')).getroot()
+              require_report_structure(suite)
               cases = suite.findall('testcase')
-              identities = [(case.attrib['classname'], case.attrib['name']) for case in cases]
-              if suite.attrib['name'] != qualified or set(identities) != {(qualified, name) for name in expected} or len(identities) != len(expected):
+              if suite.attrib['name'] != qualified or any(case.attrib['classname'] != qualified for case in cases):
+                  raise SystemExit('Wrong typed agent-framework regression report')
+              names = [case.attrib['name'] for case in cases]
+              if set(names) != expected or len(names) != len(expected):
                   raise SystemExit('Missing, unexpected or repeated typed agent-framework regression')
-              if int(suite.attrib['tests']) != len(cases) or any(int(suite.attrib.get(key, '0')) != 0 for key in ('failures', 'errors', 'skipped')):
+              if int(suite.attrib['tests']) != len(cases) or any(int(suite.attrib[key]) != 0 for key in ('failures', 'errors', 'skipped')):
                   raise SystemExit('Typed agent-framework totals do not match passing execution')
-              if any(case.findall('failure') or case.findall('error') or case.findall('skipped') for case in cases):
+              if any(case.find(tag) is not None for case in cases for tag in ('failure', 'error', 'skipped')):
                   raise SystemExit('Typed agent-framework regression did not pass')
               print(f'Verified {len(cases)} {qualified} cases; no installed-device claim')
           PYAGENT
