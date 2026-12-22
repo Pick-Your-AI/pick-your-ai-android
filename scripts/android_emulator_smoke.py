@@ -1968,7 +1968,7 @@ def retain_taskbar_recapture(device: Device, output: Path, state: dict, name: st
     state.setdefault("taskbar_recaptures", {})[name] = capture
     started = time.monotonic()
     if started < deadline:
-        second = {"attempt": 2, "phase": first["phase"], "command": {"timeout_seconds": deadline - started},
+        second = {"attempt": 2, "phase": first["phase"], "command": {"timeout_seconds": min(5.0, deadline - started)},
                   "png_sha256": first["png_sha256"], "xml_sha256": first["xml_sha256"],
                   "retained_text_file": name + ".taskbar-attempt-2.txt",
                   "timing": {"clock": "host_monotonic", "start": started}}
@@ -1993,11 +1993,13 @@ def taskbar_recapture_passes(state: dict, name: str, output: Path | None) -> boo
             and capture["attempts"][0] == first and taskbar_read_passes(first)
             and not taskbar_state_fields_pass(first["command"]["stdout_tail"])
             and first.get("parser_passed") is False
-            and system_bar_interval_passes(capture["timing"], 5)
+            and isinstance(capture.get("timing"), dict) and set(capture["timing"]) == {"clock", "start", "end"}
+            and capture["timing"].get("clock") == "host_monotonic"
+            and all(type(capture["timing"].get(key)) is float and math.isfinite(capture["timing"][key]) for key in ("start", "end"))
             and type(capture["deadline"]) is float and math.isfinite(capture["deadline"])
             and capture["deadline"] == first["timing"]["start"] + 5
             and capture["timing"]["start"] == first["timing"]["start"]
-            and capture["timing"]["end"] <= capture["deadline"]):
+            and 0 <= capture["timing"]["start"] <= capture["timing"]["end"] <= capture["deadline"]):
         return False
     for suffix, limit in (("png", SYSTEM_BAR_PNG_LIMIT), ("xml", 262144)):
         data = bounded_diagnostic_bytes(output, name + "." + suffix, limit)
@@ -2012,7 +2014,7 @@ def taskbar_recapture_passes(state: dict, name: str, output: Path | None) -> boo
                 and all(row.get(key) == state["window_observations"][name].get(key) for key in ("png_sha256", "xml_sha256"))
                 and previous_end <= row["timing"]["start"] <= row["timing"]["end"] <= capture["timing"]["end"]
                 and row["command"]["seconds"] == row["timing"]["end"] - row["timing"]["start"]
-                and row["command"].get("timeout_seconds") == capture["deadline"] - row["timing"]["start"]
+                and row["command"].get("timeout_seconds") == (5 if number == 1 else min(5.0, capture["deadline"] - row["timing"]["start"]))
                 and 0 < row["command"]["timeout_seconds"] <= 5
                 and row["command"]["seconds"] <= row["command"]["timeout_seconds"]
                 and row.get("retained_text_file") == stem

@@ -1,6 +1,7 @@
 """Benign offline diagnostic fixtures; never run ADB, fork, signal or alter a host."""
 import copy
 import hashlib
+import math
 from pathlib import Path
 import subprocess
 import tempfile
@@ -51,7 +52,11 @@ class ScriptedDevice(fixtures.WindowDevice):
             return subprocess.CompletedProcess([], 0, value, '')
         self.events.append('window' if arguments == SMOKE.SYSTEM_BAR_WINDOW_QUERY else 'lightbar')
         self.clock.advance(0.1)
-        return super().adb(*arguments, timeout=timeout, check=check)
+        result = super().adb(*arguments, timeout=timeout, check=check)
+        if getattr(self, 'next_taskbar_start', None) is not None and arguments == SMOKE.SYSTEM_BAR_LIGHTBAR_QUERY:
+            self.clock.value = self.next_taskbar_start
+            self.next_taskbar_start = None
+        return result
 
 
 class TaskbarRecaptureTests(unittest.TestCase):
@@ -60,7 +65,7 @@ class TaskbarRecaptureTests(unittest.TestCase):
         fixtures.SystemBarEvidenceTests.setUpClass()
         cls.fixture = fixtures.SystemBarEvidenceTests()
 
-    def capture(self, output, plan, *, bad_pixels=False):
+    def capture(self, output, plan, *, bad_pixels=False, base_time=0.0, target_taskbar_start=None):
         self.fixture.write_checkpoints(output, bad=bad_pixels)
         originals = {p.name: p.read_bytes() for p in output.iterdir()}
         receipt = self.fixture.receipt()
@@ -68,8 +73,10 @@ class TaskbarRecaptureTests(unittest.TestCase):
         device = ScriptedDevice(clock)
         target = SMOKE.SYSTEM_BAR_CHECKPOINTS[1]
         for index, name in enumerate(SMOKE.SYSTEM_BAR_CHECKPOINTS):
-            receipt['system_bar_png_captures'][name] = {'clock': 'host_monotonic', 'start': index * 20.0, 'end': index * 20.0 + 0.1}
-            clock.value = index * 20.0 + 1.0
+            start = base_time + index * 20.0
+            receipt['system_bar_png_captures'][name] = {'clock': 'host_monotonic', 'start': start, 'end': start + 0.1}
+            clock.value = start + 1.0
+            device.next_taskbar_start = target_taskbar_start if name == target else None
             device.plan = list(plan) if name == target else []
             device.events.append(name)
             with mock.patch.object(SMOKE.time, 'monotonic', side_effect=clock.now):
@@ -288,6 +295,75 @@ class TaskbarRecaptureTests(unittest.TestCase):
             self.assertEqual((Path(folder) / row['retained_text_file']).read_bytes(), raw)
             self.assertEqual(row['retained_text_sha256'], hashlib.sha256(raw).hexdigest())
             self.assertTrue(row['parser_passed'])
+
+    def test_monotonic_float_rounding_before_at_and_after_deadline(self):
+        start = 1022.836518
+        deadline = start + 5
+        self.assertGreater(deadline - start, 5)
+        after_1ulp = math.nextafter(deadline, math.inf) - (start + 1.0)
+        for label, elapsed2, should_pass in (
+                ('before', 3.0, True),
+                ('at', 4.0, True),
+                ('after-1ulp', after_1ulp, False),
+                ('after', 4.001, False)):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as folder:
+                output = Path(folder)
+                receipt, _, name = self.capture(
+                    output, [(BAD, 1.0), (GOOD, elapsed2)],
+                    base_time=1000.0, target_taskbar_start=start)
+                state = receipt['system_bar_evidence']
+                capture = state['taskbar_recaptures'][name]
+                self.assertEqual(state['taskbar_observations'][name]['timing']['start'], start)
+                self.assertEqual(capture['attempts'][0]['command']['timeout_seconds'], 5)
+                if should_pass:
+                    if label == 'at':
+                        self.assertEqual(capture['timing']['end'], capture['deadline'])
+                        self.assertGreater(capture['timing']['end'] - capture['timing']['start'], 5)
+                    self.assertEqual(capture['selected_attempt'], 2)
+                    self.qualify(output, receipt)
+                else:
+                    self.assertGreater(capture['timing']['end'], capture['deadline'])
+                    self.assertIsNone(capture['selected_attempt'])
+                    with self.assertRaises(SMOKE.SmokeFailure):
+                        self.qualify(output, receipt)
+
+    def test_zero_elapsed_first_attempt_clamps_second_timeout_without_exceeding_five(self):
+        start = 1022.836518
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            receipt, _, name = self.capture(
+                output, [(BAD, 0.0), (GOOD, 1.0)],
+                base_time=1000.0, target_taskbar_start=start)
+            capture = receipt['system_bar_evidence']['taskbar_recaptures'][name]
+            self.assertEqual(capture['attempts'][1]['command']['timeout_seconds'], 5.0)
+            self.assertEqual(capture['selected_attempt'], 2)
+            self.qualify(output, receipt)
+
+    def test_timeout_tampering_on_first_or_second_attempt_rejects(self):
+        start = 1022.836518
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            receipt, _, name = self.capture(
+                output, [(BAD, 1.0), (GOOD, 4.0)],
+                base_time=1000.0, target_taskbar_start=start)
+            self.qualify(output, receipt)
+            original = receipt['system_bar_evidence']
+            cases = (
+                ('first-four', 0, 4),
+                ('first-rounded', 0, (start + 5) - start),
+                ('first-bool', 0, True),
+                ('second-five', 1, 5.0),
+                ('second-short', 1, 3.0),
+            )
+            for label, attempt_index, value in cases:
+                with self.subTest(label=label):
+                    state = copy.deepcopy(original)
+                    state['taskbar_recaptures'][name]['attempts'][attempt_index]['command']['timeout_seconds'] = value
+                    self.assertFalse(SMOKE.system_bar_evidence_passes(state, artifact_root=output))
+            late_state = copy.deepcopy(original)
+            late_capture = late_state['taskbar_recaptures'][name]
+            late_capture['timing']['end'] = math.nextafter(late_capture['deadline'], math.inf)
+            self.assertFalse(SMOKE.system_bar_evidence_passes(late_state, artifact_root=output))
 
 
 if __name__ == '__main__':
