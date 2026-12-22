@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack, contextmanager
+import fcntl
 import hashlib
 import json
 import os
@@ -29,6 +30,16 @@ OBSERVATION_BYTES = 64 * 1024
 SPECIFICATION_BYTES = 1024 * 1024
 DEPENDENCY_BYTES = 16 * 1024 * 1024
 RECEIPT_BYTES = 1024 * 1024
+DEFAULT_ARTIFACT_BYTES = 512 * 1024 * 1024
+F_ADD_SEALS = getattr(fcntl, "F_ADD_SEALS", 1033)
+F_GET_SEALS = getattr(fcntl, "F_GET_SEALS", 1034)
+F_SEAL_SEAL = getattr(fcntl, "F_SEAL_SEAL", 0x0001)
+F_SEAL_SHRINK = getattr(fcntl, "F_SEAL_SHRINK", 0x0002)
+F_SEAL_GROW = getattr(fcntl, "F_SEAL_GROW", 0x0004)
+F_SEAL_WRITE = getattr(fcntl, "F_SEAL_WRITE", 0x0008)
+REQUIRED_APK_SEALS = F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE
+MFD_CLOEXEC = getattr(os, "MFD_CLOEXEC", 1)
+MFD_ALLOW_SEALING = getattr(os, "MFD_ALLOW_SEALING", 2)
 
 
 def require(condition: bool, message: str) -> None:
@@ -49,12 +60,12 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def bounded_run(argv, *, cwd, env, check, stdout, stderr, timeout):
+def bounded_run(argv, *, cwd, env, check, stdout, stderr, timeout, pass_fds=()):
     """Drain both pipes with one byte/deadline budget; own a POSIX process group."""
     require(stdout == stderr == subprocess.PIPE, "Both command streams must be bounded")
     deadline = time.monotonic() + timeout
     process = subprocess.Popen(argv, cwd=cwd, env=env, stdout=stdout, stderr=stderr,
-                               start_new_session=True, bufsize=0)
+                               start_new_session=True, bufsize=0, pass_fds=pass_fds)
     buffers = [bytearray(), bytearray()]
     total = 0
     try:
@@ -107,13 +118,125 @@ def bounded_run(argv, *, cwd, env, check, stdout, stderr, timeout):
                     process.wait(timeout=5)
 
 
-def run(argv: list[str], *, cwd: Path | None = None, include_stderr: bool = False) -> bytes:
+def run(argv: list[str], *, cwd: Path | None = None, include_stderr: bool = False,
+        pass_fds: tuple[int, ...] = ()) -> bytes:
     environment = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
                        GIT_OPTIONAL_LOCKS="0")
+    kwargs = {"pass_fds": pass_fds} if pass_fds else {}
     result = bounded_run(argv, cwd=cwd, env=environment, check=True,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=COMMAND_TIMEOUT)
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=COMMAND_TIMEOUT,
+                         **kwargs)
     output = result.stdout + result.stderr if include_stderr else result.stdout
     return output
+
+
+class BoundedReader:
+    """Expose read() over a binary stream while enforcing an exact byte ceiling."""
+
+    def __init__(self, stream, limit: int) -> None:
+        require(limit >= 0, "Copy limit must be non-negative")
+        self._stream = stream
+        self._remaining = limit + 1
+
+    def read(self, size: int = -1) -> bytes:
+        if size < 0 or size > self._remaining:
+            size = self._remaining
+        chunk = self._stream.read(size)
+        self._remaining -= len(chunk)
+        require(self._remaining > 0, "Copied artifact exceeds its byte bound")
+        return chunk
+
+
+def sha256_bounded(stream, limit: int) -> str:
+    digest = hashlib.sha256()
+    reader = BoundedReader(stream, limit)
+    for chunk in iter(lambda: reader.read(65536), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def open_ordinary_stream(path: Path, limit: int, *, min_bytes: int = 0):
+    """Open one ordinary unlinked file through verified unlinked ancestors."""
+    with output_directory(path.parent) as parent:
+        descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        try:
+            info = os.fstat(descriptor)
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
+                    "File must be an ordinary unlinked file")
+            require(min_bytes <= info.st_size <= limit, "File is outside the byte bound")
+            return os.fdopen(descriptor, "rb")
+        except BaseException:
+            os.close(descriptor)
+            raise
+
+
+def open_sealed_snapshot(descriptor: int, limit: int):
+    """Open an independent read-only stream to one kernel-sealed APK snapshot."""
+    observed = fcntl.fcntl(descriptor, F_GET_SEALS)
+    require((observed & REQUIRED_APK_SEALS) == REQUIRED_APK_SEALS,
+            "APK snapshot is missing required kernel seals")
+    original = os.fstat(descriptor)
+    require(stat.S_ISREG(original.st_mode) and 0 < original.st_size <= limit,
+            "APK snapshot is outside the byte bound")
+    stream_fd = os.open(f"/proc/self/fd/{descriptor}", os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        opened = os.fstat(stream_fd)
+        require((opened.st_dev, opened.st_ino) == (original.st_dev, original.st_ino)
+                and opened.st_size == original.st_size,
+                "APK snapshot identity changed")
+        return os.fdopen(stream_fd, "rb")
+    except BaseException:
+        os.close(stream_fd)
+        raise
+
+
+@contextmanager
+def apk_snapshot(path: Path, limit: int):
+    """Copy one ordinary APK into a kernel-sealed memfd and bind size and SHA-256."""
+    require(limit > 0, "APK byte bound must be positive")
+    with output_directory(path.parent) as parent:
+        source = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        try:
+            info = os.fstat(source)
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
+                    "APK is missing, linked or outside the byte bound")
+            require(0 < info.st_size <= limit,
+                    "APK is missing, linked or outside the byte bound")
+            snapshot = os.memfd_create("talkback-apk-snapshot", MFD_CLOEXEC | MFD_ALLOW_SEALING)
+            try:
+                size = 0
+                while True:
+                    chunk = os.read(source, min(65536, limit - size + 1))
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    require(size <= limit, "APK is missing, linked or outside the byte bound")
+                    view = memoryview(chunk)
+                    while view:
+                        written = os.write(snapshot, view)
+                        require(written > 0, "Short write while snapshotting APK")
+                        view = view[written:]
+                require(size > 0, "APK is missing, linked or outside the byte bound")
+                require(os.lseek(snapshot, 0, os.SEEK_SET) == 0,
+                        "APK snapshot seek failed")
+                fcntl.fcntl(snapshot, F_ADD_SEALS, REQUIRED_APK_SEALS)
+                observed = fcntl.fcntl(snapshot, F_GET_SEALS)
+                require((observed & REQUIRED_APK_SEALS) == REQUIRED_APK_SEALS,
+                        "APK snapshot could not be sealed")
+                sealed = os.fstat(snapshot)
+                require(stat.S_ISREG(sealed.st_mode) and sealed.st_size == size,
+                        "APK snapshot size differs")
+                with open_sealed_snapshot(snapshot, limit) as stream:
+                    digest = sha256_bounded(stream, limit)
+            except BaseException:
+                os.close(snapshot)
+                raise
+        finally:
+            os.close(source)
+    try:
+        yield snapshot, size, digest
+    finally:
+        os.close(snapshot)
 
 
 @contextmanager
@@ -216,8 +339,9 @@ def prepare_wrapper(directory: int, wrapper: dict[str, bytes]) -> None:
                 os.fchmod(stream.fileno(), 0o755 if path == "gradlew" else 0o644)
 
 
-def publish_files(directory: Path, contents: dict[str, bytes | Path], *, create=False,
-                  expected_hashes: dict[str, str] | None = None) -> None:
+def publish_files(directory: Path, contents: dict[str, bytes | Path | int], *, create=False,
+                  expected_hashes: dict[str, str] | None = None,
+                  copy_limit: int = DEFAULT_ARTIFACT_BYTES) -> None:
     """Stage ordinary files privately, then publish exclusively in insertion order."""
     with output_directory(directory, create=create) as destination:
         for name in contents:
@@ -239,10 +363,18 @@ def publish_files(directory: Path, contents: dict[str, bytes | Path], *, create=
                                      0o600, dir_fd=stage)
                 stack.callback(os.unlink, name, dir_fd=stage)
                 with os.fdopen(descriptor, "w+b") as stream:
-                    if isinstance(data, Path):
-                        digest = (expected_hashes or {}).get(name) or sha256_file(data)
-                        with data.open("rb") as source:
-                            shutil.copyfileobj(source, stream, length=65536)
+                    if isinstance(data, (Path, int)):
+                        source_cm = (open_sealed_snapshot(data, copy_limit)
+                                     if isinstance(data, int)
+                                     else open_ordinary_stream(data, copy_limit))
+                        with source_cm as source:
+                            if expected_hashes and name in expected_hashes:
+                                digest = expected_hashes[name]
+                            else:
+                                digest = sha256_bounded(source, copy_limit)
+                                source.seek(0)
+                            shutil.copyfileobj(BoundedReader(source, copy_limit), stream,
+                                               length=65536)
                         stream.seek(0)
                         copied = hashlib.file_digest(stream, "sha256").hexdigest()
                         require(copied == digest, "Copied artifact bytes differ")
@@ -523,12 +655,13 @@ def validate_manifest(text: str, expected: dict) -> None:
             "TalkBack accessibility configuration is not a nonzero resource reference")
 
 
-def inspect_apk(path: Path, manifest: dict) -> list[dict]:
+def inspect_apk(path: Path | int, manifest: dict) -> list[dict]:
     limits, expected = manifest["limits"], manifest["expected"]
-    require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= limits["apk_bytes"],
-            "APK is missing, linked or outside the byte bound")
+    source_cm = (open_sealed_snapshot(path, limits["apk_bytes"])
+                 if isinstance(path, int)
+                 else open_ordinary_stream(path, limits["apk_bytes"], min_bytes=1))
     natives = []
-    with zipfile.ZipFile(path) as archive:
+    with source_cm as stream, zipfile.ZipFile(stream) as archive:
         entries = archive.infolist()
         require(len(entries) <= limits["zip_entries"], "APK entry count exceeds the bound")
         names = [entry.filename for entry in entries]
@@ -694,54 +827,57 @@ def record(project: Path, upstream: Path, work: Path, sdk: Path, expected_projec
     apks = list((upstream / "build/outputs/apk/phone/debug").glob("*.apk"))
     require(len(apks) == 1, "The phone debug build must produce exactly one APK")
     apk = apks[0]
-    natives = inspect_apk(apk, manifest)
-    aapt = sdk / "build-tools" / manifest["tools"]["build_tools"] / "aapt2"
-    xmltree = run([str(aapt), "dump", "xmltree", str(apk), "--file", "AndroidManifest.xml"]).decode()
-    try:
-        validate_manifest(xmltree, manifest["expected"])
-    except ValueError as original:
+    with apk_snapshot(apk, manifest["limits"]["apk_bytes"]) as (snapshot_fd, apk_size, digest):
+        snapshot_path = f"/proc/self/fd/{snapshot_fd}"
+        natives = inspect_apk(snapshot_fd, manifest)
+        aapt = sdk / "build-tools" / manifest["tools"]["build_tools"] / "aapt2"
+        xmltree = run([str(aapt), "dump", "xmltree", snapshot_path, "--file", "AndroidManifest.xml"],
+                      pass_fds=(snapshot_fd,)).decode()
         try:
-            diagnostic = manifest_version_diagnostic(xmltree, manifest["expected"])
-            diagnostic.update(project=state["project"], upstream=state["upstream"],
-                              apk_sha256=sha256_file(apk))
-            publish_files(work / "diagnostics", {"manifest-version-failure.json":
-                receipt_bytes(diagnostic)}, create=True)
-        except Exception:
-            original.add_note("The failure diagnostic could not be written")
-        raise
-    aapt_version = aapt2_version(aapt)
-    signer = sdk / "build-tools" / manifest["tools"]["build_tools"] / "apksigner"
-    signing_output = run([str(signer), "verify", "--verbose", "--print-certs", str(apk)]).decode()
-    certificate = signature_certificate(signing_output)
-    output = work / "artifacts"
-    target = output / "talkback-phone-x86_64.apk"
-    digest = sha256_file(apk)
-    receipt = {
-        "schema": "talkback-build-prerequisite-result/v1",
-        "project": state["project"], "upstream": state["upstream"],
-        "manifest_sha256": state["manifest_sha256"], "overlay_blobs": overrides,
-        "project_tracked_files": state["project_tracked_files"],
-        "upstream_tracked_files": state["upstream_tracked_files"],
-        "copied_wrapper_sha256": wrapper_hashes,
-        "tools": {"java_output": java_version, "gradle_output": gradle_version,
-                  "aapt2": aapt_version, "sdk_packages": sdk_records},
-        "dependencies_sha256": dependencies_hash,
-        "dependency_checksums_preapproved": False,
-        "apk": {"name": target.name, "bytes": apk.stat().st_size, "sha256": digest,
-                "package": manifest["expected"]["package"], "service": manifest["expected"]["service"],
-                "native_libraries": natives,
-                "signing": {"verified": True, "certificate_sha256": certificate,
-                            "variant": "phoneDebug", "release_identity_claimed": False}},
-        "scope": {"phone_debug_built": True, "x86_64_packaging_checked": True,
-                  "service_declaration_checked": True, "installed": False, "service_enabled": False,
-                  "speech_observed": False, "talkback_acceptance": False}
-    }
-    publish_files(output, {
-        target.name: apk, "dependencies.json": dependencies_bytes,
-        "manifest.xmltree.txt": xmltree.encode(), "signing.txt": signing_output.encode(),
-        "receipt.json": receipt_bytes(receipt)
-    }, expected_hashes={target.name: digest})
-    print("Verified the source-built x86_64 APK prerequisite; no TalkBack service was run")
+            validate_manifest(xmltree, manifest["expected"])
+        except ValueError as original:
+            try:
+                diagnostic = manifest_version_diagnostic(xmltree, manifest["expected"])
+                diagnostic.update(project=state["project"], upstream=state["upstream"],
+                                  apk_sha256=digest)
+                publish_files(work / "diagnostics", {"manifest-version-failure.json":
+                    receipt_bytes(diagnostic)}, create=True)
+            except Exception:
+                original.add_note("The failure diagnostic could not be written")
+            raise
+        aapt_version = aapt2_version(aapt)
+        signer = sdk / "build-tools" / manifest["tools"]["build_tools"] / "apksigner"
+        signing_output = run([str(signer), "verify", "--verbose", "--print-certs", snapshot_path],
+                             pass_fds=(snapshot_fd,)).decode()
+        certificate = signature_certificate(signing_output)
+        output = work / "artifacts"
+        target = output / "talkback-phone-x86_64.apk"
+        receipt = {
+            "schema": "talkback-build-prerequisite-result/v1",
+            "project": state["project"], "upstream": state["upstream"],
+            "manifest_sha256": state["manifest_sha256"], "overlay_blobs": overrides,
+            "project_tracked_files": state["project_tracked_files"],
+            "upstream_tracked_files": state["upstream_tracked_files"],
+            "copied_wrapper_sha256": wrapper_hashes,
+            "tools": {"java_output": java_version, "gradle_output": gradle_version,
+                      "aapt2": aapt_version, "sdk_packages": sdk_records},
+            "dependencies_sha256": dependencies_hash,
+            "dependency_checksums_preapproved": False,
+            "apk": {"name": target.name, "bytes": apk_size, "sha256": digest,
+                    "package": manifest["expected"]["package"], "service": manifest["expected"]["service"],
+                    "native_libraries": natives,
+                    "signing": {"verified": True, "certificate_sha256": certificate,
+                                "variant": "phoneDebug", "release_identity_claimed": False}},
+            "scope": {"phone_debug_built": True, "x86_64_packaging_checked": True,
+                      "service_declaration_checked": True, "installed": False, "service_enabled": False,
+                      "speech_observed": False, "talkback_acceptance": False}
+        }
+        publish_files(output, {
+            target.name: snapshot_fd, "dependencies.json": dependencies_bytes,
+            "manifest.xmltree.txt": xmltree.encode(), "signing.txt": signing_output.encode(),
+            "receipt.json": receipt_bytes(receipt)
+        }, expected_hashes={target.name: digest}, copy_limit=manifest["limits"]["apk_bytes"])
+        print("Verified the source-built x86_64 APK prerequisite; no TalkBack service was run")
 
 
 def main() -> None:

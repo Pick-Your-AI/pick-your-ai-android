@@ -2,8 +2,10 @@
 import copy
 from contextlib import ExitStack
 from unittest.mock import patch
+import fcntl
 import importlib.util
 import json
+import mmap
 import os
 from pathlib import Path
 import shutil
@@ -1232,11 +1234,243 @@ class TalkBackPrerequisiteGuards(unittest.TestCase):
         self.assertEqual(b"unchanged", sentinel.read_bytes())
         self.assertEqual(["artifacts", "prepared.json", "wrapper"], sorted(path.name for path in fixture[2].iterdir()))
 
+    def test_record_apk_replacement_after_signature_publishes_only_sealed_snapshot(self):
+        fixture = self.record_fixture()
+        apk = fixture[1] / "build/outputs/apk/phone/debug/fixture.apk"
+        original = apk.read_bytes()
+        original_sha256 = subject.hashlib.sha256(original).hexdigest()
+        real_run = subject.run
+
+        def inspect_child_snapshot(snapshot_path, pass_fds):
+            script = "\n".join([
+                "import fcntl, hashlib, mmap, os, sys, zipfile",
+                "path = sys.argv[1]",
+                "with open(path, 'rb') as stream:",
+                "    data = stream.read()",
+                "with zipfile.ZipFile(path) as archive:",
+                "    names = sorted(archive.namelist())",
+                "fd = os.open(path, os.O_RDWR)",
+                "try:",
+                "    for op in (",
+                "        lambda: os.write(fd, b'x'),",
+                "        lambda: os.ftruncate(fd, 1),",
+                "        lambda: os.ftruncate(fd, len(data) + 1),",
+                "        lambda: mmap.mmap(fd, len(data), mmap.MAP_SHARED, mmap.PROT_WRITE),",
+                "        lambda: fcntl.fcntl(fd, 1033, 16),",
+                "    ):",
+                "        try:",
+                "            op()",
+                "        except PermissionError:",
+                "            continue",
+                "        raise SystemExit('Unsealed snapshot mutation succeeded')",
+                "finally:",
+                "    os.close(fd)",
+                "print(hashlib.sha256(data).hexdigest(), ','.join(names))",
+            ])
+            observed = real_run([sys.executable, "-I", "-c", script, snapshot_path],
+                              pass_fds=pass_fds).decode().strip()
+            self.assertEqual(original_sha256, observed.split()[0])
+            self.assertIn("AndroidManifest.xml", observed.split()[1])
+
+        def swapping_sdk(argv, **kwargs):
+            if argv[0] == "git":
+                return real_run(argv, **kwargs)
+            if argv[1] == "dump":
+                self.assertTrue(argv[3].startswith("/proc/self/fd/"))
+                inspect_child_snapshot(argv[3], kwargs["pass_fds"])
+                return xmltree().encode()
+            if argv[1] == "version":
+                return b"Android Asset Packaging Tool (aapt) 2.19-12345678\n"
+            if argv[1] == "verify":
+                self.assertTrue(argv[4].startswith("/proc/self/fd/"))
+                inspect_child_snapshot(argv[4], kwargs["pass_fds"])
+                apk.write_bytes(b"short non-ZIP replacement")
+                return ("Verifies\nSigner #1 certificate SHA-256 digest: " + "a" * 64 + "\n").encode()
+            raise AssertionError("Unexpected SDK command")
+
+        with patch.object(subject, "run", side_effect=swapping_sdk), patch("builtins.print"):
+            subject.record(*fixture)
+
+        self.assertEqual(b"short non-ZIP replacement", apk.read_bytes())
+        published = fixture[2] / "artifacts/talkback-phone-x86_64.apk"
+        self.assertEqual(original, published.read_bytes())
+        receipt = json.loads((fixture[2] / "artifacts/receipt.json").read_text())
+        self.assertEqual(len(original), receipt["apk"]["bytes"])
+        self.assertEqual(original_sha256, receipt["apk"]["sha256"])
+        self.assertTrue(subject.inspect_apk(published, MANIFEST))
+
+        # Manifest-failure diagnostics also bind apk_sha256 to the sealed snapshot.
+        diag_fixture = self.record_fixture()
+        diag_apk = diag_fixture[1] / "build/outputs/apk/phone/debug/fixture.apk"
+        diag_original = diag_apk.read_bytes()
+        diag_sha256 = subject.hashlib.sha256(diag_original).hexdigest()
+
+        def bad_manifest_and_swap(argv, **kwargs):
+            if argv[0] == "git":
+                return real_run(argv, **kwargs)
+            if argv[1] == "dump":
+                diag_apk.write_bytes(b"swapped during manifest dump")
+                return xmltree().replace(EXPECTED["version_name"], "wrong-version").encode()
+            raise AssertionError("Unexpected SDK command")
+
+        with patch.object(subject, "run", side_effect=bad_manifest_and_swap):
+            with self.assertRaisesRegex(ValueError, "APK version differs"):
+                subject.record(*diag_fixture)
+        diag = json.loads((diag_fixture[2] / "diagnostics/manifest-version-failure.json").read_text())
+        self.assertEqual(diag_sha256, diag["apk_sha256"])
+        self.assertEqual([], list((diag_fixture[2] / "artifacts").iterdir()))
+
+    def test_apk_snapshot_requires_complete_kernel_seals_and_handles_short_writes(self):
+        apk = self.apk()
+        original = apk.read_bytes()
+        expected_sha = subject.hashlib.sha256(original).hexdigest()
+        limit = MANIFEST["limits"]["apk_bytes"]
+
+        with subject.apk_snapshot(apk, limit) as (snapshot_fd, size, digest):
+            self.assertEqual(len(original), size)
+            self.assertEqual(expected_sha, digest)
+            seals = fcntl.fcntl(snapshot_fd, subject.F_GET_SEALS)
+            self.assertEqual(subject.REQUIRED_APK_SEALS, seals & subject.REQUIRED_APK_SEALS)
+            with self.assertRaises(subprocess.CalledProcessError):
+                # Without pass_fds, MFD_CLOEXEC keeps the snapshot inaccessible to children.
+                subject.run([sys.executable, "-I", "-c",
+                             f"open('/proc/self/fd/{snapshot_fd}', 'rb').read()"])
+        with self.assertRaises(OSError):
+            os.fstat(snapshot_fd)
+
+        # Short os.write chunks still copy and seal the exact bytes and digest.
+        real_write = subject.os.write
+
+        def short_write(fd, data):
+            if fd != 1 and fd != 2 and len(data) > 7:
+                return real_write(fd, data[:7])
+            return real_write(fd, data)
+
+        with patch.object(subject.os, "write", side_effect=short_write):
+            with subject.apk_snapshot(apk, limit) as (fd, size, digest):
+                self.assertEqual(len(original), size)
+                self.assertEqual(expected_sha, digest)
+                with subject.open_sealed_snapshot(fd, limit) as stream:
+                    self.assertEqual(original, stream.read())
+
+        # Zero-byte writes fail closed.
+        with patch.object(subject.os, "write", return_value=0):
+            with self.assertRaisesRegex(ValueError, "Short write"):
+                with subject.apk_snapshot(apk, limit):
+                    pass
+
+        # Incomplete kernel seals fail closed in snapshot creation, opening, and publication.
+        real_fcntl = subject.fcntl.fcntl
+        for missing_bit in (subject.F_SEAL_SEAL, subject.F_SEAL_SHRINK,
+                            subject.F_SEAL_GROW, subject.F_SEAL_WRITE):
+            incomplete = subject.REQUIRED_APK_SEALS & ~missing_bit
+
+            def fake_get_seals(fd, cmd, *args, value=incomplete):
+                if cmd == subject.F_GET_SEALS:
+                    return value
+                return real_fcntl(fd, cmd, *args)
+
+            with self.subTest(missing_bit=missing_bit):
+                with patch.object(subject.fcntl, "fcntl", side_effect=fake_get_seals):
+                    with self.assertRaisesRegex(ValueError, "could not be sealed"):
+                        with subject.apk_snapshot(apk, limit):
+                            pass
+                with subject.apk_snapshot(apk, limit) as (valid_fd, _, _):
+                    with patch.object(subject.fcntl, "fcntl", side_effect=fake_get_seals):
+                        with self.assertRaisesRegex(ValueError, "missing required kernel seals"):
+                            subject.open_sealed_snapshot(valid_fd, limit)
+                        out = self.root / f"seal-out-{missing_bit}"
+                        out.mkdir()
+                        with self.assertRaisesRegex(ValueError, "missing required kernel seals"):
+                            subject.publish_files(out, {"a.apk": valid_fd}, copy_limit=limit)
+                        self.assertEqual([], list(out.iterdir()))
+
+    def test_apk_snapshot_rejects_links_growth_and_unbounded_paths(self):
+        apk = self.apk()
+        original = apk.read_bytes()
+        for variant in ("symlink", "dangling", "hardlink", "empty", "oversized"):
+            candidate = self.root / f"apk-{variant}.apk"
+            if variant == "symlink":
+                candidate.symlink_to(apk)
+            elif variant == "dangling":
+                candidate.symlink_to(self.root / "missing.apk")
+            elif variant == "hardlink":
+                candidate.hardlink_to(apk)
+            elif variant == "empty":
+                candidate.write_bytes(b"")
+            else:
+                candidate.write_bytes(b"x" * 129)
+            limit = 128 if variant == "oversized" else MANIFEST["limits"]["apk_bytes"]
+            with self.subTest(variant=variant), self.assertRaises((OSError, ValueError)):
+                with subject.apk_snapshot(candidate, limit):
+                    pass
+
+        # Simulate file growth after initial fstat size validation.
+        growing = self.root / "growing.apk"
+        growing.write_bytes(original[:128])
+        growing.write_bytes(original[:129])
+        real_fstat = subject.os.fstat
+
+        def fake_small_fstat(fd):
+            fields = list(real_fstat(fd))
+            fields[6] = 128
+            return os.stat_result(fields)
+
+        with patch.object(subject.os, "fstat", side_effect=fake_small_fstat):
+            with self.assertRaisesRegex(ValueError, "byte bound"):
+                with subject.apk_snapshot(growing, 128):
+                    pass
+
+    def test_publish_files_enforces_copy_limit_and_rejects_indirection(self):
+        source = self.root / "bounded-source.bin"
+        source.write_bytes(b"a" * 128)
+        exact_out = self.root / "exact-out"
+        exact_out.mkdir()
+        subject.publish_files(exact_out, {"artifact.bin": source}, copy_limit=128)
+        self.assertEqual(b"a" * 128, (exact_out / "artifact.bin").read_bytes())
+        self.assertEqual(1, (exact_out / "artifact.bin").stat().st_nlink)
+
+        over_out = self.root / "over-out"
+        over_out.mkdir()
+        with self.assertRaisesRegex(ValueError, "byte bound"):
+            subject.publish_files(over_out, {"artifact.bin": source, "receipt.json": b"{}"}, copy_limit=127)
+        self.assertEqual([], list(over_out.iterdir()))
+
+        # Simulate growth after fstat while shutil.copyfileobj reads through BoundedReader.
+        real_fstat = subject.os.fstat
+
+        def stale_fstat(fd):
+            fields = list(real_fstat(fd))
+            fields[6] = 127
+            return os.stat_result(fields)
+
+        grow_out = self.root / "grow-out"
+        grow_out.mkdir()
+        with patch.object(subject.os, "fstat", side_effect=stale_fstat):
+            with self.assertRaisesRegex(ValueError, "byte bound"):
+                subject.publish_files(grow_out, {"artifact.bin": source, "receipt.json": b"{}"},
+                                      expected_hashes={"artifact.bin": "0" * 64}, copy_limit=127)
+        self.assertEqual([], list(grow_out.iterdir()))
+
+        for kind in ("symlink", "hardlink"):
+            linked = self.root / f"source-{kind}"
+            if kind == "symlink":
+                linked.symlink_to(source)
+            else:
+                linked.hardlink_to(source)
+            link_out = self.root / f"out-{kind}"
+            link_out.mkdir()
+            with self.subTest(kind=kind), self.assertRaises((OSError, ValueError)):
+                subject.publish_files(link_out, {"artifact.bin": linked}, copy_limit=128)
+            self.assertEqual([], list(link_out.iterdir()))
+
 
 EXPECTED_TEST_METHODS = frozenset("""
 test_aapt2_full_android_namespace_preserves_exact_checks
 test_aapt2_version_captures_successful_stderr_and_stdout
 test_aapt2_version_rejects_missing_conflicting_malformed_and_failed_output
+test_apk_snapshot_rejects_links_growth_and_unbounded_paths
+test_apk_snapshot_requires_complete_kernel_seals_and_handles_short_writes
 test_arm_payload_hidden_under_x86_64_name_is_rejected
 test_declared_service_requires_its_own_permission_action_and_configuration
 test_dependency_configurations_and_nonobject_rows_fail_closed
@@ -1267,7 +1501,9 @@ test_prepare_rejects_linked_ancestors_parent_traversal_and_existing_roots
 test_prepare_success_writes_exclusive_wrapper_and_verified_state
 test_prepare_wrapper_races_and_collisions_precede_source_mutation
 test_publication_race_never_follows_replaced_destination
+test_publish_files_enforces_copy_limit_and_rejects_indirection
 test_read_observation_limits_reads_and_rejects_indirection_and_nonfiles
+test_record_apk_replacement_after_signature_publishes_only_sealed_snapshot
 test_record_failure_writes_only_diagnostic_and_reraises_original
 test_record_manifest_failure_preserves_exception_and_no_qualified_artifact
 test_record_rejects_all_existing_and_dangling_artifact_links
@@ -1296,7 +1532,7 @@ test_tracked_map_rejects_unrelated_change_deletion_and_mode_change
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TalkBackPrerequisiteGuards)
     observed = {test._testMethodName for test in suite}
-    if suite.countTestCases() != 56 or observed != EXPECTED_TEST_METHODS:
-        raise SystemExit("Expected the exact 56 prerequisite guard methods")
+    if suite.countTestCases() != 60 or observed != EXPECTED_TEST_METHODS:
+        raise SystemExit("Expected the exact 60 prerequisite guard methods")
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    raise SystemExit(0 if result.wasSuccessful() and result.testsRun == 56 and not result.skipped else 1)
+    raise SystemExit(0 if result.wasSuccessful() and result.testsRun == 60 and not result.skipped else 1)
