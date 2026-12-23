@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="draft_summary_foundations_unavailable">Required foundation choices: unavailable until a saved revision is confirmed.</string>
+    <string name="draft_summary_foundations_answered">Saved revision %1$s has one enabled primary workload, deployment mode, model and context policy. Compatibility, placement and overall readiness have not been evaluated.</string>
+    <string name="draft_summary_foundations_missing">Unanswered required foundation choices in saved revision %1$s: %2$s. This is incomplete input, not a compatibility failure. Nothing is chosen, enabled or given a role for you.</string>
+    <string name="foundation_kind_workload">Workload</string>
+    <string name="foundation_kind_deployment_mode">Deployment mode</string>
+    <string name="foundation_kind_model">Model</string>
+    <string name="foundation_kind_context_policy">Context policy</string>
+    <string name="foundation_gap_not_selected">%1$s (not selected)</string>
+    <string name="foundation_gap_not_enabled">%1$s (selected but disabled)</string>
+    <string name="foundation_gap_no_enabled_primary">%1$s (no enabled selection has the primary role)</string>
+    <item name="draft_summary_foundations" type="id" />
+</resources>

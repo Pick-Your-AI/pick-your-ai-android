@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -42,12 +43,21 @@ DISPLAY_COMMANDS = {"size": ("shell", "wm", "size"), "density": ("shell", "wm", 
 CASE_IDS = (
     "installed_synthetic_launch",
     "acknowledged_save_survives_force_stop",
+    "saved_draft_refused_by_cloud_backup",
     "pending_fields_survive_rotation",
     "confirmed_deletion_does_not_resurrect",
 )
+# The AOSP image's own local transport, in its default cloud-backup mode. Device-transfer
+# mode is a transport parameter; requiring it unset keeps this a cloud-backup request.
+LOCAL_TRANSPORT = "com.android.localtransport/.LocalTransport"
+LOCAL_TRANSPORT_PARAMETERS = "backup_local_transport_parameters"
+BACKUP_ENABLED = "Backup Manager currently enabled"
+BACKUP_NOT_ALLOWED = "Backup is not allowed"
+BACKUP_COMMAND_TIMEOUT_SECONDS = 90
 TITLE_LABEL = "Draft title (up to 120 characters)"
 OBJECTIVE_LABEL = "Draft objective (optional)"
 CONTEXT_LABEL = "Draft context (optional)"
+SEEDED_DRAFT_TEXT = ("SyntheticEmulatorDraft", "SyntheticObjective", "SyntheticContext")
 REQUESTS_LABEL = "Requests per day"
 PENDING_REQUESTS = "invalid"
 INVALID_WORKLOAD = "Some entered workload values are invalid. Your text is retained; correct it before saving."
@@ -63,8 +73,8 @@ HOME_FOCUS_QUERY = ("shell", "dumpsys", "-t", "3", "activity", "activities")
 HOME_ROOT_ATTEMPT_LIMIT = 3
 NAVIGATION_READINESS_ATTEMPT_LIMIT = 36
 HOME_ROOT_UNAVAILABLE = "ERROR: null root node returned by UiTestAutomationBridge.\n"
-UI_SCROLL_WHEEL_UNITS = 2
-UI_SCROLL_MAX_STEPS = 64
+UI_SCROLL_WHEEL_UNITS = 4
+UI_SCROLL_MAX_STEPS = 32
 UI_ROTATION_TIMEOUT_SECONDS = 30
 UI_ROTATION_STATE_TEXT_LIMIT = 65536
 ROTATION_STATE_QUERY = ("shell", "dumpsys", "-t", "3", "activity", "activities")
@@ -128,6 +138,127 @@ class SmokeFailure(RuntimeError):
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise SmokeFailure(message)
+
+
+DEVICE_LOG_BUFFERS = ("main", "system", "crash", "events")
+DEVICE_LOG_CONTINUOUS_BUFFERS = ("main", "system", "events")
+DEVICE_LOG_MARKER_TAG = "PyaiSmokeLogScan"
+DEVICE_LOG_TIMEOUT_SECONDS = 60
+# The emulator's default 256 KiB main buffer rotated past the seeding marker before
+# the journey ended on 300b8d5 (2026-12-17), so the check enlarges the continuous
+# buffers first; logd keeps their contents when it grows them.
+DEVICE_LOG_BUFFER_SIZE = "16M"
+DEVICE_LOG_LINE = re.compile(r"\s*(\d+)\.(\d+)\s")
+# `-v epoch`: timestamp, pid, tid, priority, then the tag padded up to its colon.
+DEVICE_LOG_HEADER = re.compile(r"\s*\d+\.\d+\s+(\d+)\s+\d+\s+([VDIWEFS])\s+(.{1,80}?)\s*: ")
+DEVICE_LOG_SOURCE_LIMIT = 20
+
+
+def device_log_epoch(line: str) -> Decimal | None:
+    """Return a `logcat -v epoch` line's timestamp, or None for a header or wrapped line."""
+    match = DEVICE_LOG_LINE.match(line)
+    return Decimal(match.group(1) + "." + match.group(2)) if match else None
+
+
+# `uiautomator dump`, which this harness runs to read the screen, logs node text from
+# its own short-lived process under this tag. Its lines are the harness reading the
+# screen, not the preview logging, so they are counted apart. The same tag from the
+# preview's own process still counts against the app.
+DEVICE_LOG_HARNESS_DUMP_TAG = "AccessibilityNodeInfoDumper"
+
+
+def device_log_records(lines: list[str]):
+    """Yield (tag, priority, pid, line); a continuation line keeps the record it follows."""
+    header = ("unparsed", "?", "?")
+    for line in lines:
+        match = DEVICE_LOG_HEADER.match(line)
+        if match:
+            header = (match.group(3).strip(), match.group(2), match.group(1))
+        elif device_log_epoch(line) is not None:
+            header = ("unparsed", "?", "?")
+        yield (*header, line)
+
+
+def device_log_scan(buffers: dict, marker: str, seeded: tuple[str, ...]) -> dict:
+    """Summarize each buffer without retaining any log message text.
+
+    Only counts, sizes, timestamps and, for lines holding seeded text, their tag,
+    priority and process ID are kept, so the receipt never copies a log message.
+    Seeded values are matched without regard to case.
+    """
+    preview_pid = buffers.get("preview_pid")
+    scan = {"marker_epoch": None, "preview_pid": preview_pid, "buffers": {}}
+    folded_values = [(value, value.casefold()) for value in seeded]
+    for name in DEVICE_LOG_BUFFERS:
+        text = buffers.get(name, {}).get("stdout")
+        row = {key: buffers.get(name, {}).get(key) for key in ("exit_code", "timed_out", "stderr_tail")}
+        scan["buffers"][name] = row
+        if not isinstance(text, str):
+            continue
+        lines = text.splitlines()
+        stamps = [stamp for stamp in map(device_log_epoch, lines) if stamp is not None]
+        hits, harness_hits, sources = Counter(), Counter(), Counter()
+        for tag, priority, pid, line in device_log_records(lines):
+            folded = line.casefold()
+            found = {value: folded.count(value_folded) for value, value_folded in folded_values}
+            if not any(found.values()):
+                continue
+            if tag == DEVICE_LOG_HARNESS_DUMP_TAG and pid != preview_pid:
+                harness_hits.update(found)
+            else:
+                hits.update(found)
+                sources[(tag, priority, pid)] += 1
+        row.update(characters=len(text), lines=len(lines), records=len(stamps),
+                   first_epoch=str(stamps[0]) if stamps else None,
+                   last_epoch=str(stamps[-1]) if stamps else None,
+                   seeded_hits={value: hits[value] for value in seeded},
+                   harness_dump_hits={value: harness_hits[value] for value in seeded})
+        if sources:
+            row["seeded_sources"] = [{"tag": tag, "priority": priority, "pid": pid, "lines": count}
+                                     for (tag, priority, pid), count
+                                     in sources.most_common(DEVICE_LOG_SOURCE_LIMIT)]
+        if name == "main":
+            for line in lines:
+                if DEVICE_LOG_MARKER_TAG in line and marker in line:
+                    stamp = device_log_epoch(line)
+                    scan["marker_epoch"] = str(stamp) if stamp is not None else None
+                    break
+    return scan
+
+
+def device_log_leak_problems(scan: dict | None, seeded: tuple[str, ...]) -> list[str]:
+    """Name why a device log read does not show the seeded draft text stayed out of it."""
+    if not isinstance(scan, dict) or not isinstance(scan.get("buffers"), dict):
+        return ["no device log observation"]
+    if not seeded:
+        return ["no seeded values to look for"]
+    problems = []
+    marker = scan.get("marker_epoch")
+    if marker is None:
+        problems.append("seeding marker not found in the main buffer")
+    for name in DEVICE_LOG_BUFFERS:
+        row = scan["buffers"].get(name)
+        if not isinstance(row, dict) or "characters" not in row:
+            problems.append(f"{name} buffer was not read")
+            continue
+        if row.get("exit_code") != 0:
+            problems.append(f"{name} buffer read exited {row.get('exit_code')}")
+        first = row.get("first_epoch")
+        # main, system and events hold records from boot, so a first record after the
+        # marker means the ring dropped older lines. The crash buffer is empty until a
+        # process crashes, so a first crash record after the marker drops nothing.
+        if (name in DEVICE_LOG_CONTINUOUS_BUFFERS and marker is not None and first is not None
+                and Decimal(first) > Decimal(marker)):
+            problems.append(f"{name} buffer no longer reaches back to the seeding marker")
+        for value in seeded:
+            hits = row.get("seeded_hits", {}).get(value)
+            if hits != 0:
+                problems.append(f"seeded value '{value}' appears {hits} time(s) in the {name} buffer")
+        sources = row.get("seeded_sources")
+        if sources:
+            problems.append(f"{name} buffer sources: " + ", ".join(
+                f"{source['tag']}/{source['priority']} pid {source['pid']} x{source['lines']}" for source in sources))
+    return problems
 
 
 def check_kvm_access(device: Path = Path("/dev/kvm")) -> None:
@@ -287,10 +418,12 @@ def emulation_environment(environment: dict, mode: str) -> dict:
     return selected
 
 
-def command(args: list[str], *, env=None, timeout=30, input=None, check=True):
+def command(args: list[str], *, env=None, timeout=30, input=None, check=True, errors=None):
+    # Only a caller that asks for a decoding policy changes the default strict decode.
+    decoding = {} if errors is None else {"errors": errors}
     result = subprocess.run(
         [str(arg) for arg in args], env=env, timeout=timeout, input=input,
-        capture_output=True, text=True,
+        capture_output=True, text=True, **decoding,
     )
     if check and result.returncode != 0:
         raise SmokeFailure(
@@ -710,7 +843,7 @@ def observe_startup_display(device, avd_root: Path, receipt: dict) -> None:
 
 def complete_receipt(receipt: dict, source_sha: str, expected_mode: str | None = None,
                      expected_display_profile: str | None = None,
-                     expected_system_bar_evidence: bool = False) -> None:
+                     expected_system_bar_evidence: bool = False, artifact_root: Path | None = None) -> None:
     require(receipt.get("source_commit") == source_sha, "Receipt source commit differs")
     require(receipt.get("scope") == "owned-installed-aosp-emulator", "Wrong evidence scope")
     require(receipt.get("status") == "passed", "Installed smoke did not pass")
@@ -756,7 +889,7 @@ def complete_receipt(receipt: dict, source_sha: str, expected_mode: str | None =
     require(interactive_readiness_passes(readiness.get("interactive")),
             "Complete pre-installation framework/home readiness evidence is missing")
     if expected_system_bar_evidence or "system_bar_evidence" in receipt:
-        require(system_bar_evidence_passes(receipt.get("system_bar_evidence")),
+        require(system_bar_evidence_passes(receipt.get("system_bar_evidence"), artifact_root=artifact_root),
                 "Complete installed navigation contrast/window evidence is missing or failed")
         require(startup_display_passes(receipt.get("startup_display"),
                                        receipt["system_bar_evidence"]["profile"]),
@@ -778,15 +911,81 @@ def complete_receipt(receipt: dict, source_sha: str, expected_mode: str | None =
                 "Pre-install navigation readiness differs from the original guest readiness budget")
 
 
+def package_flag_tokens(dumpsys: str) -> list[list[str]]:
+    """Return the tokens of each `flags=[ ... ]` or `pkgFlags=[ ... ]` line of `dumpsys package`."""
+    found = []
+    for line in dumpsys.splitlines():
+        match = re.fullmatch(r"\s*(?:pkg)?[Ff]lags=\[(.*)\]\s*", line)
+        if match is not None:
+            found.append(match.group(1).split())
+    return found
+
+
+def backup_package_results(output: str) -> list[tuple[str, str]]:
+    """Return each `Package NAME with result: TEXT` line that `bmgr backupnow` printed."""
+    results = []
+    for line in output.splitlines():
+        match = re.fullmatch(r"Package (\S+) with result: (.+?)\s*", line)
+        if match is not None:
+            results.append((match.group(1), match.group(2)))
+    return results
+
+
+def cloud_backup_refusal_problems(observed) -> list[str]:
+    """Name every reason the observation does not show a refused cloud backup.
+
+    Passing needs all of: the installed package's own flags without ALLOW_BACKUP, a
+    running preview process, the backup manager enabled, the AOSP local transport
+    selected in its default (cloud, not device-transfer) mode, and exactly one
+    `bmgr backupnow` result for the preview package, which is the platform's
+    per-package refusal. A disabled backup manager reports no per-package result, so it
+    cannot pass as a refusal.
+    """
+    if not isinstance(observed, dict):
+        return ["no backup observation"]
+    problems = []
+    flags = package_flag_tokens(observed.get("package_flags") or "")
+    if not flags or not any("HAS_CODE" in tokens for tokens in flags):
+        problems.append("installed package flags not found")
+    elif any("ALLOW_BACKUP" in tokens for tokens in flags):
+        problems.append("installed package allows backup")
+    if re.fullmatch(r"[0-9]+", observed.get("running_pid") or "") is None:
+        problems.append("preview process not running")
+    if observed.get("transport_parameters") != "null":
+        problems.append("local transport parameters are set")
+    if observed.get("enabled") != BACKUP_ENABLED:
+        problems.append("backup manager not enabled")
+    transports = [line.strip() for line in (observed.get("transports") or "").splitlines()]
+    if "* " + LOCAL_TRANSPORT not in transports:
+        problems.append("local transport not selected")
+    backup = observed.get("backupnow")
+    if not isinstance(backup, dict):
+        problems.append("no backupnow result")
+    else:
+        own = [result for name, result in backup_package_results(backup.get("stdout") or "") if name == PACKAGE]
+        if len(own) != 1:
+            problems.append(f"expected one backupnow result for the preview package, found {len(own)}")
+        elif own[0] != BACKUP_NOT_ALLOWED:
+            problems.append(f"backupnow result for the preview package was {own[0]!r}")
+    return problems
+
+
 class Device:
     def __init__(self, adb: Path, env: dict, process: subprocess.Popen, avd_name: str, receipt: dict):
         self.adb_path, self.env, self.process, self.avd_name = adb, env, process, avd_name
         self.receipt = receipt
 
-    def adb(self, *args, timeout=30, check=True):
+    def adb(self, *args, timeout=30, check=True, errors=None):
         require(self.process.poll() is None, "Owned emulator process exited")
+        decoding = {} if errors is None else {"errors": errors}
         return command([str(self.adb_path), "-s", SERIAL, *args], env=self.env,
-                       timeout=timeout, check=check)
+                       timeout=timeout, check=check, **decoding)
+
+    def read_taskbar(self, *, timeout):
+        """Read this owned renderer without text-mode newline conversion."""
+        require(self.process.poll() is None, "Owned emulator process exited")
+        return subprocess.run([str(self.adb_path), "-s", SERIAL, *SYSTEM_BAR_TASKBAR_QUERY],
+                              env=self.env, timeout=timeout, capture_output=True, check=False)
 
     def verify_identity(self):
         validate_target(SERIAL, self.adb("shell", "getprop", "ro.kernel.qemu").stdout,
@@ -794,6 +993,42 @@ class Device:
 
     def shell(self, *args, **kwargs):
         return self.adb("shell", *args, **kwargs).stdout.strip()
+
+    def mark_device_log(self) -> str:
+        """Write a fresh marker so a later read can show its buffers reach back to it."""
+        self.verify_identity()
+        selection = [flag for name in DEVICE_LOG_CONTINUOUS_BUFFERS for flag in ("-b", name)]
+        resized = self.adb("logcat", *selection, "-G", DEVICE_LOG_BUFFER_SIZE,
+                           timeout=DEVICE_LOG_TIMEOUT_SECONDS, check=False, errors="replace")
+        sizes = self.adb("logcat", *selection, "-g",
+                         timeout=DEVICE_LOG_TIMEOUT_SECONDS, check=False, errors="replace")
+        self.receipt["device_log_buffer_size"] = {
+            "requested": DEVICE_LOG_BUFFER_SIZE, "exit_code": resized.returncode,
+            "stderr_tail": bounded_text(resized.stderr, 1200),
+            "reported": bounded_text(sizes.stdout, 1200), "report_exit_code": sizes.returncode}
+        require(resized.returncode == 0, "Could not enlarge the device log buffers: "
+                + bounded_text(resized.stderr or resized.stdout, 400))
+        marker = "seed-" + uuid.uuid4().hex
+        self.shell("log", "-t", DEVICE_LOG_MARKER_TAG, marker)
+        return marker
+
+    def read_device_log(self) -> dict:
+        """Dump each buffer once; text is returned to the caller and never retained."""
+        self.verify_identity()
+        # The process ID lets a finding say whether the preview's own process logged it.
+        buffers = {"preview_pid": self.shell("pidof", PACKAGE, check=False)}
+        for name in DEVICE_LOG_BUFFERS:
+            try:
+                # A whole buffer can hold bytes that are not UTF-8; replace them so the
+                # dump is still scanned instead of failing on a codec error.
+                result = self.adb("logcat", "-b", name, "-d", "-v", "epoch",
+                                  timeout=DEVICE_LOG_TIMEOUT_SECONDS, check=False, errors="replace")
+            except subprocess.TimeoutExpired as error:
+                buffers[name] = {"timed_out": True, "stderr_tail": bounded_text(error.stderr, 1200)}
+                continue
+            buffers[name] = {"exit_code": result.returncode, "stdout": result.stdout,
+                             "stderr_tail": bounded_text(result.stderr, 1200)}
+        return buffers
 
     def launch(self):
         self.verify_identity()
@@ -815,18 +1050,66 @@ class Device:
                 "Activity did not launch; inspect activity_launches in the receipt")
         attempt["check_passed"] = True
 
+    FORCE_STOP_REAP_SECONDS = 15
+    FORCE_STOP_POLL_SECONDS = 0.25
+
+    def wait_for_process_exit(self):
+        """am force-stop returns before the process is reaped, so allow a bounded wait for it to go."""
+        deadline = time.monotonic() + self.FORCE_STOP_REAP_SECONDS
+        while self.shell("pidof", PACKAGE, check=False):
+            require(time.monotonic() < deadline, "Force-stop did not terminate the preview")
+            time.sleep(self.FORCE_STOP_POLL_SECONDS)
+
     def cold_restart(self):
         self.verify_identity()
         old_pid = self.shell("pidof", PACKAGE)
         require(re.fullmatch(r"[0-9]+", old_pid) is not None, "Expected one running preview process")
         self.shell("input", "keyevent", "KEYCODE_HOME")
         self.shell("am", "force-stop", PACKAGE)
-        require(not self.shell("pidof", PACKAGE, check=False), "Force-stop did not terminate the preview")
+        self.wait_for_process_exit()
         self.launch()
         new_pid = self.shell("pidof", PACKAGE)
         require(re.fullmatch(r"[0-9]+", new_pid) is not None and new_pid != old_pid,
                 "Relaunch did not establish a new preview process")
         return {"terminated_pid": old_pid, "relaunch_pid": new_pid, "method": "am force-stop"}
+
+    def request_cloud_backup(self, observed: dict) -> dict:
+        """Ask the owned guest's local transport, in cloud mode, to back up the running preview now.
+
+        Observations go into the caller's `observed` as they are made, so a failed or
+        timed-out command still leaves what came before it on the case row. The backup
+        manager's enabled state is put back afterwards. The observation is judged by
+        `cloud_backup_refusal_problems`.
+        """
+        observed.update(package=PACKAGE, transport=LOCAL_TRANSPORT,
+                        command_timeout_seconds=BACKUP_COMMAND_TIMEOUT_SECONDS)
+        self.verify_identity()
+        dumpsys = self.shell("dumpsys", "package", PACKAGE)
+        # Keep only the flag lines: the full dump is long, and a tail cut could drop them.
+        observed["package_flags"] = "\n".join(" ".join(["flags=[", *tokens, "]"])
+                                               for tokens in package_flag_tokens(dumpsys))
+        observed["running_pid"] = self.adb("shell", "pidof", PACKAGE, check=False).stdout.strip()
+        observed["user_setup_complete"] = self.shell("settings", "get", "secure", "user_setup_complete")
+        observed["transport_parameters"] = self.shell("settings", "get", "secure", LOCAL_TRANSPORT_PARAMETERS)
+        observed["enabled_before"] = self.shell("bmgr", "enabled")
+        try:
+            observed["enable"] = self.shell("bmgr", "enable", "true")
+            observed["enabled"] = self.shell("bmgr", "enabled")
+            observed["select_transport"] = self.shell("bmgr", "transport", LOCAL_TRANSPORT)
+            observed["transports"] = self.shell("bmgr", "list", "transports")
+            try:
+                result = self.adb("shell", "bmgr", "backupnow", PACKAGE,
+                                  timeout=BACKUP_COMMAND_TIMEOUT_SECONDS, check=False)
+            except subprocess.TimeoutExpired as error:
+                observed["backupnow"] = {"timed_out": True, "stdout": bounded_text(error.stdout),
+                                         "stderr": bounded_text(error.stderr)}
+                raise
+            observed["backupnow"] = {"exit_code": result.returncode, "stdout": bounded_text(result.stdout),
+                                     "stderr": bounded_text(result.stderr)}
+        finally:
+            if observed["enabled_before"] != BACKUP_ENABLED:
+                observed["enable_restored"] = self.shell("bmgr", "enable", "false")
+        return observed
 
 
 def ui_stream_observation(value: str | bytes | None) -> dict:
@@ -1553,6 +1836,203 @@ def measure_navigation_pair(reference_png: bytes, reference_xml: bytes, modal_pn
             else "failed_contrast"}
 
 
+def retain_taskbar_attempt(device: Device, output: Path, row: dict) -> None:
+    """Retain one fixed read, including failed bytes, without touching prior files."""
+    observed = row["command"]
+    timeout = observed["timeout_seconds"]
+    observed.update(arguments=list(SYSTEM_BAR_TASKBAR_QUERY),
+                    stdout_retained_character_limit=SYSTEM_BAR_WINDOW_LIMIT)
+    stdout = stderr = None
+    try:
+        reader = getattr(device, "read_taskbar", None)
+        result = (reader(timeout=timeout) if reader is not None else
+                  device.adb(*SYSTEM_BAR_TASKBAR_QUERY, timeout=timeout, check=False))
+        stdout, stderr = result.stdout, result.stderr
+        observed["exit_code"] = result.returncode
+    except subprocess.TimeoutExpired as error:
+        stdout, stderr = error.stdout, error.stderr
+        observed["command_timeout_seconds"] = error.timeout
+        row["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
+    except (OSError, SmokeFailure) as error:
+        row["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
+    finally:
+        row["timing"]["end"] = time.monotonic()
+        observed["seconds"] = row["timing"]["end"] - row["timing"]["start"]
+    raw_streams = row["raw_streams"] = {}
+    for stream, value in (("stdout", stdout), ("stderr", stderr)):
+        available = isinstance(value, (bytes, str))
+        raw = value if isinstance(value, bytes) else value.encode("utf-8") if isinstance(value, str) else b""
+        try:
+            text = raw.decode("utf-8")
+            valid_utf8 = available
+        except UnicodeError:
+            text, valid_utf8 = raw.decode("utf-8", errors="replace"), False
+        # Common command admission still consumes an exact decoded text observation.
+        observed[stream] = ui_stream_observation(text if valid_utf8 and "exit_code" in observed else value)
+        retained = raw[-SYSTEM_BAR_WINDOW_LIMIT:]
+        filename = row["retained_text_file"] if stream == "stdout" else row["retained_text_file"] + ".stderr"
+        descriptor = {"file": filename, "available": available,
+                      "transport": "binary" if isinstance(value, bytes) else "provided_text" if isinstance(value, str) else "unavailable",
+                      "bytes": len(retained),
+                      "total_bytes": len(raw), "sha256": hashlib.sha256(retained).hexdigest(),
+                      "complete": available and len(raw) <= SYSTEM_BAR_WINDOW_LIMIT, "utf8_valid": valid_utf8}
+        raw_streams[stream] = descriptor
+        try:
+            with (output / filename).open("xb") as target:
+                target.write(retained)
+        except OSError as error:
+            row["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
+        if stream == "stdout":
+            observed["stdout_tail"] = text[-SYSTEM_BAR_WINDOW_LIMIT:]
+            observed["stdout_tail_truncated"] = len(text) > SYSTEM_BAR_WINDOW_LIMIT
+            row["retained_text_sha256"] = descriptor["sha256"]
+    row["parser_passed"] = taskbar_state_fields_pass(observed["stdout_tail"])
+
+
+def taskbar_read_passes(row: dict) -> bool:
+    """A clean read is distinct from a structurally accepted Taskbar subsection."""
+    if not (isinstance(row, dict) and "error" not in row
+            and system_bar_interval_passes(row.get("timing"), 5)):
+        return False
+    command = row.get("command")
+    if not (interactive_command_passes(command, SYSTEM_BAR_TASKBAR_QUERY, SYSTEM_BAR_WINDOW_LIMIT)
+            and type(command.get("seconds")) in (int, float) and math.isfinite(command["seconds"])
+            and type(command.get("timeout_seconds")) in (int, float)
+            and math.isfinite(command["timeout_seconds"]) and 0 < command["timeout_seconds"] <= 5
+            and 0 <= command["seconds"] <= command["timeout_seconds"]
+            and not any(marker in command["stdout_tail"] for marker in
+                        ("DUMP TIMEOUT", "Error dumping service info:", "Failure while dumping the service:",
+                         "Got a RemoteException while dumping the service"))
+            and isinstance(row.get("raw_streams"), dict) and set(row["raw_streams"]) == {"stdout", "stderr"}):
+        return False
+    for stream, text in (("stdout", command["stdout_tail"]), ("stderr", "")):
+        raw = row["raw_streams"][stream]
+        encoded = text.encode("utf-8")
+        if not (isinstance(raw, dict) and set(raw) == {"file", "available", "transport", "bytes", "total_bytes", "sha256", "complete", "utf8_valid"}
+                and raw["available"] is True and raw["complete"] is True and raw["utf8_valid"] is True
+                and raw["transport"] in ("binary", "provided_text")
+                and type(raw["bytes"]) is int and type(raw["total_bytes"]) is int
+                and raw["bytes"] == raw["total_bytes"] == len(encoded) <= SYSTEM_BAR_WINDOW_LIMIT
+                and raw["sha256"] == hashlib.sha256(encoded).hexdigest()):
+            return False
+    return True
+
+
+def bounded_diagnostic_bytes(output: Path, name: str, limit: int) -> bytes | None:
+    """Read a bounded regular artifact through a non-following, nonblocking descriptor."""
+    if not isinstance(output, Path) or output.is_symlink() or not output.is_dir():
+        return None
+    descriptor = None
+    try:
+        descriptor = os.open(output / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode) or not 0 <= before.st_size <= limit:
+            return None
+        data = os.read(descriptor, limit + 1)
+        after = os.fstat(descriptor)
+        if len(data) != before.st_size or after.st_size != before.st_size or after.st_mtime_ns != before.st_mtime_ns:
+            return None
+        return data
+    except OSError:
+        return None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def taskbar_files_match(row: dict, output: Path, stem: str) -> bool:
+    if not taskbar_read_passes(row):
+        return False
+    for stream in ("stdout", "stderr"):
+        raw = row["raw_streams"][stream]
+        expected = stem if stream == "stdout" else stem + ".stderr"
+        if raw["file"] != expected:
+            return False
+        data = bounded_diagnostic_bytes(output, expected, SYSTEM_BAR_WINDOW_LIMIT)
+        if data is None or len(data) != raw["bytes"] or hashlib.sha256(data).hexdigest() != raw["sha256"]:
+            return False
+    return True
+
+
+def retain_taskbar_recapture(device: Device, output: Path, state: dict, name: str) -> None:
+    """At most one second read; the first read's absolute deadline never resets."""
+    first = state["taskbar_observations"][name]
+    if (not taskbar_read_passes(first) or taskbar_state_fields_pass(first["command"]["stdout_tail"])
+            or any(raw["transport"] != "binary" for raw in first["raw_streams"].values())):
+        return
+    deadline = first["timing"]["start"] + 5
+    capture = {"version": 1, "checkpoint": name, "phase": "same_checkpoint_before_next_action",
+               "first_rejection": "strict_taskbar_structure", "deadline": deadline,
+               "timing": {"clock": "host_monotonic", "start": first["timing"]["start"]},
+               "attempts": [copy.deepcopy(first)], "selected_attempt": None}
+    state.setdefault("taskbar_recaptures", {})[name] = capture
+    started = time.monotonic()
+    if started < deadline:
+        second = {"attempt": 2, "phase": first["phase"], "command": {"timeout_seconds": min(5.0, deadline - started)},
+                  "png_sha256": first["png_sha256"], "xml_sha256": first["xml_sha256"],
+                  "retained_text_file": name + ".taskbar-attempt-2.txt",
+                  "timing": {"clock": "host_monotonic", "start": started}}
+        capture["attempts"].append(second)
+        retain_taskbar_attempt(device, output, second)
+    capture["timing"]["end"] = time.monotonic()
+    if len(capture["attempts"]) == 2 and capture["timing"]["end"] <= deadline and taskbar_read_passes(capture["attempts"][1]) and capture["attempts"][1]["parser_passed"]:
+        capture["selected_attempt"] = 2
+
+
+def taskbar_recapture_passes(state: dict, name: str, output: Path | None) -> bool:
+    if output is None:
+        return False
+    capture = state["taskbar_recaptures"][name]
+    first = state["taskbar_observations"][name]
+    if not (isinstance(capture, dict) and set(capture) == {"version", "checkpoint", "phase", "first_rejection", "deadline", "timing", "attempts", "selected_attempt"}
+            and type(capture["version"]) is int and capture["version"] == 1 and capture["checkpoint"] == name
+            and capture["phase"] == "same_checkpoint_before_next_action"
+            and capture["first_rejection"] == "strict_taskbar_structure"
+            and type(capture["selected_attempt"]) is int and capture["selected_attempt"] == 2
+            and isinstance(capture["attempts"], list) and len(capture["attempts"]) == 2
+            and capture["attempts"][0] == first and taskbar_read_passes(first)
+            and not taskbar_state_fields_pass(first["command"]["stdout_tail"])
+            and first.get("parser_passed") is False
+            and isinstance(capture.get("timing"), dict) and set(capture["timing"]) == {"clock", "start", "end"}
+            and capture["timing"].get("clock") == "host_monotonic"
+            and all(type(capture["timing"].get(key)) is float and math.isfinite(capture["timing"][key]) for key in ("start", "end"))
+            and type(capture["deadline"]) is float and math.isfinite(capture["deadline"])
+            and capture["deadline"] == first["timing"]["start"] + 5
+            and capture["timing"]["start"] == first["timing"]["start"]
+            and 0 <= capture["timing"]["start"] <= capture["timing"]["end"] <= capture["deadline"]):
+        return False
+    for suffix, limit in (("png", SYSTEM_BAR_PNG_LIMIT), ("xml", 262144)):
+        data = bounded_diagnostic_bytes(output, name + "." + suffix, limit)
+        if data is None or hashlib.sha256(data).hexdigest() != first.get(suffix + "_sha256"):
+            return False
+    previous_end = state["light_bar_observations"][name]["timing"]["end"]
+    for number, row in enumerate(capture["attempts"], 1):
+        stem = name + (".taskbar.txt" if number == 1 else ".taskbar-attempt-2.txt")
+        if not (taskbar_read_passes(row) and all(raw["transport"] == "binary" for raw in row["raw_streams"].values())
+                and type(row.get("attempt")) is int and row["attempt"] == number
+                and row.get("phase") == "after_original_png_window_and_lightbar_observations"
+                and all(row.get(key) == state["window_observations"][name].get(key) for key in ("png_sha256", "xml_sha256"))
+                and previous_end <= row["timing"]["start"] <= row["timing"]["end"] <= capture["timing"]["end"]
+                and row["command"]["seconds"] == row["timing"]["end"] - row["timing"]["start"]
+                and row["command"].get("timeout_seconds") == (5 if number == 1 else min(5.0, capture["deadline"] - row["timing"]["start"]))
+                and 0 < row["command"]["timeout_seconds"] <= 5
+                and row["command"]["seconds"] <= row["command"]["timeout_seconds"]
+                and row.get("retained_text_file") == stem
+                and row.get("retained_text_sha256") == row["raw_streams"]["stdout"]["sha256"]
+                and taskbar_files_match(row, output, stem)):
+            return False
+        previous_end = row["timing"]["end"]
+    second = capture["attempts"][1]
+    if second.get("parser_passed") is not True or not taskbar_state_fields_pass(second["command"]["stdout_tail"]):
+        return False
+    index = SYSTEM_BAR_CHECKPOINTS.index(name)
+    if index + 1 < len(SYSTEM_BAR_CHECKPOINTS):
+        following = state["window_observations"][SYSTEM_BAR_CHECKPOINTS[index + 1]].get("png_capture")
+        if not system_bar_interval_passes(following, 15) or capture["timing"]["end"] > following["start"]:
+            return False
+    return True
+
+
 def retain_system_bar_window(device: Device, output: Path, receipt: dict, name: str) -> None:
     state = receipt.setdefault("system_bar_evidence", {"scope": "fixed-rig-navigation-contrast",
         "profile": receipt.get("startup_display", {}).get("profile"), "serial": SERIAL,
@@ -1606,22 +2086,13 @@ def retain_system_bar_window(device: Device, output: Path, receipt: dict, name: 
     # window owner. Its state is a third sequential read, not the earlier PNG.
     taskbars = state.setdefault("taskbar_observations", {})
     require(name not in taskbars, "Duplicate Launcher Taskbar checkpoint")
-    taskbar = {"phase": "after_original_png_window_and_lightbar_observations", "command": {},
+    taskbar = {"attempt": 1, "phase": "after_original_png_window_and_lightbar_observations",
+               "command": {"timeout_seconds": 5}, "retained_text_file": name + ".taskbar.txt",
                "png_sha256": observed["png_sha256"], "xml_sha256": observed["xml_sha256"],
                "timing": {"clock": "host_monotonic", "start": time.monotonic()}}
     taskbars[name] = taskbar
-    try:
-        observe_interactive_command(device, SYSTEM_BAR_TASKBAR_QUERY, taskbar["command"],
-                                    timeout=5, retained_limit=SYSTEM_BAR_WINDOW_LIMIT)
-    except Exception as error:
-        taskbar["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
-    finally:
-        taskbar["timing"]["end"] = time.monotonic()
-    retained = taskbar["command"].get("stdout_tail", "")
-    path = output / (name + ".taskbar.txt")
-    path.write_text(retained, encoding="utf-8")
-    taskbar["retained_text_file"] = path.name
-    taskbar["retained_text_sha256"] = hashlib.sha256(retained.encode("utf-8")).hexdigest()
+    retain_taskbar_attempt(device, output, taskbar)
+    retain_taskbar_recapture(device, output, state, name)
 
 
 def qualify_system_bar_evidence(output: Path, receipt: dict) -> None:
@@ -1645,7 +2116,7 @@ def qualify_system_bar_evidence(output: Path, receipt: dict) -> None:
             except Exception as error:
                 row["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
         state["status"] = "passed"
-        require(system_bar_evidence_passes(state), "Installed navigation images or window observations did not qualify")
+        require(system_bar_evidence_passes(state, artifact_root=output), "Installed navigation images or window observations did not qualify")
     except Exception as error:
         state["status"] = "failed"
         state["error"] = {"type": type(error).__name__, "message": bounded_text(str(error), 1200)}
@@ -1947,7 +2418,7 @@ def taskbar_state_fields_pass(text: str) -> bool:
     return True
 
 
-def system_bar_evidence_passes(state: dict) -> bool:
+def system_bar_evidence_passes(state: dict, *, artifact_root: Path | None = None) -> bool:
     if not (isinstance(state, dict) and state.get("scope") == "fixed-rig-navigation-contrast"
             and state.get("profile") == "raster-720x1280-280" and state.get("serial") == SERIAL
             and state.get("status") == "passed" and "error" not in state
@@ -1963,6 +2434,9 @@ def system_bar_evidence_passes(state: dict) -> bool:
             and re.fullmatch(r"[0-9a-f]{40}", state["source_commit"]) is not None
             and isinstance(state.get("unsigned_apk_sha256"), str)
             and re.fullmatch(r"[0-9a-f]{64}", state["unsigned_apk_sha256"]) is not None):
+        return False
+    recaptures = state.get("taskbar_recaptures", {})
+    if not isinstance(recaptures, dict) or not set(recaptures) <= set(SYSTEM_BAR_CHECKPOINTS):
         return False
     for name, observation in state["window_observations"].items():
         if not (isinstance(observation, dict) and observation.get("phase") == "after_original_png_capture"
@@ -2017,7 +2491,16 @@ def system_bar_evidence_passes(state: dict) -> bool:
                     for field in ("mTransitionDeferring", "mTransitionPending", "mTintChangePending"))
                 and lightbar_intensity_fields_pass(navigation)):
             return False
+        if name in recaptures:
+            if not taskbar_recapture_passes(state, name, artifact_root):
+                return False
+            continue
         taskbar = state["taskbar_observations"][name]
+        if isinstance(taskbar, dict) and "raw_streams" in taskbar:
+            if type(taskbar.get("attempt")) is not int or taskbar.get("attempt") != 1 or taskbar.get("parser_passed") is not True:
+                return False
+            if artifact_root is not None and not taskbar_files_match(taskbar, artifact_root, name + ".taskbar.txt"):
+                return False
         if not (isinstance(taskbar, dict) and "error" not in taskbar
                 and taskbar.get("phase") == "after_original_png_window_and_lightbar_observations"
                 and isinstance(taskbar.get("command"), dict)
@@ -2200,20 +2683,26 @@ class Ui:
         started = time.monotonic()
         try:
             directions = ((False, UI_SCROLL_MAX_STEPS), (True, UI_SCROLL_MAX_STEPS)) if scroll else ((False, 7),)
+            reused = None
+            no_scroll_container = False
             for direction, limit in directions:
                 previous = None
                 # Inspect the initial viewport and every resulting viewport,
                 # including the one after the final permitted wheel event.
                 for step in range(limit + 1):
-                    root = self.snapshot()
-                    current = ET.tostring(root)
+                    if step == 0 and reused is not None:
+                        root, current = reused
+                        reused = None
+                    else:
+                        root = self.snapshot()
+                        current = ET.tostring(root)
+                        attempt["snapshots"] += 1
                     texts = [item.get("text") for item in root.iter("node") if visible(item) and item.get("text")]
                     frame = {"direction": ("down" if direction else "up") if scroll else "wait",
                              "step": step, "snapshot_sequence": self.observations["attempted"],
                              "parsed_xml_sha256": hashlib.sha256(current).hexdigest(),
                              "visible_label_count": len(texts), "visible_labels": [text[:120] for text in texts[:24]],
                              "visible_labels_truncated": len(texts) > 24 or any(len(text) > 120 for text in texts[:24])}
-                    attempt["snapshots"] += 1
                     attempt["recent_frames"].append(frame)
                     del attempt["recent_frames"][:-16]
                     bars = system_bar_bounds(root)
@@ -2234,16 +2723,21 @@ class Ui:
                         continue
                     if current == previous:
                         frame["result"] = "unchanged"
+                        reused = (root, current)
                         break
                     if step == limit:
                         frame["result"] = "step_limit"
+                        reused = (root, current)
                         break
                     if not self.scroll(root, direction, observation=frame.setdefault("wheel_command", {})):
                         frame["result"] = "no_scroll_container"
+                        no_scroll_container = True
                         break
                     attempt["wheel_events"] += 1
                     frame["result"] = "scrolled"
                     previous = current
+                if no_scroll_container:
+                    break
             raise SmokeFailure("UI control not found: " + description)
         except Exception as error:
             attempt.update(status="failed", error={"type": type(error).__name__, "message": bounded_text(str(error), 1200)})
@@ -2485,6 +2979,8 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.checkpoint("01-installed-launch")
         with case(receipt, CASE_IDS[1]) as row:
             row["save_trigger"] = "automatic-valid-form"
+            row["device_log"] = log_row = {"buffers": list(DEVICE_LOG_BUFFERS), "seeded": list(SEEDED_DRAFT_TEXT)}
+            marker = device.mark_device_log()
             ui.enter(TITLE_LABEL, "SyntheticEmulatorDraft")
             ui.enter(OBJECTIVE_LABEL, "SyntheticObjective")
             ui.enter(CONTEXT_LABEL, "SyntheticContext")
@@ -2495,6 +2991,11 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.text("Saved locally.")
             ui.expect_button("Save locally", False)
             ui.checkpoint("02-acknowledged-save")
+            # The typed draft text is saved and acknowledged. None of it may have reached
+            # the device log, from the app or from the platform on its behalf (#89).
+            log_row["scan"] = device_log_scan(device.read_device_log(), marker, SEEDED_DRAFT_TEXT)
+            problems = device_log_leak_problems(log_row["scan"], SEEDED_DRAFT_TEXT)
+            require(not problems, "Saved draft text reached the device log: " + "; ".join(problems))
             row["process_restart"] = device.cold_restart()
             ui.text("Saved locally.")
             ui.expect_fields("SyntheticEmulatorDraft", "SyntheticObjective", "SyntheticContext")
@@ -2503,6 +3004,17 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.expect_button("Save locally", False)
             ui.checkpoint("03-cold-relaunch")
         with case(receipt, CASE_IDS[2]) as row:
+            # The acknowledged draft is on disk and its process is running, so a cloud
+            # backup would have private draft content to copy off the device.
+            row["cloud_backup"] = observed = {}
+            device.request_cloud_backup(observed)
+            problems = cloud_backup_refusal_problems(observed)
+            require(not problems, "Cloud backup of the saved draft was not refused: " + "; ".join(problems))
+            ui.text("Saved locally.")
+            ui.expect_fields("SyntheticEmulatorDraft", "SyntheticObjective", "SyntheticContext")
+            ui.text("Active local draft ID: guest-draft")
+            ui.expect_button("Save locally", False)
+        with case(receipt, CASE_IDS[3]) as row:
             row["pending_input_constraint"] = "invalid-workload-requests"
             ui.enter(REQUESTS_LABEL, PENDING_REQUESTS)
             require(ui.editor(REQUESTS_LABEL).get("text") == PENDING_REQUESTS,
@@ -2529,7 +3041,7 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.text(INVALID_WORKLOAD)
             ui.expect_button("Save locally", False)
             ui.checkpoint("05-pending-portrait")
-        with case(receipt, CASE_IDS[3]) as row:
+        with case(receipt, CASE_IDS[4]) as row:
             ui.click("Manage local drafts")
             entry = ui.text("Local ID: guest-draft", contains=True, scroll=False)
             require("SyntheticEmulatorDraft\n" in entry.get("text", ""), "Library row is not the saved snapshot")
@@ -2557,6 +3069,12 @@ def exercise(device: Device, output: Path, receipt: dict):
             ui.text("No local draft directories found.", scroll=False)
             ui.checkpoint("08-deleted-draft-stays-absent-after-relaunch")
             ui.click("Close", scroll=False)
+            # Read the log again after the whole journey: the cold relaunch reloaded the
+            # saved text into the editors and later cases edited, rotated and deleted it.
+            row["device_log_after_journey"] = after = {"marker_case": CASE_IDS[1]}
+            after["scan"] = device_log_scan(device.read_device_log(), marker, SEEDED_DRAFT_TEXT)
+            problems = device_log_leak_problems(after["scan"], SEEDED_DRAFT_TEXT)
+            require(not problems, "Draft text reached the device log during the journey: " + "; ".join(problems))
     except Exception:
         retain_failure_log(device, output, receipt)
         try:
@@ -2771,7 +3289,7 @@ def main() -> int:
         qualify_system_bar_evidence(output, receipt)
         receipt["status"] = "passed"
         complete_receipt(receipt, source, expected_mode=settings["mode"], expected_display_profile=display_profile,
-                         expected_system_bar_evidence=True)
+                         expected_system_bar_evidence=True, artifact_root=output)
     except Exception as error:
         receipt.update(status="failed", error=str(error))
         print("Installed emulator smoke failed: " + str(error), file=sys.stderr)

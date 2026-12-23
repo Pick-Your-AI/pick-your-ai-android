@@ -36,6 +36,12 @@ counts. Empty optional workload values remain unanswered. Answering those three
 fields does not establish overall T0/T1, compatibility or deployment readiness.
 Unfinished forms remain saveable whenever the existing editor permits it.
 
+`PreviewFoundationGuidance` adds one separate line for the four kinds that frozen
+`rule.required.foundation` names: workload, deployment mode, model and context
+policy. See [required foundation guidance](FOUNDATION_SELECTIONS.md#required-foundation-guidance).
+It reads only the acknowledged revision's selections, so pending main-form edits
+do not change it, and unsaved or loading drafts show it as unavailable.
+
 ## Inspecting saved components
 
 The saved-component summary can be expanded without opening an editor. Every
@@ -45,8 +51,11 @@ state. The list names its acknowledged revision. A confirmed empty list is
 explicitly empty; unsaved, loading and unconfirmed drafts do not borrow that
 known-empty state or a prior list.
 
-These are recorded references. The summary performs no catalog lookup and does
-not infer availability, suitability, readiness or current evaluation. It reuses
+These are recorded references. The only catalog lookup is an exact item ID and
+version membership check against the loaded on-device snapshot, described in
+[on-device snapshot disclosure](LOCAL_SNAPSHOT_DISCLOSURE.md#saved-components-on-this-device).
+The summary does not infer current availability, suitability, readiness or
+current evaluation. It reuses
 the existing bounded literal renderer: control and format characters are escaped,
 quoted values are directionally wrapped, and values longer than the existing
 160-character display bound have an explicit truncation label. The stored value
@@ -115,6 +124,40 @@ snapshot.
 Unknown does not become pass, skipped, free, zero, complete or a budget verdict.
 Changing or saving a draft cannot turn those separate records into current data.
 
+### Current observation counts and the finding-directed action
+
+When the saved-draft check completes for the **same** acknowledged record the
+summary describes, and the main form has no pending edits, the summary also shows
+`PreviewCurrentFindingSummary` counts for that revision. Failed observations are
+counted with their error, warning and info severity separately; unknown evidence,
+skipped and passed observations each keep their own count. The wording states that
+unknown and skipped are not passes and that the counts are not a readiness or
+compatibility verdict. The check section reports a summary only when the completed
+outcome's binding names that record's revision and hash. Rechecking, withheld,
+unavailable, pending-edit, background and replaced states hide the counts and remove
+the action; they never show a previous revision's counts. Because the counts appear
+and disappear as checks complete, the activity keeps the scroll position steady when
+the summary changes height while it is wholly above the visible area, so a restored
+or scrolled catalog row stays where the user left it.
+
+The summary can then offer one finding-directed action. It chooses a **failed**
+observation whose affected selection is recorded in that same revision, ranked by
+severity (error, warning, info, then any other value), then the earliest recorded
+position of an affected selection, then rule ID. The order is independent of the
+evaluator's finding order. Unknown, skipped and passed observations are never
+targets, and a failed observation that names no recorded selection is counted but
+offers no destination. The action opens the existing per-selection action list
+(edit settings, role, enable/disable, remove, compare) for that one selection. It
+writes, selects and saves nothing; every later editor keeps its own checks and
+confirmations. The recorded rule guidance is not presented as a feasible remedy.
+
+The action shares the summary's generation. Only that control is replaced when a
+check completes, so the other summary actions and their retained state are not
+rebuilt. Pause, pending edits, a new acknowledged record, draft replacement and a
+changed check retire it; an old control cannot open an editor for another state.
+`PreviewCurrentFindingSummaryTest` covers counts and ranking in core, and
+`SummaryFindingActionActivityTest` covers the actual Activity, rules and store.
+
 Guardrail, evaluation, deployment, monitoring and cost-control planning remains
 visible through the existing T6 section. A direct action reaches its heading.
 Those configured choices do not establish measured safety/quality, executed
@@ -127,10 +170,12 @@ The summary offers navigation in a fixed order:
 1. The next missing required objective input in the existing order, or the
    existing workload error display when raw input is invalid/rejected. The latter
    identifies the input group; it does not invent which individual field failed.
-2. The existing component chooser for an empty acknowledged structured list, or
+2. When a current failed observation names a recorded selection, the existing
+   action list for that selection, as described above.
+3. The existing component chooser for an empty acknowledged structured list, or
    existing selection editor picker for a populated one. This action is disabled
    when the existing component controls cannot accept that exact unchanged form.
-3. The existing core-planning heading.
+4. The existing core-planning heading.
 
 The workload delegation preserves the original parser, text buffers and guarded
 classification dialog. Component navigation preserves catalog, recovery, dialog,
@@ -196,7 +241,10 @@ it does not supply an admitted current report or cost/resource producer. Complet
 product outcome presentation, genuine conflict and unknown-capacity cases,
 complete/partial-price and unpriced-component semantics, relevant measured T6
 inputs, sticky/adaptive product behavior, installed accessibility/keyboard
-evidence and the complete receiving review remain required. Neither an unavailable
+evidence and the complete receiving review remain required. The finding-directed
+action reaches one affected recorded selection per completed check; it does not rank
+every finding, reach a T6 or workload field from a finding, or establish a feasible
+remedy under #101/#114. Neither an unavailable
 label nor these limited observations satisfy those absent integrations or close
 #113/#115. All dated execution evidence above remains attributed to its original
 source and receiver boundaries.

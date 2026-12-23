@@ -1,0 +1,18 @@
+# Gradle updates are excluded here: CI enforces `--dependency-verification=strict` against
+# `gradle/verification-metadata.xml` (which Dependabot does not regenerate, dependabot-core#1996)
+# and `:preview` locking requires `-PandroidPreview=true` (#910).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      # Managed alongside `kit-ref` by brand-kit adopter automation (`.github/workflows/brand-check.yml`).
+      - dependency-name: "Pick-Your-AI/pick-your-ai-brand-kit"
+      # Pullfrog workflow header forbids unrequested edits (`.github/workflows/pullfrog.yml`).
+      - dependency-name: "pullfrog/pullfrog"
+    groups:
+      actions:
+        patterns: ['*']
