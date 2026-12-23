@@ -1871,6 +1871,10 @@ jobs:
         run: python scripts/check_packaged_secrets.py seed --github-env "$GITHUB_ENV"
       - name: Compile unsigned preview, run lint and simulated UI tests
         run: ./gradlew --no-daemon --dependency-verification=strict --init-script scripts/runtime_inventory.init.gradle.kts -PandroidPreview=true :preview:assembleDebug :preview:lintDebug :preview:testDebugUnitTest runtimeInventory
+      - name: Require entry and Back recreation matrix fixture
+        run: |
+          python -m unittest discover -s scripts/tests -p 'test_entry_back_recreation.py'
+          python scripts/check_entry_back_recreation.py preview/build/test-results/testDebugUnitTest/TEST-ai.pickyour.android.preview.IncomingBackRecreationTest.xml
       - name: Require legacy Back confirmation regressions
         run: |
           python - <<'PYLEGACYBACK'
