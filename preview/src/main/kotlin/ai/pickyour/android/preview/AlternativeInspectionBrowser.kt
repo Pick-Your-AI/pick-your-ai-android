@@ -49,6 +49,7 @@ internal class AlternativeInspectionBrowser(
         previous?.dismiss()
         next.setOnDismissListener { if (dialog === next) retire() }
         next.show()
+        limitPreviewWindowWidth(next)
         next.findViewById<TextView>(android.R.id.message)?.apply {
             autoLinkMask = 0
             linksClickable = false
@@ -156,6 +157,9 @@ internal class AlternativeInspectionBrowser(
             })))
         text(activity.getString(if (captured.currentSelectionJson == null) R.string.alternative_no_current
             else R.string.alternative_has_current))
+        val tradeoffs = completed.tradeoffs
+        text(activity.getString(R.string.alternative_tradeoffs, tradeoffs.introducedFailures, tradeoffs.resolvedFailures,
+            tradeoffs.inheritedFailures, tradeoffs.unknownForAlternative), R.id.alternative_tradeoffs)
         text(activity.getString(R.string.alternative_limits))
         lateinit var window: AlertDialog
         fun button(id: Int, label: String, action: () -> Unit) {
@@ -170,6 +174,10 @@ internal class AlternativeInspectionBrowser(
         }
         button(R.id.alternative_rules, activity.getString(R.string.alternative_rules, completed.observations.size)) {
             rules(0)
+        }
+        val changed = completed.tradeoffs.differenceIndices
+        button(R.id.alternative_differences, activity.getString(R.string.alternative_differences, changed.size)) {
+            differences(changed, 0)
         }
         button(R.id.alternative_records, activity.getString(R.string.alternative_records)) {
             fields(activity.getString(R.string.alternative_records), listOf(
@@ -190,12 +198,26 @@ internal class AlternativeInspectionBrowser(
     private fun rules(page: Int) {
         val values = observations?.observations ?: return
         list(activity.getString(R.string.alternative_rules, values.size), values.size, page,
-            { activity.getString(R.string.alternative_rule_row, it + 1,
-                activity.getString(outcomeLabel(values[it].current.outcome)),
-                activity.getString(outcomeLabel(values[it].candidate.outcome))) },
+            { ruleRow(values, it) },
             { fields(activity.getString(R.string.alternative_rule_title, it + 1),
                 findingFields(values[it]), 0, { rules(page) }) }, ::menu, ::rules)
     }
+
+    /** Only rows whose attribution is not unchanged, keeping their position in the full rule order. */
+    private fun differences(indices: List<Int>, page: Int) {
+        val values = observations?.observations ?: return
+        list(activity.getString(R.string.alternative_differences, indices.size), indices.size, page,
+            { ruleRow(values, indices[it]) },
+            { fields(activity.getString(R.string.alternative_rule_title, indices[it] + 1),
+                findingFields(values[indices[it]]), 0, { differences(indices, page) }) }, ::menu,
+            { differences(indices, it) })
+    }
+
+    private fun ruleRow(values: List<DraftAlternativeRuleObservation>, index: Int): String =
+        activity.getString(R.string.alternative_rule_row, index + 1,
+            activity.getString(outcomeLabel(values[index].current.outcome)),
+            activity.getString(outcomeLabel(values[index].candidate.outcome)),
+            activity.getString(attributionLabel(values[index].attribution)))
 
     private fun fields(title: String, values: List<Field>, page: Int, back: () -> Unit): Unit = list(
         title, values.size, page, { values[it].name },
@@ -297,6 +319,9 @@ internal class AlternativeInspectionBrowser(
         add(Field("rule_id", row.ruleId))
         add(Field("current_to_candidate.outcome_changed", row.outcomeChanged.toString(), Format.BOOLEAN))
         add(Field("current_to_candidate.details_changed", row.detailsChanged.toString(), Format.BOOLEAN))
+        add(Field("current_to_candidate.attribution", row.attribution.name, Format.LOCAL))
+        add(Field("current_to_candidate.attribution_explanation",
+            activity.getString(attributionDetail(row.attribution)), Format.LOCAL))
         fun finding(prefix: String, value: DraftRuleFinding) {
             add(Field("$prefix.rule_id", value.ruleId))
             add(Field("$prefix.outcome", value.outcome))
@@ -317,6 +342,32 @@ internal class AlternativeInspectionBrowser(
             add(Field("candidate_reason.baseline_outcome", reason.baselineOutcome))
             finding("candidate_reason.finding", reason.finding)
         }
+    }
+
+    private fun attributionLabel(value: DraftAlternativeAttribution): Int = when (value) {
+        DraftAlternativeAttribution.INHERITED_FAILURE -> R.string.alternative_attribution_inherited_failure
+        DraftAlternativeAttribution.INHERITED_FAILURE_NOT_RESOLVED -> R.string.alternative_attribution_inherited_failure_not_resolved
+        DraftAlternativeAttribution.RETAINED_FAILURE -> R.string.alternative_attribution_retained_failure
+        DraftAlternativeAttribution.INTRODUCED_FAILURE -> R.string.alternative_attribution_introduced_failure
+        DraftAlternativeAttribution.RESOLVED_FAILURE -> R.string.alternative_attribution_resolved_failure
+        DraftAlternativeAttribution.REMAINING_UNKNOWN -> R.string.alternative_attribution_remaining_unknown
+        DraftAlternativeAttribution.INTRODUCED_UNKNOWN -> R.string.alternative_attribution_introduced_unknown
+        DraftAlternativeAttribution.RESOLVED_UNKNOWN -> R.string.alternative_attribution_resolved_unknown
+        DraftAlternativeAttribution.OTHER_OUTCOME_CHANGE -> R.string.alternative_attribution_other_change
+        DraftAlternativeAttribution.UNCHANGED -> R.string.alternative_attribution_unchanged
+    }
+
+    private fun attributionDetail(value: DraftAlternativeAttribution): Int = when (value) {
+        DraftAlternativeAttribution.INHERITED_FAILURE -> R.string.alternative_attribution_inherited_failure_detail
+        DraftAlternativeAttribution.INHERITED_FAILURE_NOT_RESOLVED -> R.string.alternative_attribution_inherited_failure_not_resolved_detail
+        DraftAlternativeAttribution.RETAINED_FAILURE -> R.string.alternative_attribution_retained_failure_detail
+        DraftAlternativeAttribution.INTRODUCED_FAILURE -> R.string.alternative_attribution_introduced_failure_detail
+        DraftAlternativeAttribution.RESOLVED_FAILURE -> R.string.alternative_attribution_resolved_failure_detail
+        DraftAlternativeAttribution.REMAINING_UNKNOWN -> R.string.alternative_attribution_remaining_unknown_detail
+        DraftAlternativeAttribution.INTRODUCED_UNKNOWN -> R.string.alternative_attribution_introduced_unknown_detail
+        DraftAlternativeAttribution.RESOLVED_UNKNOWN -> R.string.alternative_attribution_resolved_unknown_detail
+        DraftAlternativeAttribution.OTHER_OUTCOME_CHANGE -> R.string.alternative_attribution_other_change_detail
+        DraftAlternativeAttribution.UNCHANGED -> R.string.alternative_attribution_unchanged_detail
     }
 
     private fun outcomeLabel(value: String): Int = when (value) {

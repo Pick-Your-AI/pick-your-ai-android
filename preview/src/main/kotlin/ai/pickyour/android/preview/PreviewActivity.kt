@@ -178,7 +178,7 @@ class PreviewActivity : Activity() {
         selectedId = savedInstanceState?.getString("selectedId")
         selectedVersion = savedInstanceState?.getString("selectedVersion")
         selectedCatalogHash = savedInstanceState?.getString("selectedCatalogHash")
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val content = PreviewFormLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun text(resource: Int, size: Float = 18f) = TextView(this).apply {
             setText(resource)
             textSize = size
@@ -207,18 +207,20 @@ class PreviewActivity : Activity() {
         draftSummary = CurrentDraftSummarySection(this) { !destroyed && diagnosticsResumed }
         content.addView(draftSummary)
         currentChecks = CurrentDraftCheckSection(this, worker, { !destroyed && diagnosticsResumed },
-            draftSummary::currentCheckStatus, ::prepareInspection)
+            draftSummary::currentCheckStatus, ::prepareInspection, draftSummary::currentFindings)
         content.addView(currentChecks)
         val titleLabel = text(R.string.draft_title)
         title = EditText(this).apply {
             id = View.generateViewId()
             isSaveEnabled = false // Explicit restoration state never acknowledges a durable save.
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             setSingleLine(true)
             filters = arrayOf(InputFilter.LengthFilter(120))
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setText(savedInstanceState?.getString("title").orEmpty().take(120))
             setHint(R.string.title_hint)
+            minHeight = kotlin.math.ceil(48 * resources.displayMetrics.density.toDouble()).toInt()
         }
         titleLabel.labelFor = title.id
         content.addView(title)
@@ -227,6 +229,7 @@ class PreviewActivity : Activity() {
             return EditText(this).apply {
                 id = View.generateViewId()
                 isSaveEnabled = false
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                 minLines = 2; maxLines = 4
                 filters = arrayOf(InputFilter.LengthFilter(16_384))
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -369,6 +372,7 @@ class PreviewActivity : Activity() {
         catalogSearch = EditText(this).apply {
             id = View.generateViewId()
             isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             setSingleLine(true)
             filters = arrayOf(InputFilter.LengthFilter(PreviewCatalogQuery.MAX_LENGTH))
             inputType = android.text.InputType.TYPE_CLASS_TEXT
@@ -376,6 +380,7 @@ class PreviewActivity : Activity() {
                 android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setHint(R.string.catalog_search_hint)
             setText(savedInstanceState?.getString("catalogQuery").orEmpty().take(PreviewCatalogQuery.MAX_LENGTH))
+            minHeight = kotlin.math.ceil(48 * resources.displayMetrics.density.toDouble()).toInt()
         }
         searchLabel.labelFor = catalogSearch.id
         content.addView(catalogSearch)
@@ -473,7 +478,7 @@ class PreviewActivity : Activity() {
         content.setPadding(padding, padding, padding, padding)
         val viewport = CatalogViewportScrollView(this).apply {
             onUserNavigation = catalog::cancelViewportRestore
-            addView(content)
+            addView(content, previewFormLayoutParams())
             catalog.attachViewport(this)
             // Keep system-bar protection fixed while the form scrolls.
             clipToPadding = true
@@ -482,6 +487,14 @@ class PreviewActivity : Activity() {
                     insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
                 insets
             }
+        }
+        // The summary's finding counts arrive after the saved draft's check completes. When the summary is
+        // wholly above the visible area, keep whatever the user is looking at (such as a restored catalog row)
+        // in place instead of letting that late height change push it down or pull it up.
+        draftSummary.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val delta = (bottom - top) - (oldBottom - oldTop)
+            if (delta != 0 && oldBottom > oldTop && content.top + oldBottom <= viewport.scrollY + viewport.paddingTop)
+                viewport.scrollBy(0, delta)
         }
         setContentView(viewport)
         viewport.requestApplyInsets()
@@ -903,7 +916,9 @@ class PreviewActivity : Activity() {
             ::current,
             { workloadSection.reviewObjectiveInputs(pendingInputs) },
             { if (baseline != null) componentSection.reviewCurrentChoices(baseline) },
-            { if (::planningSection.isInitialized) planningSection.reviewGuidance() })
+            { if (::planningSection.isInitialized) planningSection.reviewGuidance() },
+            reviewSelection = { id -> if (baseline != null) componentSection.reviewSelection(baseline, id) },
+            localCatalog = catalogFixture?.catalog)
     }
 
     private fun invalidateCurrentChecks(reason: PreviewCurrentUnavailable) {

@@ -1,0 +1,11 @@
+{
+  "purpose": "Synthetic test data only; not a source-rights decision or production catalog.",
+  "records": [
+    {"source_id": "src-fictional-orchid", "material_id": "fictional-catalog-v1"},
+    {"source_id": "src-fictional-lantern", "material_id": "fictional-pricebook-v2"}
+  ],
+  "intended_uses": [
+    "automated_retrieval", "commercial_display", "offline_caching",
+    "retention", "redistribution", "export"
+  ]
+}

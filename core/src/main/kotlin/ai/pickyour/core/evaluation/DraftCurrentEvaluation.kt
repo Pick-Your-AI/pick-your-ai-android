@@ -65,6 +65,13 @@ class DraftCurrentInputs private constructor(
         return InvalidationContext(selected.map { InvalidationSelection(it.id, it.kind, it.enabled) }, mode, production)
     }
 
+    /**
+     * T1/T2 needed/not-needed/depends-on-mode guidance, using the same mode resolution as invalidation
+     * against these pinned inputs. Unresolved modes stay null; no selection is changed or removed.
+     */
+    fun deploymentModeRequirements(source: StoredDraft): DeploymentModeRequirements =
+        DeploymentModeRequirementGuidance.of(source.content.components, context(source).mode)
+
     override fun toString() = "DraftCurrentInputs"
 
     companion object {
