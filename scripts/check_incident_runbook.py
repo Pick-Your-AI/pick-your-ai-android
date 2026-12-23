@@ -122,30 +122,35 @@ def _read_line(root: Path, rel: str, lineno: int) -> str:
     return lines[lineno - 1]
 
 
+# What can open, close or be skipped in each lexical context of a Gradle Kotlin file.
+_KOTLIN_TOKENS = {
+    "{": re.compile(r"""//[^\n]*|/\*|"{3}|"|'(?:\\.|[^'\\\n])*'|[{}]"""),
+    "/*": re.compile(r"/\*|\*/"),
+    '"': re.compile(r'\\.|\$\{|"|\n'),
+    '"""': re.compile(r'\$\{|"{3,}'),
+}
+
+
 def _is_gradle_code_line(path: Path, lineno: int) -> bool:
-    """Check whether the cited line starts outside a Gradle comment or raw string."""
+    """Check whether the cited line starts outside a Gradle comment or string."""
     prefix = "\n".join(path.read_text(encoding="utf-8").splitlines()[:lineno - 1])
-    code_tokens = re.compile(
-        r'/\*|//[^\n]*|"""|"(?:\\.|[^"\\\n])*"'
-        r"|'(?:\\.|[^'\\\n])*'"
-    )
-    comment_delimiters = re.compile(r"/\*|\*/")
-    depth = 0
+    stack = ["{"]
     offset = 0
-    # Inside a block comment, only its opening and closing delimiters have meaning.
-    while token := (comment_delimiters if depth else code_tokens).search(prefix, offset):
+    while token := _KOTLIN_TOKENS[stack[-1]].search(prefix, offset):
         offset = token.end()
-        marker = token.group()
-        if marker == "/*":
-            depth += 1
-        elif marker == "*/":
-            depth -= 1
-        elif marker == '"""':
-            end = prefix.find('"""', offset)
-            if end == -1:
-                return False
-            offset = end + 3
-    return depth == 0
+        context, marker = stack[-1], token.group()
+        if context == "{":
+            if marker in _KOTLIN_TOKENS:
+                stack.append(marker)
+            elif marker == "}" and len(stack) > 1:
+                stack.pop()
+        elif marker == "${":
+            stack.append("{")  # a template expression is code until its closing brace
+        elif marker == "/*":
+            stack.append(marker)  # Kotlin block comments nest
+        elif not marker.startswith("\\"):
+            stack.pop()
+    return set(stack) == {"{"}
 
 
 def check_label_value(root: Path, rows=None) -> int:
@@ -192,20 +197,30 @@ def check_qualitative(root: Path, rows=None) -> int:
 
 def check_runbook_citations(root: Path, text: str) -> int:
     """Resolve both ends of each span. Backtick shorthand stays within its list item."""
-    pattern = re.compile(
-        r"`(?P<quoted_path>[A-Za-z0-9_./-]*):(?P<quoted_span>\d[^`]*)`"
-        r"|(?P<bare_path>[A-Za-z0-9_./-]+):(?P<bare_span>\d[\w-]*)"
-    )
-    cited = set()
-    resolved = None
+    # Pair backticks over the whole block: a code span may wrap onto the next line.
+    code_or_bare = re.compile(
+        r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)"
+        r"|(?P<path>[A-Za-z0-9_./-]+):(?P<span>\d[^\s`|]*)", re.DOTALL)
+    quoted = re.compile(r"([A-Za-z0-9_./-]*):(\d.*)", re.DOTALL)
+    bare = re.compile(r"([A-Za-z0-9_./-]+):(\d[^\s|]*)")
+    blocks = [[]]
     for line in text.splitlines():
         if not line.strip() or re.match(r"^\s*(?:[-+*]|\d+[.)])(?:\s|$)", line):
-            resolved = None
-        for match in pattern.finditer(line):
-            if match["quoted_span"] is not None:
-                rel, span = match["quoted_path"], match["quoted_span"]
+            blocks.append([])
+        blocks[-1].append(line)
+    cited = set()
+    for block in blocks:
+        resolved = None
+        citations = []
+        for match in code_or_bare.finditer("\n".join(block)):
+            code = match["code"]
+            if code is None:
+                citations.append((match["path"], match["span"].rstrip(".,;:!?)]}\"'*_")))
+            elif whole := quoted.fullmatch(code.strip()):
+                citations.append(whole.groups())
             else:
-                rel, span = match["bare_path"], match["bare_span"]
+                citations.extend(bare.findall(code))
+        for rel, span in citations:
             if rel:
                 resolved = SHORT_NAME_MAP.get(rel, rel)
                 if not resolved.startswith(("core/", "preview/", "docs/", "scripts/", "contracts/")):

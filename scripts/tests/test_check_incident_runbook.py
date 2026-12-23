@@ -79,10 +79,26 @@ class EvidenceTest(unittest.TestCase):
 
     def test_citation_ranges_reject_trailing_text(self):
         text = _runbook_text(ROOT)
-        for citation in ("`preview/build.gradle.kts:18-19x`", "`preview/build.gradle.kts:18-19.1`"):
-            with self.subTest(citation=citation):
-                with self.assertRaisesRegex(check.RunbookCheckFailure, "invalid line range"):
-                    check.check_runbook_citations(ROOT, f"{text}\n\nSource at {citation}.")
+        for span in ("18-19x", "18-19.1", "18.9", "18-19:20", "18-19/20", "18-19-20"):
+            for citation in (f"`preview/build.gradle.kts:{span}`", f"preview/build.gradle.kts:{span}"):
+                with self.subTest(citation=citation):
+                    with self.assertRaisesRegex(check.RunbookCheckFailure, "invalid line range"):
+                        check.check_runbook_citations(ROOT, f"{text}\n\nSource at {citation}.")
+        broken = text.replace("PreviewCatalogPinResolver.kt:59-61", "PreviewCatalogPinResolver.kt:59-61abc")
+        with self.assertRaisesRegex(check.RunbookCheckFailure, "invalid line range"):
+            check.check_runbook_citations(ROOT, broken)
+        for ending in (".", ",", ");", "**"):
+            with self.subTest(ending=ending):
+                check.check_runbook_citations(
+                    ROOT, f"{text}\n\nSource at preview/build.gradle.kts:18-19{ending}")
+
+    def test_backticks_pair_in_order_across_a_wrapped_block(self):
+        text = _runbook_text(ROOT)
+        source = "\n\nSource at `preview/build.gradle.kts:18`"
+        check.check_runbook_citations(ROOT, f"{text}\n\n`OK`:0 means `pass`.")
+        for tail in (" with `a`/foo:1 and `:99999`.", "; `wrapped\ncode` then `preview/build.gradle.kts:99999`."):
+            with self.subTest(tail=tail), self.assertRaises(check.RunbookCheckFailure):
+                check.check_runbook_citations(ROOT, text + source + tail)
 
     def test_sdk_values_and_their_exact_source_lines_are_required(self):
         text = _runbook_text(ROOT)
@@ -127,6 +143,28 @@ class EvidenceTest(unittest.TestCase):
                     with self.subTest(comment=comment, label=row[2]):
                         with self.assertRaisesRegex(check.RunbookCheckFailure, row[2]):
                             check.check_label_value(root, [row])
+
+    def test_sdk_values_after_or_inside_kotlin_strings(self):
+        rel = "preview/build.gradle.kts"
+        rows = [(rel, 18, "minSdk", "26")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / rel
+            source.parent.mkdir()
+            for prefix, is_code in (
+                    ('val a = """x""""; val b = "/*"', True),
+                    ('val s = "${"/*"}"', True),
+                    ('val s = "\\"/*" // it\'s /* fine', True),
+                    ("val c = '\"'; android {", True),
+                    ('val s = """', False),
+                    ('val s = """${"/*"}', False)):
+                source.write_text("\n" * 16 + prefix + "\n    minSdk = 26\n", encoding="utf-8")
+                with self.subTest(prefix=prefix):
+                    if is_code:
+                        self.assertEqual(check.check_label_value(root, rows), 1)
+                    else:
+                        with self.assertRaisesRegex(check.RunbookCheckFailure, "minSdk"):
+                            check.check_label_value(root, rows)
 
 
 class RedCaseTest(unittest.TestCase):
