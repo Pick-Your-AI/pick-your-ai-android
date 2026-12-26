@@ -154,8 +154,8 @@ object PreviewModelSettings {
         if (key == CREDENTIAL && !credentialPattern.matcher(raw).find()) return reject(problem)
         val value = mapper.nodeFactory.textNode(raw)
         // Check this field against its original frozen receiver for accurate, value-free inline feedback.
-        // Other new fields can be invalid independently; no partial command leaves this method.
-        val oneField = selection.settings.also { it.set<JsonNode>(key, value) }
+        // Obsolete siblings must not consume this probe's budget; final admission checks all requested settings.
+        val oneField = mapper.createObjectNode().also { it.set<JsonNode>(key, value) }
         val accepted = try {
             LocalSelection.fromJson(selection.toJson().also { it.set<JsonNode>("settings", oneField) })
             key != WEIGHTS || PreviewSelectionSensitiveInput.allows(KIND, mapper.createObjectNode().put(WEIGHTS, raw))
