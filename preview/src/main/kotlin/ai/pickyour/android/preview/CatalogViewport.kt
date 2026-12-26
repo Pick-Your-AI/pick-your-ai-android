@@ -1,6 +1,7 @@
 package ai.pickyour.android.preview
 
 import android.content.Context
+import android.graphics.Rect
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -152,5 +153,30 @@ internal class CatalogViewportScrollView(context: Context) : ScrollView(context)
             action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id ||
             action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id) onUserNavigation()
         return super.performAccessibilityAction(action, arguments)
+    }
+    override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
+        if (childCount == 0 || !clipToPadding || (paddingTop == 0 && paddingBottom == 0)) {
+            return super.computeScrollDeltaToGetChildRectOnScreen(rect)
+        }
+        val visibleHeight = height - paddingTop - paddingBottom
+        if (visibleHeight <= 0) return 0
+        val child = getChildAt(0)
+        var screenTop = scrollY + paddingTop
+        var screenBottom = scrollY + height - paddingBottom
+        val fadingEdge = verticalFadingEdgeLength
+        if (rect.top > child.top) screenTop += fadingEdge
+        if (rect.bottom < child.bottom) screenBottom -= fadingEdge
+        if (screenTop >= screenBottom) return 0
+        return when {
+            rect.bottom > screenBottom && rect.top > screenTop -> {
+                val delta = if (rect.height() > visibleHeight) rect.top - screenTop else rect.bottom - screenBottom
+                minOf(delta, maxOf(0, child.bottom - screenBottom))
+            }
+            rect.top < screenTop && rect.bottom < screenBottom -> {
+                val delta = if (rect.height() > visibleHeight) screenBottom - rect.bottom else screenTop - rect.top
+                maxOf(-delta, -scrollY)
+            }
+            else -> 0
+        }
     }
 }

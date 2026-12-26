@@ -36,10 +36,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Simulated Activity with an inset-clipped viewport; no installed-device or production-outcome claim.
  *
- * A click is checked to move focus, and the destination is then scrolled into view by the test. The click alone
- * does not do that here: ScrollView's own scroll-to-child ignores the inset padding, and with the manual scroll
- * removed the workload field stayed wholly behind the 340 px bottom inset. That click-scroll gap is not pinned by
- * these rows.
+ * Pins that clicking summary actions moves focus and scrolls the destination clear of the inset padding
+ * without manual test scrolling.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -169,7 +167,6 @@ class SummaryActionReachabilityActivityTest {
                     "The required-input action")
                 inputs.performClick()
                 assertTrue(region.hasFocus())
-                viewport.scrollTo(0, topWithinContent(region, content))
                 idle()
                 assertFullyInside(clipped, viewport, region, fontScale, insets, density,
                     "The workload region field")
@@ -196,7 +193,6 @@ class SummaryActionReachabilityActivityTest {
                     "The planning action")
                 planning.performClick()
                 assertTrue(guidance.hasFocus())
-                viewport.scrollTo(0, topWithinContent(guidance, content))
                 idle()
                 assertFullyInside(clipped, viewport, guidance, fontScale, insets, density,
                     "The planning heading")
