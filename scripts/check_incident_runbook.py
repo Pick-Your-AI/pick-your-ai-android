@@ -26,10 +26,9 @@ RUNBOOK = ROOT / "docs" / "INCIDENT_AND_RESTORE_RUNBOOKS.md"
 # The baseline commit every citation is measured at.
 BASELINE = "c948b709163d25cd4b42e8a562ab9be6ada50409"
 
-# The runbook carries this many distinct approved file:line pairs (21 citation
-# occurrences, 3 of them repeats). Fewer means citations were lost, which would
-# otherwise pass silently because nothing resolves and nothing fails.
-MIN_CITATIONS = 18
+# Count distinct resolved spans, including relative citations. Aliases and
+# repeated occurrences of the same span cannot fill a missing citation.
+MIN_CITATIONS = 28
 
 # label-with-value rows: (file, line, label, value). The cited source line must
 # contain the label bound to the value (label\s*=\s*value with a digit/underscore
@@ -123,6 +122,37 @@ def _read_line(root: Path, rel: str, lineno: int) -> str:
     return lines[lineno - 1]
 
 
+# What can open, close or be skipped in each lexical context of a Gradle Kotlin file.
+_KOTLIN_TOKENS = {
+    "{": re.compile(r"""//[^\n]*|/\*|"{3}|"|'(?:\\.|[^'\\\n])*'|[{}]"""),
+    "/*": re.compile(r"/\*|\*/"),
+    '"': re.compile(r'\\.|\$\{|"|\n'),
+    '"""': re.compile(r'\$\{|"{3,}'),
+}
+
+
+def _is_gradle_code_line(path: Path, lineno: int) -> bool:
+    """Check whether the cited line starts outside a Gradle comment or string."""
+    prefix = "\n".join(path.read_text(encoding="utf-8").splitlines()[:lineno - 1])
+    stack = ["{"]
+    offset = 0
+    while token := _KOTLIN_TOKENS[stack[-1]].search(prefix, offset):
+        offset = token.end()
+        context, marker = stack[-1], token.group()
+        if context == "{":
+            if marker in _KOTLIN_TOKENS:
+                stack.append(marker)
+            elif marker == "}" and len(stack) > 1:
+                stack.pop()
+        elif marker == "${":
+            stack.append("{")  # a template expression is code until its closing brace
+        elif marker == "/*":
+            stack.append(marker)  # Kotlin block comments nest
+        elif not marker.startswith("\\"):
+            stack.pop()
+    return set(stack) == {"{"}
+
+
 def check_label_value(root: Path, rows=None) -> int:
     """Each label-with-value row: the cited line must bind label to value.
 
@@ -134,10 +164,16 @@ def check_label_value(root: Path, rows=None) -> int:
     for rel, lineno, label, value in rows:
         line = _read_line(root, rel, lineno)
         # label\s*=\s*value with a boundary so the value is not a prefix of a longer one
-        pattern = re.escape(label) + r"\s*=\s*" + re.escape(value) + r"(?![0-9_])"
+        pattern = r"\b" + re.escape(label) + r"\s*=\s*" + re.escape(value) + r"(?![0-9_])"
+        sdk_literal = label in ("minSdk", "targetSdk")
+        if sdk_literal:
+            # These are literal Gradle assignments. A comment or expression is not evidence.
+            pattern = rf"^\s*{label}\s*=\s*{value}\s*(?://.*)?$"
         if not re.search(pattern, line):
             raise RunbookCheckFailure(
                 f"label-with-value not bound at {rel}:{lineno}: expected {label}={value}, line is {line.strip()!r}")
+        if sdk_literal and not _is_gradle_code_line(root / rel, lineno):
+            raise RunbookCheckFailure(f"{label} is inside a comment or raw string at {rel}:{lineno}")
         n += 1
     return n
 
@@ -160,25 +196,51 @@ def check_qualitative(root: Path, rows=None) -> int:
 
 
 def check_runbook_citations(root: Path, text: str) -> int:
-    """Every file:line the runbook cites must resolve and be in the approved set."""
-    n = 0
-    # Match path:line where path has no spaces and line is an integer.
-    pattern = re.compile(r"([A-Za-z0-9_./-]+):(\d+)")
+    """Resolve both ends of each span. Backtick shorthand stays within its list item."""
+    # Pair backticks over the whole block: a code span may wrap onto the next line.
+    code_or_bare = re.compile(
+        r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)"
+        r"|(?P<path>[A-Za-z0-9_./-]+):(?P<span>\d[^\s`|]*)", re.DOTALL)
+    quoted = re.compile(r"([A-Za-z0-9_./-]*):(\d.*)", re.DOTALL)
+    bare = re.compile(r"([A-Za-z0-9_./-]+):(\d[^\s|]*)")
+    blocks = [[]]
+    for line in text.splitlines():
+        if not line.strip() or re.match(r"^\s*(?:[-+*]|\d+[.)])(?:\s|$)", line):
+            blocks.append([])
+        blocks[-1].append(line)
     cited = set()
-    for match in pattern.finditer(text):
-        rel, lineno = match.group(1), int(match.group(2))
-        cited.add((rel, lineno))
-    for rel, lineno in sorted(cited):
-        if rel in SHORT_NAME_MAP:
-            resolved = SHORT_NAME_MAP[rel]
-        elif rel.startswith(("core/", "preview/", "docs/", "scripts/", "contracts/")):
-            resolved = rel
-        else:
-            continue  # bare reference, not a repo citation
-        if resolved not in APPROVED_FILES:
-            raise RunbookCheckFailure(f"runbook cites a file outside the approved set: {rel}")
-        _read_line(root, resolved, lineno)  # raises if absent/out of range
-        n += 1
+    for block in blocks:
+        resolved = None
+        citations = []
+        for match in code_or_bare.finditer("\n".join(block)):
+            code = match["code"]
+            if code is None:
+                citations.append((match["path"], match["span"].rstrip(".,;:!?)]}\"'*_")))
+            elif whole := quoted.fullmatch(code.strip()):
+                citations.append(whole.groups())
+            else:
+                citations.extend(bare.findall(code))
+        for rel, span in citations:
+            if rel:
+                resolved = SHORT_NAME_MAP.get(rel, rel)
+                if not resolved.startswith(("core/", "preview/", "docs/", "scripts/", "contracts/")):
+                    resolved = None
+                    continue
+                if resolved not in APPROVED_FILES:
+                    raise RunbookCheckFailure(f"runbook cites a file outside the approved set: {rel}")
+            if resolved is None:
+                raise RunbookCheckFailure(f"relative citation has no source: :{span}")
+            if not re.fullmatch(r"\d+(?:-\d+)?", span):
+                raise RunbookCheckFailure(f"invalid line range: {resolved}:{span}")
+            first, _, last = span.partition("-")
+            start, end = int(first), int(last or first)
+            if end < start:
+                raise RunbookCheckFailure(f"reversed line range: {resolved}:{span}")
+            _read_line(root, resolved, start)
+            if end != start:
+                _read_line(root, resolved, end)
+            cited.add((resolved, start, end))
+    n = len(cited)
     if n < MIN_CITATIONS:
         raise RunbookCheckFailure(
             f"runbook cites {n} approved file:line references; expected at least {MIN_CITATIONS}")
@@ -194,7 +256,7 @@ def check_doc_values(root: Path, text: str, rows=None) -> int:
     ``applicationVersionCode to 1``) is compared with the table's value, so the two
     cannot drift apart silently.
 
-    A label the runbook never states carries nothing to contradict and is skipped.
+    The minimum and target SDK claims must also cite their specific Gradle lines.
     rows defaults to the module table; the test passes a mutant row for B7.
     """
     if rows is None:
@@ -203,6 +265,10 @@ def check_doc_values(root: Path, text: str, rows=None) -> int:
     prose = re.sub(r"[A-Za-z0-9_./-]+:\d+(?:-\d+)?", " ", text)
     n = 0
     for rel, lineno, label, value in rows:
+        if label in ("minSdk", "targetSdk"):
+            evidence = rf"\b{label}\s+{value}\s+\(`{re.escape(rel)}:{lineno}`\)"
+            if not re.search(evidence, text):
+                raise RunbookCheckFailure(f"missing {label} {value} evidence at {rel}:{lineno}")
         pattern = (r"(?<![A-Za-z0-9_])" + re.escape(label)
                    + r"\s*(?:=|:|\bis\b|\bto\b)?\s*([0-9][0-9_]*)")
         for match in re.finditer(pattern, prose):

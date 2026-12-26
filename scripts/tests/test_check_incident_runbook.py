@@ -42,7 +42,129 @@ class RealRunbookPassesTest(unittest.TestCase):
         total += check.check_sections(_runbook_text(ROOT))
         total += check.check_counts_recomputed(ROOT, _runbook_text(ROOT))
         # Exact count: a check that silently returns 0 cannot pass.
-        self.assertEqual(63, total)
+        self.assertEqual(73, total)
+
+
+class EvidenceTest(unittest.TestCase):
+    def test_both_range_endpoints_must_resolve_in_order(self):
+        text = _runbook_text(ROOT)
+        for citation in ("PreviewCatalogPinResolver.kt:59-61", ":36-39"):
+            for span in ("0-1", "39-36", "36-99999", "36-"):
+                with self.subTest(citation=citation, span=span):
+                    broken = text.replace(citation, citation.split(":")[0] + ":" + span)
+                    self.assertNotEqual(text, broken)
+                    with self.assertRaises(check.RunbookCheckFailure):
+                        check.check_runbook_citations(ROOT, broken)
+
+    def test_alias_cannot_replace_a_lost_range(self):
+        text = _runbook_text(ROOT)
+        broken = text.replace("FrozenDeploymentManifest.kt:14-16", "FrozenDeploymentManifest.kt:18-20")
+        with self.assertRaisesRegex(check.RunbookCheckFailure, "expected at least"):
+            check.check_runbook_citations(ROOT, broken)
+
+    def test_relative_citations_need_a_local_source(self):
+        text = _runbook_text(ROOT)
+        for suffix in ("\n\nSee `:18`.", "\n- New item `:18`."):
+            with self.subTest(suffix=suffix), self.assertRaises(check.RunbookCheckFailure):
+                check.check_runbook_citations(ROOT, text + suffix)
+
+    def test_relative_citations_stay_in_plus_bullets_and_parenthesized_items(self):
+        text = _runbook_text(ROOT)
+        for first, second in (("+", "+"), ("1)", "2)")):
+            item = f"{text}\n\n{first} Source at `preview/build.gradle.kts:18`."
+            with self.subTest(marker=second):
+                check.check_runbook_citations(ROOT, item + "\n   Same item at `:19`.")
+                with self.assertRaisesRegex(check.RunbookCheckFailure, "relative citation has no source"):
+                    check.check_runbook_citations(ROOT, item + f"\n{second} New item at `:19`.")
+
+    def test_citation_ranges_reject_trailing_text(self):
+        text = _runbook_text(ROOT)
+        for span in ("18-19x", "18-19.1", "18.9", "18-19:20", "18-19/20", "18-19-20"):
+            for citation in (f"`preview/build.gradle.kts:{span}`", f"preview/build.gradle.kts:{span}"):
+                with self.subTest(citation=citation):
+                    with self.assertRaisesRegex(check.RunbookCheckFailure, "invalid line range"):
+                        check.check_runbook_citations(ROOT, f"{text}\n\nSource at {citation}.")
+        broken = text.replace("PreviewCatalogPinResolver.kt:59-61", "PreviewCatalogPinResolver.kt:59-61abc")
+        with self.assertRaisesRegex(check.RunbookCheckFailure, "invalid line range"):
+            check.check_runbook_citations(ROOT, broken)
+        for ending in (".", ",", ");", "**"):
+            with self.subTest(ending=ending):
+                check.check_runbook_citations(
+                    ROOT, f"{text}\n\nSource at preview/build.gradle.kts:18-19{ending}")
+
+    def test_backticks_pair_in_order_across_a_wrapped_block(self):
+        text = _runbook_text(ROOT)
+        source = "\n\nSource at `preview/build.gradle.kts:18`"
+        check.check_runbook_citations(ROOT, f"{text}\n\n`OK`:0 means `pass`.")
+        for tail in (" with `a`/foo:1 and `:99999`.", "; `wrapped\ncode` then `preview/build.gradle.kts:99999`."):
+            with self.subTest(tail=tail), self.assertRaises(check.RunbookCheckFailure):
+                check.check_runbook_citations(ROOT, text + source + tail)
+
+    def test_sdk_values_and_their_exact_source_lines_are_required(self):
+        text = _runbook_text(ROOT)
+        for label, value, line in (("minSdk", 26, 18), ("targetSdk", 35, 19)):
+            claim = f"{label} {value} (`preview/build.gradle.kts:{line}`)"
+            self.assertIn(claim, text)
+            for replacement in ("", claim.replace(str(value), str(value + 1)),
+                                claim.replace(f":{line}", ":15")):
+                with self.subTest(label=label, replacement=replacement):
+                    with self.assertRaises(check.RunbookCheckFailure):
+                        check.check_doc_values(ROOT, text.replace(claim, replacement))
+
+    def test_changed_sdk_source_fails_even_with_unchanged_runbook(self):
+        rel = "preview/build.gradle.kts"
+        original = (ROOT / rel).read_text(encoding="utf-8")
+        for label, value in (("minSdk", 26), ("targetSdk", 35)):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / rel
+                path.parent.mkdir()
+                assignment = f"{label} = {value}"
+                for mutant in (f"{label} = {value + 1}", f"// {assignment}", f"{assignment} + 1"):
+                    changed = original.replace(assignment, mutant)
+                    self.assertNotEqual(original, changed)
+                    path.write_text(changed, encoding="utf-8")
+                    with self.assertRaisesRegex(check.RunbookCheckFailure, label):
+                        check.check_label_value(Path(tmp))
+
+    def test_sdk_values_inside_gradle_block_comments_do_not_count(self):
+        rel = "preview/build.gradle.kts"
+        rows = [(rel, 18, "minSdk", "26"), (rel, 19, "targetSdk", "35")]
+        assignments = "    minSdk = 26\n    targetSdk = 35\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / rel
+            source.parent.mkdir()
+            source.write_text("\n" * 15 + 'val marker = "/*"\n/* Closed note */\n' + assignments,
+                              encoding="utf-8")
+            self.assertEqual(check.check_label_value(root, rows), 2)
+            for comment in ("/* Example", "/* Example with a /* nested note */"):
+                source.write_text("\n" * 16 + comment + "\n" + assignments + "*/\n", encoding="utf-8")
+                for row in rows:
+                    with self.subTest(comment=comment, label=row[2]):
+                        with self.assertRaisesRegex(check.RunbookCheckFailure, row[2]):
+                            check.check_label_value(root, [row])
+
+    def test_sdk_values_after_or_inside_kotlin_strings(self):
+        rel = "preview/build.gradle.kts"
+        rows = [(rel, 18, "minSdk", "26")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / rel
+            source.parent.mkdir()
+            for prefix, is_code in (
+                    ('val a = """x""""; val b = "/*"', True),
+                    ('val s = "${"/*"}"', True),
+                    ('val s = "\\"/*" // it\'s /* fine', True),
+                    ("val c = '\"'; android {", True),
+                    ('val s = """', False),
+                    ('val s = """${"/*"}', False)):
+                source.write_text("\n" * 16 + prefix + "\n    minSdk = 26\n", encoding="utf-8")
+                with self.subTest(prefix=prefix):
+                    if is_code:
+                        self.assertEqual(check.check_label_value(root, rows), 1)
+                    else:
+                        with self.assertRaisesRegex(check.RunbookCheckFailure, "minSdk"):
+                            check.check_label_value(root, rows)
 
 
 class RedCaseTest(unittest.TestCase):
