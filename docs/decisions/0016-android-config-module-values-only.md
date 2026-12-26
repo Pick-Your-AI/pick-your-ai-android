@@ -38,9 +38,14 @@ enforces the rule at build time with two rules: RULE 1, every value names a cons
 the consumer path exists inside the tree, is a .kt, .kts, .java or .xml file outside docs/,
 scripts/, hidden folders and tests and is not reached through a symlink, and the anchor
 occurs in it; RULE 2, the
-module holds one-level `values*/` XML only, so no code, scripts, tests, or values at a
-deeper path can be smuggled in. The checker runs in the plain Python unit test tier
-(`scripts/tests/test_android_config_consumers.py`, 38 tests) and in CI's
+module holds one-level `values*/` XML only (a `values*` folder may carry any number of
+qualifiers, such as `values-night-v27`), so no code, scripts, tests, or values at a
+deeper path can be smuggled in. The checker parses each values file as XML: every
+direct child of `<resources>` is a value, whatever line it opens on, the `<item>`s
+nested in a `<style>`, `<array>` or `<plurals>` belong to that one value, and a file
+that is not well-formed XML with a `<resources>` root is red. The checker runs in the
+plain Python unit test tier
+(`scripts/tests/test_android_config_consumers.py`, 42 tests) and in CI's
 `test_android*.py` pattern, so the rule holds with no Gradle wiring at all. A value
 with no consumer is red on the spot, so no value can sit in the tree without code that
 reads it. The checker does not compare values with the website; that mapping is the
