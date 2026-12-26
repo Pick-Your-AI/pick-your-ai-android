@@ -16,10 +16,10 @@
 # - core package depends_on lists actual cross-package Kotlin imports, aggregated
 #   recursively to the first segment below ai.pickyour.core, excluding self-imports.
 #   Names resolve to module.core.<name> or leaf_packages.core.packages.
-# - Containment is separate: core.submodules names its eight registered packages;
+# - Containment is separate: core.submodules names its nine registered packages;
 #   evidence.submodules names nested folders, not additional Gradle modules or edges.
 # - Named source references in owns use .kt file names relative to the entry's path.
-# - The 14-package inventory counts immediate packages below ai.pickyour.core;
+# - The 15-package inventory counts immediate packages below ai.pickyour.core;
 #   nested evidence packages are included recursively in evidence.
 # - status: future means the module is planned but not created yet.
 # - frozen: true applies to the imported contract package at its declared path,
@@ -57,7 +57,7 @@ description = "SDK-independent Kotlin core: contract adapters, domain state, ana
 owns = [
   "Frozen contract value adapters — see submodule contracts",
   "Evidence semantics and normalization: answered / unknown / not-applicable / not-selected, membership, placement, and answer-keyword rules",
-  "Evaluation and compatibility recomputation, drafts and snapshot projection, pricing, comparison, importing, invalidation, navigation, analysis",
+  "Evaluation and compatibility recomputation, drafts and snapshot projection, pricing, comparison, importing, invalidation, navigation, analysis, authority (provisional, disabled and unwired)",
   "JVM filesystem and cache adapters (not portable Swift/Dart implementations)",
 ]
 does_not_own = [
@@ -67,7 +67,7 @@ does_not_own = [
   "Shared contract schema definitions (JSON/OpenAPI) — belongs to contracts/v1 (frozen, research #40)",
 ]
 depends_on = []
-submodules = ["contracts", "evidence", "evaluation", "drafts", "pricing", "comparison", "importing", "preview"]
+submodules = ["contracts", "evidence", "evaluation", "drafts", "pricing", "comparison", "importing", "authority", "preview"]
 invariants = [
   "SDK-independent: core code must not import the Android SDK or any UI framework",
   "Canonical semantics live here; UI does not own compatibility or revision policy",
@@ -244,6 +244,36 @@ does_not_own = [
 ]
 invariants = [
   "The bounded reader rejects malformed input and preserves unknown values; it never fabricates fields",
+]
+
+# Client-side authority: model, verifier, ownership decision and idempotency binding.
+# DISABLED by default and wired to nothing; the types are provisional pending #36 and #51.
+[module.core.authority]
+path = "core/src/main/kotlin/ai/pickyour/core/authority"
+status = "active"
+frozen = false
+depends_on = []
+line_cap_soft = 200
+line_cap_hard = 300
+description = "Client-side authority model, verifier, ownership decision and idempotency binding. DISABLED by default and wired to nothing; the types are provisional and replaceable pending #36 and #51, not an approved service or wire contract."
+owns = [
+  "AuthorityModel.kt",
+  "AuthorityPolicy.kt",
+  "AuthorityVerifier.kt",
+  "IdempotencyBinding.kt",
+  "OwnershipDecision.kt",
+]
+does_not_own = [
+  "Service-boundary enforcement — belongs to the service layer (waits on #36 and #51)",
+  "Capability issuance — waits on #36 and #51",
+  "Revocation source — waits on #36 and #51",
+  "Account lifecycle — waits on #36 and #51",
+]
+invariants = [
+  "DISABLED denies every operation, including public read",
+  "A missing object and another caller's object give the same denial",
+  "No main source outside this package references it, and no main source calls AuthorityPolicy.enabledForTests(); AuthorityUnwiredTest enforces both",
+  "Kotlin internal is not a JVM boundary: internal declarations compile to public bytecode, so the boundary holds for Kotlin callers only",
 ]
 
 # ---------------------------------------------------------------------------
