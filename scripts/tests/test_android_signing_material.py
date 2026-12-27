@@ -132,6 +132,43 @@ class GradleRulesTest(unittest.TestCase):
         self.assertEqual(["secret-build-config"],
                          gradle_rules('resValue("string", "github_token", "abc")'))
 
+    def test_kotlin_backtick_identifiers_and_quoted_comments_do_not_blind_scanner(self):
+        cases = [
+            ('val `a/*b` = 1\nstorePassword = "secret"\n', [(2, "literal-signing-value")]),
+            ('val `a//b` = 1; storePassword = "secret"\n', [(1, "literal-signing-value")]),
+            ('val `don\'t/*` = 1\nbuildConfigField("String", "API_KEY", "\\"abc\\"")\n',
+             [(2, "secret-build-config")]),
+            ('val `a"""` = 1\nval doc = """/*"""\nstorePassword = "secret"\n',
+             [(3, "literal-signing-value")]),
+            ('val `a\\` = 1; /* comment */ storePassword = "secret"\n',
+             [(1, "literal-signing-value")]),
+            ('val s = "escaped \\" /* not a comment"\nstorePassword = "secret"\n',
+             [(2, "literal-signing-value")]),
+            ('val s = """/* not a comment""""\nstorePassword = "secret"\n',
+             [(2, "literal-signing-value")]),
+            ('val s = """x"""" + """/*"""\nstorePassword = "secret"\n',
+             [(2, "literal-signing-value")]),
+            ("def note = '''\n/* not a comment\n'''\nstorePassword = \"secret\"\n",
+             [(4, "literal-signing-value")]),
+            ("val q = '\\''; /* comment */ storePassword = \"secret\"\n",
+             [(1, "literal-signing-value")]),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(expected, check.scan_gradle(source))
+
+    def test_comments_after_backticks_and_escaped_quotes_are_still_ignored(self):
+        allowed = [
+            'val `a/*b` = 1\n// storePassword = "example"\n/* keyPassword = "example" */\n',
+            'val `a"""` = 1\n// storePassword = "example"\n',
+            'val s = "escaped \\\\" // storePassword = "example"\n',
+            'val s = "contains /* comment markers */" // keyAlias = "example"\n',
+            'val x = `unterminated\n// storePassword = "example"\n',
+        ]
+        for source in allowed:
+            with self.subTest(source=source):
+                self.assertEqual([], gradle_rules(source))
+
 
 class PropertiesAndManifestRulesTest(unittest.TestCase):
     def test_secret_and_signing_properties_are_rejected(self):
@@ -172,6 +209,81 @@ class PropertiesAndManifestRulesTest(unittest.TestCase):
         source = ('<manifest>\n<!-- <meta-data android:name="API_KEY" android:value="x"/> -->\n'
                   '<meta-data android:name="android.app.lib_name" android:value="preview"/>\n</manifest>')
         self.assertEqual([], manifest_rules(source))
+
+    def test_properties_continuations_and_escapes_are_rejected_with_line_numbers(self):
+        cases = [
+            ("api_ke\\\ny=secret\n", [(1, "secret-property")]),
+            ("api_ke\\\r\ny=secret\r\n", [(1, "secret-property")]),
+            ("android.useAndroidX=true\napi_\\\n  k\\\n  ey=secret\n", [(2, "secret-property")]),
+            ("\\u0073ecret=1\n", [(1, "secret-property")]),
+            ("\\u00\\\n73ecret=1\n", [(1, "secret-property")]),
+            ("android.injected.\\\n  signing.store.password=x\n", [(1, "injected-signing-property")]),
+            ("android.injected.sig\\\nning.store.pass\\\nword=x\n", [(1, "injected-signing-property")]),
+            ("android\\.injected\\.\\u0073igning.key.alias=x\n", [(1, "injected-signing-property")]),
+            ("maps\\:api_key=1\n", [(1, "secret-property")]),
+            ("maps\\=api_key=1\n", [(1, "secret-property")]),
+            ("maps\\ api_key=1\n", [(1, "secret-property")]),
+            ("\\#secret=1\n", [(1, "secret-property")]),
+            # Even trailing backslashes are escaped literals and do not continue onto the next line.
+            ("normal=val\\\\\napi_key=1\n", [(2, "secret-property")]),
+            ("normal=val\\\\\\\\\napi_key=1\n", [(2, "secret-property")]),
+            ("normal=val\\   \napi_key=1\n", [(2, "secret-property")]),
+            # Comment lines do not participate in line continuation.
+            ("# comment ending in \\\napi_key=1\n", [(2, "secret-property")]),
+            ("! comment ending in \\\nstorePassword=1\n", [(2, "secret-property")]),
+            ("org.gradle.jvmargs=-Xmx1g \\\n  -Dfile.encoding=UTF-8\napi_key=1\n",
+             [(3, "secret-property")]),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(expected, check.scan_properties(source))
+
+    def test_properties_escapes_and_continuations_negative_controls(self):
+        allowed = [
+            "normal_path\\\\=secret_value\n",
+            "\\\\u0073ecret=1\n",
+            "normal=\\u0073ecret\n",
+            "org.gradle.jvmargs=-Xmx1g \\\n  -Dtoken=value_continuation\n",
+            "api_ke\\\n\ny=secret\n",
+        ]
+        for source in allowed:
+            with self.subTest(source=source):
+                self.assertEqual([], property_rules(source))
+
+    def test_manifest_meta_data_with_quoted_gt_entities_and_prefix_is_rejected(self):
+        cases = [
+            ('<manifest><application><meta-data android:value="a>b" android:name="api_key"/>'
+             '</application></manifest>', [(1, "secret-manifest-meta-data")]),
+            ('<manifest><application><meta-data android:value=\'a "quoted" > b\' '
+             'android:name=\'api_key\'/></application></manifest>', [(1, "secret-manifest-meta-data")]),
+            ('<manifest><application><meta-data android:value="it\'s > 0" '
+             'android:name="com.example.API_KEY"/></application></manifest>',
+             [(1, "secret-manifest-meta-data")]),
+            ('<manifest>\n<application>\n<meta-data\n    android:value="a>b"\n'
+             '    android:name="io.sentry.auth-token" />\n</application>\n</manifest>',
+             [(3, "secret-manifest-meta-data")]),
+            ('<manifest><application><meta-data android:name="api&#x5f;key" android:value="abc"/>'
+             '</application></manifest>', [(1, "secret-manifest-meta-data")]),
+            ('<manifest><application><meta-data android:name="&#115;ecret" android:value="abc"/>'
+             '</application></manifest>', [(1, "secret-manifest-meta-data")]),
+            ('<manifest xmlns:a="http://schemas.android.com/apk/res/android"><application>'
+             '<meta-data a:value="1>0" a:name="api_key"/></application></manifest>',
+             [(1, "secret-manifest-meta-data")]),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(expected, check.scan_manifest(source))
+
+    def test_manifest_meta_data_quoted_gt_negative_controls(self):
+        allowed = [
+            '<manifest><application><meta-data android:value="a>b" android:name="android.app.lib_name"/></application></manifest>',
+            '<manifest><application><meta-data android:value=\'android:name="api_key"\' android:name="android.app.lib_name"/></application></manifest>',
+            '<manifest><application><!-- <meta-data android:value="a>b" android:name="api_key"/> --></application></manifest>',
+            '<manifest><application><meta-data-extra android:name="api_key" android:value="x"/></application></manifest>',
+        ]
+        for source in allowed:
+            with self.subTest(source=source):
+                self.assertEqual([], manifest_rules(source))
 
 
 class TreeTest(unittest.TestCase):

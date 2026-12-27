@@ -89,12 +89,18 @@ PLACEHOLDER_KEY = re.compile(
     rf"\[\s*{QUOTE}([^\"'\n]*){QUOTE}\s*\]|{QUOTE}([^\"'\n]*){QUOTE}\s*(?:\bto\b|:)|"
     rf"\bput\s*\(\s*{QUOTE}([^\"'\n]*){QUOTE}|"
     r"[\[,]\s*([A-Za-z_][\w.\-]*)\s*:")
-META_DATA = re.compile(r"<meta-data\b[^>]*?\bandroid:name\s*=\s*[\"']([^\"']*)[\"']", re.DOTALL)
+ANDROID_XMLNS = "http://schemas.android.com/apk/res/android"
+# Match a full <meta-data ...> tag without stopping at '>' inside quoted attribute values.
+META_DATA_TAG = re.compile(r"""<meta-data(?=\s|/|>)(?:[^>"']|"[^"]*"|'[^']*')*>""", re.DOTALL)
+XML_ATTR = re.compile(r"""([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+ANDROID_XMLNS_DECL = re.compile(r"""\bxmlns:([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+XML_ENTITY = re.compile(r"&(?:#(\d+)|#x([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));")
+XML_NAMED_ENTITIES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
 
 
 def strip_comments(text: str) -> str:
-    """Blank `//` and nested `/* */` comments, keeping strings, offsets and newlines,
-    so a quoted `//` stays code."""
+    """Blank `//` and nested `/* */` comments, keeping strings, backtick identifiers,
+    offsets and newlines, so a quoted or backticked `//` or `/*` stays code."""
     n = len(text)
     out: list[str] = []
     i = 0
@@ -119,11 +125,27 @@ def strip_comments(text: str) -> str:
                     j += 1
             blank(text[i:j])
             i = j
-        elif text.startswith('"""', i):
-            end = text.find('"""', i + 3)
-            end = n if end < 0 else end + 3
+        elif text.startswith('"""', i) or text.startswith("'''", i):
+            delim = text[i:i + 3]
+            end = text.find(delim, i + 3)
+            if end < 0:
+                end = n
+            else:
+                end += 3
+                while end < n and text[end] == delim[0]:
+                    end += 1
             out.append(text[i:end])
             i = end
+        elif text[i] == "`":
+            # A backticked Kotlin identifier cannot span lines and may contain /*, // or quotes.
+            end = text.find("`", i + 1)
+            newline = text.find("\n", i + 1)
+            if end >= 0 and (newline < 0 or end < newline):
+                out.append(text[i:end + 1])
+                i = end + 1
+            else:
+                out.append(text[i])
+                i += 1
         elif text[i] in "\"'":
             quote, j = text[i], i + 1
             while j < n and text[j] != quote and text[j] != "\n":
@@ -179,13 +201,79 @@ def scan_gradle(text: str) -> list[tuple[int, str]]:
     return sorted(set(findings))
 
 
+def _properties_logical_lines(text: str) -> list[tuple[int, str]]:
+    """Join Java .properties logical lines on odd trailing backslashes while preserving
+    the 1-based starting line number of each entry."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    logical: list[tuple[int, str]] = []
+    i, total = 0, len(lines)
+    while i < total:
+        segment = lines[i].lstrip(" \t\f")
+        if not segment or segment[0] in "#!":
+            i += 1
+            continue
+        start = i + 1
+        parts: list[str] = []
+        while True:
+            backslashes = len(segment) - len(segment.rstrip("\\"))
+            if backslashes % 2 == 1:
+                parts.append(segment[:-1])
+                i += 1
+                if i >= total:
+                    break
+                segment = lines[i].lstrip(" \t\f")
+            else:
+                parts.append(segment)
+                i += 1
+                break
+        logical.append((start, "".join(parts)))
+    return logical
+
+
+def _unescape_properties(raw: str) -> str:
+    """Decode Java .properties \\uXXXX and backslash escapes."""
+    out: list[str] = []
+    i, n = 0, len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch != "\\" or i + 1 >= n:
+            out.append(ch)
+            i += 1
+            continue
+        nxt = raw[i + 1]
+        if nxt == "u" and i + 6 <= n:
+            hex_digits = raw[i + 2:i + 6]
+            if all(c in "0123456789abcdefABCDEF" for c in hex_digits):
+                out.append(chr(int(hex_digits, 16)))
+                i += 6
+                continue
+        out.append({"t": "\t", "r": "\r", "n": "\n", "f": "\f"}.get(nxt, nxt))
+        i += 2
+    return "".join(out)
+
+
+def _properties_key(line: str) -> str:
+    """Extract and unescape the key from a logical Java .properties line."""
+    i, n = 0, len(line)
+    escaped = False
+    while i < n:
+        ch = line[i]
+        if ch == "\\":
+            escaped = not escaped
+        else:
+            if not escaped and ch in "=: \t\f":
+                break
+            escaped = False
+        i += 1
+    return _unescape_properties(line[:i])
+
+
 def scan_properties(text: str) -> list[tuple[int, str]]:
     findings: list[tuple[int, str]] = []
-    for number, raw in enumerate(text.split("\n"), start=1):
-        line = raw.strip()
-        if not line or line[0] in "#!":
+    for number, line in _properties_logical_lines(text):
+        key = _properties_key(line)
+        if not key:
             continue
-        key = re.split(r"\s*[=:]\s*|\s+", line, maxsplit=1)[0]
         if INJECTED_SIGNING.search(key):
             findings.append((number, "injected-signing-property"))
         elif SECRET_NAME.search(key) or SIGNING_PROPERTY_NAME.search(key):
@@ -193,10 +281,41 @@ def scan_properties(text: str) -> list[tuple[int, str]]:
     return findings
 
 
+def _unescape_xml(value: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        dec, hex_digits, named = match.groups()
+        if named is not None:
+            return XML_NAMED_ENTITIES[named]
+        code = int(dec, 10) if dec is not None else int(hex_digits, 16)
+        return chr(code) if 0 <= code <= 0x10FFFF else match.group(0)
+
+    return XML_ENTITY.sub(replace, value)
+
+
+def _android_name_attrs(text: str) -> set[str]:
+    attrs = {"android:name"}
+    for match in ANDROID_XMLNS_DECL.finditer(text):
+        prefix = match.group(1)
+        uri = match.group(2) if match.group(2) is not None else match.group(3)
+        if _unescape_xml(uri) == ANDROID_XMLNS:
+            attrs.add(f"{prefix}:name")
+    return attrs
+
+
 def scan_manifest(text: str) -> list[tuple[int, str]]:
     stripped = strip_xml_comments(text)
-    return [(stripped.count("\n", 0, m.start()) + 1, "secret-manifest-meta-data")
-            for m in META_DATA.finditer(stripped) if SECRET_NAME.search(m.group(1))]
+    name_attrs = _android_name_attrs(stripped)
+    findings: list[tuple[int, str]] = []
+    for tag in META_DATA_TAG.finditer(stripped):
+        body = tag.group(0)[len("<meta-data"):-1]
+        for attr in XML_ATTR.finditer(body):
+            if attr.group(1) not in name_attrs:
+                continue
+            raw_value = attr.group(2) if attr.group(2) is not None else attr.group(3)
+            if SECRET_NAME.search(_unescape_xml(raw_value)):
+                findings.append((stripped.count("\n", 0, tag.start()) + 1, "secret-manifest-meta-data"))
+                break
+    return findings
 
 
 def is_key_file(relative: str, head: bytes) -> bool:
