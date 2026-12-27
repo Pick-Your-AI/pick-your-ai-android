@@ -51,6 +51,7 @@ import importlib.util
 from pathlib import Path
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -118,12 +119,9 @@ def scan_text(text: str) -> list[tuple[int, str]]:
 MAIN_MANIFEST = re.compile(r"[^/]+/src/main/AndroidManifest\.xml")
 
 
-def _has_exclude(elements: list, section) -> bool:
-    """Whether a backup section has an <exclude> child (elements are in document order)."""
-    start = elements.index(section)
-    depth_end = next((i for i in range(start + 1, len(elements))
-                      if elements[i].tag in BACKUP_SECTIONS), len(elements))
-    return any(element.tag == "exclude" for element in elements[start + 1:depth_end])
+def _has_exclude(section: ET.Element) -> bool:
+    """Whether a backup section has a direct <exclude> child."""
+    return any(child.tag == "exclude" for child in section)
 
 
 def scan_xml(relative: str, text: str) -> list[str]:
@@ -167,18 +165,26 @@ def scan_xml(relative: str, text: str) -> list[str]:
         for element in elements[1:]:
             if element.tag == "include":
                 problems.append(f"{relative}:{element.line}: backup-include")
-        sections = [root] if root.tag == "full-backup-content" else [
-            element for element in elements[1:] if element.tag in BACKUP_SECTIONS]
-        # The platform fully enables a mode that has no section, so a rules file must name both
-        # cloud backup and device transfer. Its cross-platform-transfer default is not documented.
-        if root.tag == "data-extraction-rules":
-            present = {section.tag for section in sections}
+        try:
+            tree_root = ET.fromstring(text.encode("utf-8"))
+            lines = dict(zip(tree_root.iter(), (element.line for element in elements), strict=True))
+        except (ET.ParseError, ValueError):
+            return [f"{relative}: unreadable-xml"]
+        if root.tag == "full-backup-content":
+            sections = [tree_root]
+        else:
+            top_sections = [child for child in tree_root if child.tag in BACKUP_SECTIONS]
+            # The platform fully enables a mode that has no section, so a rules file must name both
+            # cloud backup and device transfer. Its cross-platform-transfer default is not documented.
+            present = {section.tag for section in top_sections}
             for required in REQUIRED_SECTIONS:
                 if required not in present:
                     problems.append(f"{relative}:{root.line}: backup-without-exclude")
+            sections = [node for node in tree_root.iter()
+                        if node is not tree_root and node.tag in BACKUP_SECTIONS]
         for section in sections:
-            if not _has_exclude(elements, section):
-                problems.append(f"{relative}:{section.line}: backup-without-exclude")
+            if not _has_exclude(section):
+                problems.append(f"{relative}:{lines[section]}: backup-without-exclude")
     # dict.fromkeys keeps order and drops repeats of one finding on one line.
     return list(dict.fromkeys(problems))
 
