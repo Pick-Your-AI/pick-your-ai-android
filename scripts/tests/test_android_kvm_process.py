@@ -12,6 +12,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import warnings
 import zipfile
 
 
@@ -390,6 +391,234 @@ class KvmProcessBoundaryTest(unittest.TestCase):
                     with self.assertRaisesRegex(boundary.BoundaryFailure, "escapes"):
                         boundary.verify_archive(archive, destination)
                 self.assertFalse(destination.exists())
+
+    def write_symlink(self, zipped, member, target):
+        info = zipfile.ZipInfo(member)
+        info.create_system = 3
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zipped.writestr(info, target)
+
+    def test_archive_rejects_chained_symlink_escapes_and_parent_symlink_traversal(self):
+        archive = Path(self.temporary.name) / "chained.zip"
+        destination = Path(self.temporary.name) / "destination"
+        escape_cases = [
+            ("top_level_chained_link", [
+                ("file", "emulator/emulator", b"#!/bin/sh\n"),
+                ("link", "emulator/sub", b".."),
+                ("link", "emulator/escape", b"sub/../outside_secret.txt"),
+            ]),
+            ("top_level_chained_link_reversed", [
+                ("file", "emulator/emulator", b"#!/bin/sh\n"),
+                ("link", "emulator/escape", b"sub/../outside_secret.txt"),
+                ("link", "emulator/sub", b".."),
+            ]),
+            ("nested_valid_first_hop_chained_escape", [
+                ("file", "emulator/emulator", b"#!/bin/sh\n"),
+                ("link", "emulator/a/sub", b".."),
+                ("link", "emulator/a/escape", b"sub/../outside_secret.txt"),
+            ]),
+            ("deep_valid_first_hop_escape_past_destination", [
+                ("file", "emulator/emulator", b"#!/bin/sh\n"),
+                ("link", "emulator/a/b/sub", b"../.."),
+                ("link", "emulator/a/b/escape", b"sub/../../outside_secret.txt"),
+            ]),
+            ("three_hop_chained_escape", [
+                ("file", "emulator/emulator", b"#!/bin/sh\n"),
+                ("link", "emulator/a/dirlink", b"../b"),
+                ("link", "emulator/b/sub", b".."),
+                ("link", "emulator/a/escape", b"dirlink/sub/../outside"),
+            ]),
+            ("intermediate_bounce_out_and_back", [
+                ("file", "emulator/emulator", b"#!/bin/sh\n"),
+                ("link", "emulator/bounce", b"../emulator/emulator"),
+            ]),
+            ("regular_file_through_escaping_symlink_parent", [
+                ("file", "emulator/emulator", b"#!/bin/sh\n"),
+                ("link", "emulator/sub", b".."),
+                ("file", "emulator/sub/evil.txt", b"outside"),
+            ]),
+            ("regular_file_before_escaping_symlink_parent", [
+                ("file", "emulator/emulator", b"#!/bin/sh\n"),
+                ("file", "emulator/sub/evil.txt", b"outside"),
+                ("link", "emulator/sub", b".."),
+            ]),
+            ("regular_file_through_internal_symlink_parent", [
+                ("file", "emulator/emulator", b"#!/bin/sh\n"),
+                ("link", "emulator/sub", b"."),
+                ("file", "emulator/sub/alias.txt", b"aliased"),
+            ]),
+            ("directory_through_symlink_parent", [
+                ("file", "emulator/emulator", b"#!/bin/sh\n"),
+                ("link", "emulator/sub", b"lib"),
+                ("dir", "emulator/sub/nested/", b""),
+            ]),
+        ]
+        for label, entries in escape_cases:
+            with self.subTest(case=label):
+                with zipfile.ZipFile(archive, "w") as zipped:
+                    for kind, name, payload in entries:
+                        if kind == "link":
+                            self.write_symlink(zipped, name, payload)
+                        else:
+                            zipped.writestr(name, payload)
+                with patch.object(boundary, "EMULATOR_ARCHIVE_SHA256", boundary.file_digest(archive)):
+                    with self.assertRaisesRegex(boundary.BoundaryFailure, "escapes"):
+                        boundary.verify_archive(archive, destination)
+                self.assertFalse(destination.exists())
+
+    def test_archive_rejects_symlink_cycles_and_expansion_bombs(self):
+        archive = Path(self.temporary.name) / "cycles.zip"
+        destination = Path(self.temporary.name) / "destination"
+        bomb_entries = [("emulator/a/l0", b"l1/../l1")] + [
+            (f"emulator/a/l{idx}", f"l{idx + 1}/../l{idx + 1}".encode("ascii"))
+            for idx in range(1, 10)
+        ] + [("emulator/a/l10", b"real")]
+        cycle_cases = [
+            ("self_loop", [("emulator/loop", b"loop")]),
+            ("dot_self_loop", [("emulator/loop", b"./loop")]),
+            ("mutual_cycle", [("emulator/a", b"b"), ("emulator/b", b"a")]),
+            ("expansion_bomb", bomb_entries),
+        ]
+        for label, link_entries in cycle_cases:
+            with self.subTest(case=label):
+                with zipfile.ZipFile(archive, "w") as zipped:
+                    zipped.writestr("emulator/emulator", b"#!/bin/sh\n")
+                    for name, target in link_entries:
+                        self.write_symlink(zipped, name, target)
+                with patch.object(boundary, "EMULATOR_ARCHIVE_SHA256", boundary.file_digest(archive)):
+                    with self.assertRaisesRegex(boundary.BoundaryFailure, "maximum depth"):
+                        boundary.verify_archive(archive, destination)
+
+    def test_archive_rejects_non_regular_executable_duplicates_and_malformed_paths_or_links(self):
+        archive = Path(self.temporary.name) / "malformed.zip"
+        destination = Path(self.temporary.name) / "destination"
+
+        def verify_raises(pattern):
+            with patch.object(boundary, "EMULATOR_ARCHIVE_SHA256", boundary.file_digest(archive)):
+                with self.assertRaisesRegex(boundary.BoundaryFailure, pattern):
+                    boundary.verify_archive(archive, destination)
+
+        # Symlink emulator/emulator (both escaping and internal target).
+        for target in (b"../outside", b"real_emulator"):
+            with self.subTest(symlink_executable=target):
+                with zipfile.ZipFile(archive, "w") as zipped:
+                    zipped.writestr("emulator/real_emulator", b"#!/bin/sh\n")
+                    self.write_symlink(zipped, "emulator/emulator", target)
+                verify_raises("regular file")
+
+        # Directory emulator/emulator (with trailing slash or Unix S_IFDIR).
+        with self.subTest(dir_executable="trailing_slash"):
+            with zipfile.ZipFile(archive, "w") as zipped:
+                zipped.writestr("emulator/emulator/", b"")
+            verify_raises("regular file")
+        with self.subTest(dir_executable="unix_mode"):
+            with zipfile.ZipFile(archive, "w") as zipped:
+                info = zipfile.ZipInfo("emulator/emulator")
+                info.external_attr = (stat.S_IFDIR | 0o755) << 16
+                zipped.writestr(info, b"")
+            verify_raises("regular file")
+
+        # Symlink at emulator root itself.
+        with self.subTest(root_entry="symlink"):
+            with zipfile.ZipFile(archive, "w") as zipped:
+                self.write_symlink(zipped, "emulator", b".")
+                zipped.writestr("emulator/emulator", b"#!/bin/sh\n")
+            verify_raises("directory")
+
+        # Duplicate member paths (exact and dir/file collision).
+        with self.subTest(duplicate="exact"):
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
+                with zipfile.ZipFile(archive, "w") as zipped:
+                    zipped.writestr("emulator/emulator", b"first")
+                    zipped.writestr(zipfile.ZipInfo("emulator/emulator"), b"second")
+            verify_raises("duplicate")
+        with self.subTest(duplicate="dir_and_file_collision"):
+            with zipfile.ZipFile(archive, "w") as zipped:
+                zipped.writestr("emulator/emulator", b"#!/bin/sh\n")
+                zipped.writestr("emulator/sub/", b"")
+                zipped.writestr("emulator/sub", b"collision")
+            verify_raises("duplicate")
+
+        # Regular file conflicting with child path.
+        with self.subTest(parent="regular_file"):
+            with zipfile.ZipFile(archive, "w") as zipped:
+                zipped.writestr("emulator/emulator", b"#!/bin/sh\n")
+                zipped.writestr("emulator/emulator/child", b"bad")
+            verify_raises("conflicts")
+
+        # Unsupported special file type (FIFO).
+        with self.subTest(special_file="fifo"):
+            with zipfile.ZipFile(archive, "w") as zipped:
+                zipped.writestr("emulator/emulator", b"#!/bin/sh\n")
+                info = zipfile.ZipInfo("emulator/pipe")
+                info.external_attr = (stat.S_IFIFO | 0o600) << 16
+                zipped.writestr(info, b"")
+            verify_raises("unsupported special file")
+
+        # Malformed member paths: empty, double slash, dot, backslash, raw NUL byte.
+        for bad_member in ("", "emulator//file", "emulator/./file", "emulator/.",
+                           "emulator/a\\b"):
+            with self.subTest(bad_member=bad_member):
+                with zipfile.ZipFile(archive, "w") as zipped:
+                    zipped.writestr("emulator/emulator", b"#!/bin/sh\n")
+                    zipped.writestr(bad_member, b"bad")
+                verify_raises("escapes")
+        with self.subTest(bad_member="emulator/a\\x00b"):
+            with zipfile.ZipFile(archive, "w") as zipped:
+                zipped.writestr("emulator/emulator", b"#!/bin/sh\n")
+                zipped.writestr("emulator/aXb", b"bad")
+            archive.write_bytes(archive.read_bytes().replace(b"emulator/aXb", b"emulator/a\x00b"))
+            verify_raises("escapes")
+
+        # Non-UTF-8 symlink target raises BoundaryFailure instead of UnicodeDecodeError.
+        with self.subTest(link_target="non_utf8"):
+            with zipfile.ZipFile(archive, "w") as zipped:
+                zipped.writestr("emulator/emulator", b"#!/bin/sh\n")
+                self.write_symlink(zipped, "emulator/badlink", b"\xff\xfe")
+            verify_raises("UTF-8")
+
+        # Invalid symlink targets: empty, NUL, backslash, absolute, oversized.
+        for bad_target, pattern in (
+            (b"", "escapes"),
+            (b"foo\x00bar", "escapes"),
+            (b"..\\outside", "escapes"),
+            (b"/etc/passwd", "escapes"),
+            (b"a" * (boundary.MAX_ARCHIVE_LINK_BYTES + 1), "maximum length"),
+        ):
+            with self.subTest(bad_target=bad_target[:16]):
+                with zipfile.ZipFile(archive, "w") as zipped:
+                    zipped.writestr("emulator/emulator", b"#!/bin/sh\n")
+                    self.write_symlink(zipped, "emulator/badlink", bad_target)
+                verify_raises(pattern)
+
+    def test_archive_allows_valid_internal_symlinks_and_directories(self):
+        archive = Path(self.temporary.name) / "valid_links.zip"
+        destination = Path(self.temporary.name) / "destination"
+        with zipfile.ZipFile(archive, "w") as zipped:
+            zipped.writestr("emulator/", b"")
+            zipped.writestr("emulator/lib/", b"")
+            zipped.writestr("emulator/lib/qt6/plugins/", b"")
+            zipped.writestr("emulator/a/", b"")
+            zipped.writestr("emulator/c/", b"")
+            exe = zipfile.ZipInfo("emulator/emulator")
+            exe.external_attr = (stat.S_IFREG | 0o755) << 16
+            zipped.writestr(exe, b"#!/bin/sh\n")
+            zipped.writestr("emulator/lib/bar", b"library")
+            zipped.writestr("emulator/lib/libfoo.so.1.2", b"shared-object")
+            zipped.writestr("emulator/lib/qt6/plugins/xcb", b"plugin")
+            self.write_symlink(zipped, "emulator/lib/foo", b"bar")
+            self.write_symlink(zipped, "emulator/lib/foo_dot", b"./bar")
+            self.write_symlink(zipped, "emulator/lib/libfoo.so.1", b"libfoo.so.1.2")
+            self.write_symlink(zipped, "emulator/lib/libfoo.so", b"libfoo.so.1")
+            self.write_symlink(zipped, "emulator/a/b", b"../c")
+            self.write_symlink(zipped, "emulator/a/dir_link", b"../c/")
+            self.write_symlink(zipped, "emulator/lib/qt", b"qt6")
+            self.write_symlink(zipped, "emulator/bin/plugin", b"../lib/qt/plugins/xcb")
+        with patch.object(boundary, "EMULATOR_ARCHIVE_SHA256", boundary.file_digest(archive)):
+            observed = boundary.verify_archive(archive, destination)
+        self.assertEqual(archive.stat().st_size, observed["bytes"])
+        self.assertFalse(destination.exists())
 
     def test_package_identity_cannot_substitute_another_binary_or_archive(self):
         receipt = policy_receipt()

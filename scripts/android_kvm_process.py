@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
+from collections import deque
 import grp
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
 import stat
@@ -25,6 +26,8 @@ EMULATOR_DIRECTORY = "pyai-kvm-emulator-37.1.11"
 EMULATOR_ARCHIVE_NAME = "emulator-linux_x64-15917651.zip"
 EMULATOR_ARCHIVE_URL = "https://dl.google.com/android/repository/" + EMULATOR_ARCHIVE_NAME
 EMULATOR_ARCHIVE_SHA256 = "95771e0ae431897b2a4bd2d97fa095f29a8b0624a7b216baf529f9306161c266"
+MAX_ARCHIVE_LINK_BYTES = 4096
+MAX_ARCHIVE_LINK_HOPS = 40
 ENVIRONMENT_KEYS = (
     "ANDROID_HOME", "JAVA_HOME", "RUNNER_TEMP", "GITHUB_WORKSPACE",
     "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "RUNNER_OS", "RUNNER_ARCH",
@@ -170,22 +173,104 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _parse_archive_member(raw_name: str) -> tuple[PurePosixPath, bool]:
+    require(bool(raw_name) and "\x00" not in raw_name and "\\" not in raw_name and not raw_name.startswith("/"),
+            "Archive member escapes the dedicated emulator directory")
+    has_trailing_slash = raw_name.endswith("/")
+    trimmed = raw_name[:-1] if has_trailing_slash else raw_name
+    parts = trimmed.split("/")
+    require(bool(parts) and parts[0] == "emulator" and all(part not in ("", ".", "..") for part in parts),
+            "Archive member escapes the dedicated emulator directory")
+    return PurePosixPath(*parts), has_trailing_slash
+
+
+def _resolve_archive_link(link_path: PurePosixPath, links: dict[PurePosixPath, str]) -> PurePosixPath:
+    resolved: list[str] = []
+    pending = deque(link_path.parts)
+    hops = 0
+    while pending:
+        part = pending.popleft()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            require(len(resolved) > 1 and resolved[0] == "emulator",
+                    "Archive link escapes the dedicated emulator directory")
+            resolved.pop()
+            continue
+        resolved.append(part)
+        require(resolved[0] == "emulator", "Archive link escapes the dedicated emulator directory")
+        current = PurePosixPath(*resolved)
+        if current in links:
+            hops += 1
+            require(hops <= MAX_ARCHIVE_LINK_HOPS,
+                    "Archive link resolution exceeded maximum depth")
+            resolved.pop()
+            pending.extendleft(reversed(links[current].split("/")))
+    require(bool(resolved) and resolved[0] == "emulator",
+            "Archive link escapes the dedicated emulator directory")
+    return PurePosixPath(*resolved)
+
+
 def verify_archive(archive: Path, destination: Path) -> dict:
     checksum = file_digest(archive)
     require(checksum == EMULATOR_ARCHIVE_SHA256, "The official pinned Linux emulator archive hash differs")
     with zipfile.ZipFile(archive) as zipped:
         entries = zipped.infolist()
-        require(entries and any(item.filename == "emulator/emulator" for item in entries),
-                "Pinned archive has no emulator executable")
+        require(bool(entries), "Pinned archive has no emulator executable")
+        seen: set[PurePosixPath] = set()
+        files: set[PurePosixPath] = set()
+        links: dict[PurePosixPath, str] = {}
         for item in entries:
-            path = Path(item.filename)
-            require(not path.is_absolute() and path.parts and path.parts[0] == "emulator" and
-                    ".." not in path.parts, "Archive member escapes the dedicated emulator directory")
-            if stat.S_ISLNK(item.external_attr >> 16):
-                target = Path(zipped.read(item).decode("utf-8"))
-                require(not target.is_absolute() and
-                        (destination / path.parent / target).resolve().is_relative_to(destination.resolve()),
-                        "Archive link escapes the dedicated tool directory")
+            require(item.orig_filename == item.filename,
+                    "Archive member escapes the dedicated emulator directory")
+            member, has_trailing_slash = _parse_archive_member(item.orig_filename)
+            require(member not in seen, "Archive contains duplicate member path")
+            seen.add(member)
+            mode = item.external_attr >> 16
+            file_type = stat.S_IFMT(mode)
+            require(file_type in (0, stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK),
+                    "Archive contains an unsupported special file type")
+            is_link = file_type == stat.S_IFLNK
+            is_dir = has_trailing_slash or file_type == stat.S_IFDIR or bool(item.external_attr & 0x10)
+            require(not (is_link and is_dir), "Archive link cannot also be a directory")
+            require(not (is_dir and file_type == stat.S_IFREG),
+                    "Archive directory cannot also be a regular file")
+            if member == PurePosixPath("emulator"):
+                require(is_dir and not is_link, "Archive emulator root must be a directory")
+            elif is_link:
+                require(item.file_size <= MAX_ARCHIVE_LINK_BYTES,
+                        "Archive link target exceeds maximum length")
+                with zipped.open(item) as stream:
+                    raw_target = stream.read(MAX_ARCHIVE_LINK_BYTES + 1)
+                require(len(raw_target) <= MAX_ARCHIVE_LINK_BYTES,
+                        "Archive link target exceeds maximum length")
+                try:
+                    target_text = raw_target.decode("utf-8")
+                except UnicodeDecodeError:
+                    raise BoundaryFailure("Archive link target is not valid UTF-8") from None
+                require(bool(target_text) and "\x00" not in target_text and "\\" not in target_text and
+                        not target_text.startswith("/"),
+                        "Archive link escapes the dedicated emulator directory")
+                links[member] = target_text
+            elif not is_dir:
+                files.add(member)
+        executable = PurePosixPath("emulator/emulator")
+        require(executable in seen, "Pinned archive has no emulator executable")
+        require(executable in files, "Pinned archive emulator executable must be a regular file")
+        for member in seen:
+            for parent in member.parents:
+                if parent == PurePosixPath("."):
+                    break
+                require(parent not in links,
+                        "Archive member escapes the dedicated emulator directory through a link")
+                require(parent not in files,
+                        "Archive member parent conflicts with a regular file")
+        resolved_destination = destination.resolve()
+        emulator_root = resolved_destination / "emulator"
+        for link_path in links:
+            resolved = _resolve_archive_link(link_path, links)
+            require((resolved_destination / resolved).is_relative_to(emulator_root),
+                    "Archive link escapes the dedicated emulator directory")
     return {"name": EMULATOR_ARCHIVE_NAME, "url": EMULATOR_ARCHIVE_URL,
             "sha256": checksum, "bytes": archive.stat().st_size}
 
