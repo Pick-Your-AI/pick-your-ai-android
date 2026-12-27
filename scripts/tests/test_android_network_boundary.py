@@ -9,6 +9,7 @@ the real repository, so a rule only counts when the script actually fails.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -125,6 +126,13 @@ def run(root: Path) -> subprocess.CompletedProcess[str]:
                           capture_output=True, text=True, timeout=60, env=env, check=False)
 
 
+def load_script(name: str):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class NetworkBoundaryTest(unittest.TestCase):
     def tree(self, files: dict[str, str]) -> Path:
         directory = tempfile.TemporaryDirectory()
@@ -197,6 +205,130 @@ class NetworkBoundaryTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_finding({OUTSIDE: f"{CLEAN}val d = \"${{url.openStream()}}\"\n"},
                             OUTSIDE, "url-connection")
+
+    def test_backticked_kotlin_identifiers_do_not_hide_network_primitives(self) -> None:
+        cases = (
+            ("single-quote", 'val `don\'t` = java.net.Socket("evil.example", 443)\n', 4),
+            ("double-quote", 'val `a"b` = java.net.Socket("evil.example", 443)\n', 4),
+            ("triple-quote", 'val `bypass"""` = 0\nval s = java.net.Socket("evil.example", 443)\n', 5),
+            ("block-comment", 'val `a/*b` = 0\nval s = java.net.Socket("evil.example", 443)\n', 5),
+            ("line-comment", 'val `a//b` = java.net.Socket("evil.example", 443)\n', 4),
+            ("two-backticks", 'val `don\'t` = `ok` + java.net.Socket("evil.example", 443)\n', 4),
+            ("backticked-primitive", 'val s = java.net.`Socket`("evil.example", 443)\n', 4),
+            ("template-open-brace", 'val x = "${`a{b`}"; val s = java.net.Socket("evil.example", 443)\n', 4),
+            ("template-close-brace", 'val x = "${`a}b` + java.net.Socket("evil.example", 443)}"\n', 4),
+            ("template-double-quote", 'fun g() { val x = "${`a"b`}" }; val s = java.net.Socket("evil.example", 443)\n', 4),
+            ("raw-template-single-quote", 'val x = """${`don\'t`} ${java.net.Socket("evil.example", 443)}"""\n', 4),
+            ("template-triple-quote", 'val x = "${`a"""b`}"\nval s = java.net.Socket("evil.example", 443)\n', 5),
+            ("template-block-comment", 'val x = "${`a/*b`} ${java.net.Socket("evil.example", 443)}"\n', 4),
+        )
+        for label, snippet, line in cases:
+            with self.subTest(case=label):
+                result = run(self.tree({OUTSIDE: f"{CLEAN}{snippet}"}))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"{OUTSIDE}:{line}: socket", result.stderr)
+
+    def test_unclosed_backtick_stops_at_newline(self) -> None:
+        for label, snippet in (
+            ("triple-quote", 'val a = `unclosed"""\nval s = java.net.Socket("evil.example", 443)\n'),
+            ("block-comment", 'val a = `unclosed/*\nval s = java.net.Socket("evil.example", 443)\n'),
+        ):
+            with self.subTest(case=label):
+                result = run(self.tree({OUTSIDE: f"{CLEAN}{snippet}"}))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"{OUTSIDE}:5: socket", result.stderr)
+
+        for label, snippet in (
+            ("comment-and-string", 'val a = `unclosed\n// Socket(host, 443)\nval b = "Socket(host, 443)"\n'),
+            ("later-backtick", 'val a = `unclosed\nval `ok` = 1\n// Socket(host, 443)\n'),
+        ):
+            with self.subTest(case=label):
+                result = run(self.tree({OUTSIDE: f"{CLEAN}{snippet}"}))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_clean_backticks_and_java_backtick_literals_stay_allowed(self) -> None:
+        kotlin = (
+            f"{CLEAN}"
+            "fun `don't log`(): Int = 1\n"
+            'val `say "hi"` = 2\n'
+            'val `triple"""name` = 3\n'
+            "// `don't` Socket(host, 443)\n"
+            'val prose = "`bypass\\"\\"\\"` Socket(host, 443)"\n'
+            'val raw = """`a/*b` Socket(host, 443)"""\n'
+            "val tick = '`'\n"
+        )
+        java_clean = (
+            "class Clean {\n"
+            "    char tick = '`'; // Socket(host, 443)\n"
+            '    String doc = "`Socket`";\n'
+            "}\n"
+        )
+        result = run(self.tree({OUTSIDE: kotlin, f"{CORE}/preview/Clean.java": java_clean}))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        java_bad = f"{CORE}/preview/Bad.java"
+        result = run(self.tree({
+            OUTSIDE: CLEAN,
+            java_bad: "char tick = '`';\nnew java.net.Socket(host, 443);\n",
+        }))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{java_bad}:2: socket", result.stderr)
+
+    def test_strip_code_keeps_offsets_and_newlines_with_backticks(self) -> None:
+        boundary = load_script("check_network_boundary")
+        source = (
+            'val `don\'t` = "${`a}b` + Socket(host, 443)}" // comment\n'
+            'val `bypass"""` = /* block */ "Socket"\n'
+            'val a = `unclosed\n'
+            '// Socket(host, 443)\n'
+        )
+        stripped = boundary.strip_code(source)
+        self.assertEqual(len(source), len(stripped))
+        self.assertEqual(source.count("\n"), stripped.count("\n"))
+        self.assertIn("Socket(host, 443)", stripped.splitlines()[0])
+        self.assertNotIn("comment", stripped)
+        self.assertNotIn("block", stripped)
+        self.assertNotIn("Socket", stripped.splitlines()[1])
+        self.assertNotIn("Socket", stripped.splitlines()[3])
+
+    def test_shared_strip_code_protects_sibling_security_guards_from_backticks(self) -> None:
+        certs = load_script("check_certificate_validation")
+        storage = load_script("check_private_storage")
+        navigation = load_script("check_outgoing_navigation")
+        text_input = load_script("check_text_input_privacy")
+
+        self.assertEqual(
+            [(2, "custom-trust-manager")],
+            certs.scan_text('val `bypass"""` = 0\nclass T : X509TrustManager {}\n'),
+        )
+        self.assertEqual(
+            [(1, "hostname-verifier")],
+            certs.scan_text("val `don't` = HostnameVerifier { _, _ -> true }\n"),
+        )
+        self.assertEqual(
+            [(1, "world-accessible-mode")],
+            storage.scan_text("val `don't` = Context.MODE_WORLD_READABLE\n"),
+        )
+        self.assertEqual(
+            [(2, "shared-storage")],
+            storage.scan_text('val `bypass"""` = 0\nval m = MediaStore.Downloads.EXTERNAL_CONTENT_URI\n'),
+        )
+        self.assertEqual(
+            [(1, "pending-intent")],
+            navigation.scan_source(OUTSIDE, "val `don't` = PendingIntent.getActivity(ctx, 0, i, 0)\n"),
+        )
+        self.assertEqual(
+            [(2, "uri-from-text")],
+            navigation.scan_source(OUTSIDE, 'val `bypass"""` = 0\nval u = Uri.parse(raw)\n'),
+        )
+        self.assertEqual(
+            [(1, "clipboard")],
+            text_input.scan_text('val `don\'t` = ClipData.newPlainText("a", "b")\n'),
+        )
+        self.assertEqual(
+            [(2, "editor-unconfigured")],
+            text_input.scan_text('val `bypass"""` = 0\nval e = EditText(ctx)\n'),
+        )
 
     def test_findings_name_file_line_and_rule_but_never_echo_source(self) -> None:
         secret = "private-draft-text-42"

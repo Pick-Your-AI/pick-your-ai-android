@@ -83,7 +83,9 @@ def strip_code(text: str) -> str:
     """Blank comments and string/char literals, keeping every offset and newline.
 
     Kotlin block comments nest. Raw strings (\"\"\"...\"\"\") and escaped quotes are
-    handled. Code inside a `${...}` template expression is kept and scanned like any
+    handled. Backticked Kotlin identifiers stay intact on a single line so quotes,
+    comment markers or braces inside them do not start literals, comments or template
+    boundaries. Code inside a `${...}` template expression is kept and scanned like any
     other code. Simple `$name` templates are plain identifiers and are blanked with
     the string.
     """
@@ -111,6 +113,18 @@ def strip_code(text: str) -> str:
             j += 2 if text[j] == "\\" else 1
         end = min(j + 1, n) if j < n and text[j] == "'" else j
         blank(text[i:end])
+        return end
+
+    def backtick(i: int) -> int:
+        # A backticked Kotlin name is one identifier on a single line, even with quotes,
+        # comment markers or braces inside.
+        end = text.find("`", i + 1)
+        line_end = text.find("\n", i + 1)
+        if end < 0 or (line_end >= 0 and end > line_end):
+            end = n if line_end < 0 else line_end
+        else:
+            end += 1
+        out.append(text[i:end])
         return end
 
     def string(i: int, raw: bool) -> int:
@@ -154,6 +168,8 @@ def strip_code(text: str) -> str:
                 i = string(i, raw=True)
             elif text[i] == '"':
                 i = string(i, raw=False)
+            elif text[i] == "`":
+                i = backtick(i)
             elif text[i] == "'":
                 i = char(i)
             elif template and text[i] == "}" and braces == 0:
