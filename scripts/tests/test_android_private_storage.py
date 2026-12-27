@@ -290,6 +290,182 @@ class PrivateStorageTest(unittest.TestCase):
         ok = "<full-backup-content>\n    <exclude domain=\"root\" path=\".\" />\n</full-backup-content>\n"
         self.assertEqual(run(self.tree({CORE_FILE: CLEAN, relative: ok})).returncode, 0)
 
+    def test_sibling_or_indirect_excludes_cannot_satisfy_an_empty_backup_section(self) -> None:
+        cases = {
+            "self-closing device-transfer with sibling exclude": (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<data-extraction-rules>\n'
+                '    <cloud-backup>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </cloud-backup>\n'
+                '    <device-transfer />\n'
+                '    <exclude domain="root" path="." />\n'
+                '</data-extraction-rules>\n',
+                "<device-transfer",
+            ),
+            "self-closing cloud-backup with attribute and sibling exclude": (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<data-extraction-rules>\n'
+                '    <cloud-backup\n'
+                '        disableIfNoEncryptionCapabilities="true" />\n'
+                '    <exclude domain="root" path="." />\n'
+                '    <device-transfer>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </device-transfer>\n'
+                '</data-extraction-rules>\n',
+                "<cloud-backup",
+            ),
+            "empty cloud-backup before valid device-transfer": (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<data-extraction-rules>\n'
+                '    <cloud-backup></cloud-backup>\n'
+                '    <device-transfer>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </device-transfer>\n'
+                '</data-extraction-rules>\n',
+                "<cloud-backup",
+            ),
+            "empty cloud-backup with sibling exclude before valid device-transfer": (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<data-extraction-rules>\n'
+                '    <cloud-backup></cloud-backup>\n'
+                '    <exclude domain="root" path="." />\n'
+                '    <device-transfer>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </device-transfer>\n'
+                '</data-extraction-rules>\n',
+                "<cloud-backup",
+            ),
+            "empty device-transfer with wrapped sibling exclude": (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<data-extraction-rules>\n'
+                '    <cloud-backup>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </cloud-backup>\n'
+                '    <device-transfer></device-transfer>\n'
+                '    <other><exclude domain="root" path="." /></other>\n'
+                '</data-extraction-rules>\n',
+                "<device-transfer",
+            ),
+            "self-closing cross-platform-transfer with sibling exclude": (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<data-extraction-rules>\n'
+                '    <cloud-backup>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </cloud-backup>\n'
+                '    <device-transfer>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </device-transfer>\n'
+                '    <cross-platform-transfer platform="ios" />\n'
+                '    <exclude domain="root" path="." />\n'
+                '</data-extraction-rules>\n',
+                "<cross-platform-transfer",
+            ),
+            "exclude nested in wrapper inside device-transfer": (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<data-extraction-rules>\n'
+                '    <cloud-backup>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </cloud-backup>\n'
+                '    <device-transfer>\n'
+                '        <wrapper>\n'
+                '            <exclude domain="root" path="." />\n'
+                '        </wrapper>\n'
+                '    </device-transfer>\n'
+                '</data-extraction-rules>\n',
+                "<device-transfer",
+            ),
+            "commented-out exclude inside device-transfer": (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<data-extraction-rules>\n'
+                '    <cloud-backup>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </cloud-backup>\n'
+                '    <device-transfer>\n'
+                '        <!-- <exclude domain="root" path="." /> -->\n'
+                '    </device-transfer>\n'
+                '</data-extraction-rules>\n',
+                "<device-transfer",
+            ),
+            "duplicate empty device-transfer after valid section": (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<data-extraction-rules>\n'
+                '    <cloud-backup>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </cloud-backup>\n'
+                '    <device-transfer>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </device-transfer>\n'
+                '    <device-transfer />\n'
+                '</data-extraction-rules>\n',
+                "<device-transfer />",
+            ),
+            "wrapped exclude inside full-backup-content": (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<full-backup-content>\n'
+                '    <wrapper>\n'
+                '        <exclude domain="root" path="." />\n'
+                '    </wrapper>\n'
+                '</full-backup-content>\n',
+                "<full-backup-content",
+            ),
+        }
+        for label, (text, needle) in cases.items():
+            with self.subTest(label=label):
+                self.assert_finding({CORE_FILE: CLEAN, BACKUP: text},
+                                    f"{BACKUP}:{line_of(text, needle)}", "backup-without-exclude")
+
+    def test_nested_backup_section_does_not_satisfy_top_level_or_parent_exclude(self) -> None:
+        nested_with_parent_exclude = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<data-extraction-rules>\n'
+            '    <cloud-backup>\n'
+            '        <exclude domain="root" path="." />\n'
+            '        <device-transfer>\n'
+            '            <exclude domain="root" path="." />\n'
+            '        </device-transfer>\n'
+            '    </cloud-backup>\n'
+            '</data-extraction-rules>\n'
+        )
+        self.assert_finding({CORE_FILE: CLEAN, BACKUP: nested_with_parent_exclude},
+                            f"{BACKUP}:2", "backup-without-exclude")
+
+        nested_without_parent_exclude = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<data-extraction-rules>\n'
+            '    <cloud-backup>\n'
+            '        <device-transfer>\n'
+            '            <exclude domain="root" path="." />\n'
+            '        </device-transfer>\n'
+            '    </cloud-backup>\n'
+            '</data-extraction-rules>\n'
+        )
+        result = run(self.tree({CORE_FILE: CLEAN, BACKUP: nested_without_parent_exclude}))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{BACKUP}:2: backup-without-exclude", result.stderr)
+        self.assertIn(f"{BACKUP}:3: backup-without-exclude", result.stderr)
+
+    def test_valid_backup_sections_with_comments_and_attributes_pass(self) -> None:
+        valid = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<data-extraction-rules xmlns:tools="http://schemas.android.com/tools">\n'
+            '    <!-- Cloud backup exclusions -->\n'
+            '    <cloud-backup disableIfNoEncryptionCapabilities="true" tools:ignore="UnusedResources">\n'
+            '        <!-- Direct child exclude -->\n'
+            '        <exclude domain="root" path="." />\n'
+            '    </cloud-backup>\n'
+            '    <device-transfer>\n'
+            '        <exclude domain="root" path="." />\n'
+            '    </device-transfer>\n'
+            '    <cross-platform-transfer platform="ios">\n'
+            '        <platform-specific-params bundleId="ai.pickyour.ios" teamId="TEAMID" contentVersion="1.0" />\n'
+            '        <exclude domain="root" path="." />\n'
+            '    </cross-platform-transfer>\n'
+            '</data-extraction-rules>\n'
+        )
+        result = run(self.tree({CORE_FILE: CLEAN, BACKUP: valid}))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_a_rules_file_may_not_leave_out_cloud_backup_or_device_transfer(self) -> None:
         # The platform fully enables a mode that has no section, for all content but no-backup and cache.
         cloud_only = BACKUP_OK.replace('    <device-transfer>\n        <exclude domain="root" path="." />\n'
